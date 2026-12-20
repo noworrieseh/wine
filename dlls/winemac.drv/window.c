@@ -101,7 +101,7 @@ static const WCHAR desktop_host_propW[] =
  */
 static BOOL in_remote_virtual_desktop(void)
 {
-    if (virtual_desktop) return FALSE;
+    if (desktop_host_window) return FALSE;
     if (remote_desktop < 0)
         remote_desktop = NtUserGetProp(NtUserGetDesktopWindow(), desktop_host_propW) != 0;
     return remote_desktop > 0;
@@ -911,6 +911,13 @@ static struct macdrv_win_data *macdrv_create_win_data(HWND hwnd, const struct wi
     {
         macdrv_init_thread_data();
         if (!virtual_desktop || hwnd != NtUserGetDesktopWindow()) return NULL;
+        if (NtUserGetProp(hwnd, desktop_host_propW))
+        {
+            /* another explorer already hosts this desktop: be one of its clients */
+            TRACE("desktop %p is hosted by another process\n", hwnd);
+            virtual_desktop = FALSE;
+            return NULL;
+        }
 
         if (!(data = alloc_win_data(hwnd))) return NULL;
         data->rects = *rects;
@@ -1138,7 +1145,13 @@ static void sync_window_position(struct macdrv_win_data *data, UINT swp_flags, c
          * display mode changes) center it again on the main display */
         macdrv_get_cocoa_window_frame(data->cocoa_window, &host_frame);
         if (!data->on_screen || !CGSizeEqualToSize(host_frame.size, frame.size))
+        {
             host_frame = get_desktop_host_frame(&data->rects.visible);
+            /* the desktop changed size: have explorer paint the background
+             * over the whole new area, or the uncovered part stays black */
+            if (data->on_screen)
+                NtUserRedrawWindow(data->hwnd, NULL, 0, RDW_INVALIDATE | RDW_ERASE);
+        }
         constrain_window_frame(NULL, &host_frame.size);
         if (host_frame.size.width < 1 || host_frame.size.height < 1)
             host_frame.size.width = host_frame.size.height = 1;
@@ -1733,7 +1746,7 @@ void macdrv_ActivateWindow(HWND hwnd, HWND previous)
 
     /* in a virtual desktop the driver is the window manager: raise the
      * newly active top-level window, as a Mac window would be */
-    if (hwnd && (virtual_desktop || in_remote_virtual_desktop()) &&
+    if (hwnd && (desktop_host_window || in_remote_virtual_desktop()) &&
         NtUserGetAncestor(hwnd, GA_PARENT) == NtUserGetDesktopWindow())
     {
         TRACE("raising %p\n", hwnd);
@@ -2113,7 +2126,7 @@ BOOL macdrv_GetWindowStyleMasks(HWND hwnd, UINT style, UINT ex_style, UINT *styl
     *style_mask = *ex_style_mask = 0;
 
     /* windows hosted in a virtual desktop have no Cocoa frame: win32u draws it */
-    if (virtual_desktop || in_remote_virtual_desktop()) return TRUE;
+    if (desktop_host_window || in_remote_virtual_desktop()) return TRUE;
     if (wf.title_bar)
     {
         *style_mask |= WS_CAPTION;
