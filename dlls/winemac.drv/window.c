@@ -769,6 +769,7 @@ static void create_remote_desktop_layer(struct macdrv_win_data *data)
 {
     unsigned int context_id = 0;
 
+    macdrv_init_thread_data();  /* as for a Cocoa window: the thread gets an event queue */
     data->remote_layer = macdrv_create_remote_desktop_layer(&context_id);
     if (!data->remote_layer)
     {
@@ -1708,6 +1709,15 @@ void macdrv_ActivateWindow(HWND hwnd, HWND previous)
 
     TRACE("%p\n", hwnd);
 
+    /* in a virtual desktop the driver is the window manager: raise the
+     * newly active top-level window, as a Mac window would be */
+    if (hwnd && (virtual_desktop || in_remote_virtual_desktop()) &&
+        NtUserGetAncestor(hwnd, GA_PARENT) == NtUserGetDesktopWindow())
+    {
+        TRACE("raising %p\n", hwnd);
+        NtUserSetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+
     if (!thread_data) return;
     thread_data->dead_key_state = 0;
     set_focus(hwnd, TRUE);
@@ -1972,6 +1982,21 @@ LRESULT macdrv_WindowMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_MACDRV_DESKTOP_REMOVE_REMOTE:
         if (hwnd == desktop_host_hwnd) remove_desktop_remote_view((HWND)wp);
+        return 0;
+    case WM_MACDRV_DESKTOP_MINIMIZE_HOST:
+        if (hwnd == desktop_host_hwnd && (data = get_win_data(hwnd)))
+        {
+            struct macdrv_window_state state = {0};
+            WineWindow *host = data->cocoa_window;
+
+            TRACE("minimizing desktop host %p\n", host);
+            data->minimized = TRUE;
+            release_win_data(data);
+
+            state.minimized = TRUE;
+            state.minimized_valid = TRUE;
+            macdrv_set_cocoa_window_state(host, &state);
+        }
         return 0;
     case WM_MACDRV_SET_WIN_REGION:
         if ((data = get_win_data(hwnd)))
@@ -2337,6 +2362,14 @@ void macdrv_window_maximize_requested(HWND hwnd)
  */
 void macdrv_window_minimize_requested(HWND hwnd)
 {
+    /* called from the Cocoa main thread: the desktop host is minimized by
+     * the desktop's own thread, as a Mac window; Wine's windows are untouched */
+    if (desktop_host_hwnd && hwnd == desktop_host_hwnd)
+    {
+        NtUserPostMessage(hwnd, WM_MACDRV_DESKTOP_MINIMIZE_HOST, 0, 0);
+        return;
+    }
+
     perform_window_command(hwnd, WS_MINIMIZEBOX, WS_MINIMIZE, SC_MINIMIZE, HTMINBUTTON);
 }
 
@@ -2385,6 +2418,7 @@ done:
 void macdrv_window_brought_forward(HWND hwnd)
 {
     TRACE("win %p\n", hwnd);
+    if (desktop_host_hwnd && hwnd == desktop_host_hwnd) return;  /* Wine z-order is inside the host */
     NtUserSetWindowPos(hwnd, HWND_TOP, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
 }
 
@@ -2444,6 +2478,8 @@ void macdrv_window_drag_begin(HWND hwnd, const macdrv_event *event)
 
     TRACE("win %p\n", hwnd);
 
+    /* Cocoa moves the desktop host by itself; there is no Wine window to move */
+    if (desktop_host_hwnd && hwnd == desktop_host_hwnd) return;
     if (style & (WS_DISABLED | WS_MAXIMIZE | WS_MINIMIZE)) return;
     if (!(style & WS_VISIBLE)) return;
 

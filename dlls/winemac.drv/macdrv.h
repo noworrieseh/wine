@@ -141,6 +141,7 @@ enum macdrv_window_messages
     WM_MACDRV_DESKTOP_ADD_REMOTE,       /* to the desktop: wp = hwnd, lp = CAContext id */
     WM_MACDRV_DESKTOP_UPDATE_REMOTE,    /* to the desktop: wp = hwnd */
     WM_MACDRV_DESKTOP_REMOVE_REMOTE,    /* to the desktop: wp = hwnd */
+    WM_MACDRV_DESKTOP_MINIMIZE_HOST,    /* to the desktop: minimize the host window */
 };
 
 struct macdrv_thread_data
