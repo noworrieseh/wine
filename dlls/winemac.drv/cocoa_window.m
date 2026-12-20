@@ -4069,7 +4069,7 @@ void macdrv_clear_ime_text(void)
 @end
 
 
-@interface WineDesktopChildView : NSView
+@interface WineDesktopChildView : WineBaseView
 {
     void* hwnd;
     WineDesktopSurfaceView* surfaceView;
@@ -4141,6 +4141,40 @@ void macdrv_clear_ime_text(void)
         NSNumber* key = @(contextId);
         [[clientHosts objectForKey:key] removeFromSuperlayer];
         [clientHosts removeObjectForKey:key];
+    }
+
+    /* Retina mode changed at runtime: Wine coordinates are now twice or half
+     * the number of points (see -[WineContentView setRetinaMode:]) */
+    - (void) setRetinaMode:(BOOL)mode
+    {
+        double scale = mode ? 0.5 : 2.0;
+        NSRect frame = self.frame, surfaceFrame = surfaceView.frame;
+
+        frame.origin.x *= scale;
+        frame.origin.y *= scale;
+        frame.size.width *= scale;
+        frame.size.height *= scale;
+        [self setFrame:frame];
+
+        surfaceFrame.origin.x *= scale;
+        surfaceFrame.origin.y *= scale;
+        surfaceFrame.size.width *= scale;
+        surfaceFrame.size.height *= scale;
+        [surfaceView setFrame:surfaceFrame];
+
+        remoteHost.contentsScale = mode ? 2.0 : 1.0;
+        for (CALayerHost* host in [clientHosts allValues])
+        {
+            CGRect hostFrame = host.frame;
+            hostFrame.origin.x *= scale;
+            hostFrame.origin.y *= scale;
+            hostFrame.size.width *= scale;
+            hostFrame.size.height *= scale;
+            host.frame = hostFrame;
+            host.contentsScale = mode ? 2.0 : 1.0;
+        }
+
+        [super setRetinaMode:mode];
     }
 
     - (void) setRemoteContextId:(CAContextID)contextId

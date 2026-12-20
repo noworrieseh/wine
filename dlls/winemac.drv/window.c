@@ -164,11 +164,40 @@ BOOL macdrv_CreateDesktop(const WCHAR *name, UINT width, UINT height)
 
 
 /***********************************************************************
+ *              get_main_display_rect
+ *
+ * The main display, in Wine screen coordinates (pixels in Retina mode).
+ */
+static CGRect get_main_display_rect(void)
+{
+    return cgrect_win_from_mac(CGDisplayBounds(CGMainDisplayID()));
+}
+
+
+/***********************************************************************
+ *              is_desktop_host_fullscreen
+ *
+ * A virtual desktop the size of the main display is shown full screen:
+ * the host has no frame and covers the display, so the Cocoa side treats
+ * it like any full-screen window (menu bar and Dock hidden).
+ */
+static BOOL is_desktop_host_fullscreen(const RECT *visible)
+{
+    CGRect main_rect = get_main_display_rect();
+
+    return visible->right - visible->left == CGRectGetWidth(main_rect) &&
+           visible->bottom - visible->top == CGRectGetHeight(main_rect);
+}
+
+
+/***********************************************************************
  *              get_desktop_host_features
  */
-static struct macdrv_window_features get_desktop_host_features(void)
+static struct macdrv_window_features get_desktop_host_features(const RECT *visible)
 {
     struct macdrv_window_features wf = {0};
+
+    if (is_desktop_host_fullscreen(visible)) return wf;
 
     wf.title_bar = TRUE;
     wf.close_button = TRUE;
@@ -186,10 +215,11 @@ static struct macdrv_window_features get_desktop_host_features(void)
  */
 static CGRect get_desktop_host_frame(const RECT *visible)
 {
-    CGRect main_rect = cgrect_win_from_mac(CGDisplayBounds(CGMainDisplayID()));
+    CGRect main_rect = get_main_display_rect();
     CGFloat width = max(1, visible->right - visible->left);
     CGFloat height = max(1, visible->bottom - visible->top);
 
+    if (is_desktop_host_fullscreen(visible)) return main_rect;
     return CGRectMake(floor(CGRectGetMidX(main_rect) - width / 2),
                       floor(CGRectGetMidY(main_rect) - height / 2),
                       width, height);
@@ -384,7 +414,7 @@ static void set_cocoa_window_properties(struct macdrv_win_data *data)
 
     if (data->desktop_host)
     {
-        wf = get_desktop_host_features();
+        wf = get_desktop_host_features(&data->rects.visible);
         macdrv_set_cocoa_window_features(data->cocoa_window, &wf);
         memset(&state, 0, sizeof(state));
         /* the host takes key status; keyboard input is routed to the focus by wineserver */
@@ -678,7 +708,7 @@ static void destroy_cocoa_window(struct macdrv_win_data *data)
 static void create_desktop_host(struct macdrv_win_data *data)
 {
     struct macdrv_thread_data *thread_data = macdrv_init_thread_data();
-    struct macdrv_window_features wf = get_desktop_host_features();
+    struct macdrv_window_features wf = get_desktop_host_features(&data->rects.visible);
     CGRect frame = get_desktop_host_frame(&data->rects.visible);
     WCHAR text[1024];
 
@@ -1147,6 +1177,8 @@ static void sync_window_position(struct macdrv_win_data *data, UINT swp_flags, c
         if (!data->on_screen || !CGSizeEqualToSize(host_frame.size, frame.size))
         {
             host_frame = get_desktop_host_frame(&data->rects.visible);
+            /* the frame comes and goes as the desktop enters or leaves full screen */
+            set_cocoa_window_properties(data);
             /* the desktop changed size: have explorer paint the background
              * over the whole new area, or the uncovered part stays black */
             if (data->on_screen)
