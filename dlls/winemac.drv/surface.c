@@ -170,6 +170,9 @@ static BOOL macdrv_surface_flush(struct window_surface *window_surface, const RE
 
     surface->back_buffer = surface->front_buffer;
     surface->front_buffer = io_surface;
+    TRACE("hwnd %p surface %p rect %s dirty %s window %p view %p remote %p\n", window_surface->hwnd, surface,
+          wine_dbgstr_rect(rect), wine_dbgstr_rect(dirty), surface->window, surface->view, surface->remote);
+
     if (surface->remote)
         macdrv_remote_desktop_layer_set_io_surface(surface->remote, io_surface, cgrect_from_rect(*rect),
                                                    cgrect_from_rect(*dirty));

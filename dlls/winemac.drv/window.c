@@ -1522,7 +1522,18 @@ static void macdrv_client_surface_update(struct client_surface *client)
 
     if (!(data = get_win_data(toplevel))) return;
     macdrv_set_view_frame(surface->cocoa_view, cgrect_from_rect(client->monitor_rect));
-    macdrv_set_view_superview(surface->cocoa_view, toplevel == hwnd ? NULL : data->client_view, data->cocoa_window, NULL, NULL);
+    if (data->desktop_view && toplevel == hwnd)
+    {
+        /* a window drawn inside the virtual desktop host of this process */
+        macdrv_set_view_superview(surface->cocoa_view, (WineContentView *)data->desktop_view, NULL, NULL, NULL);
+    }
+    else if (data->remote_layer && !surface->metal_swapchain)
+    {
+        static int once;
+        if (!once++) FIXME("OpenGL in windows hosted by another process's virtual desktop is not implemented\n");
+    }
+    else
+        macdrv_set_view_superview(surface->cocoa_view, toplevel == hwnd ? NULL : data->client_view, data->cocoa_window, NULL, NULL);
     release_win_data(data);
 }
 
@@ -1582,10 +1593,21 @@ bool macdrv_client_surface_acquire_metal_swapchain(struct macdrv_client_surface 
 
     if (surface->metal_swapchain) return true;
 
-    if ((data = get_win_data(hwnd)))
+    if ((data = get_win_data(hwnd)) && !data->desktop_view && !data->remote_layer)
     {
         release_win_data(data);
         surface->metal_swapchain = macdrv_create_view_swapchain(surface->cocoa_view);
+    }
+    else if (data)
+    {
+        /* a window drawn inside a virtual desktop host: export the swapchain's
+         * layer and host it next to the window surface (WM_MACDRV_CREATE_REMOTE_LAYER) */
+        RECT rect;
+
+        release_win_data(data);
+        if (!NtUserGetClientRect(hwnd, &rect, NtUserGetWinMonitorDpi(hwnd, MDT_RAW_DPI))) return false;
+        TRACE("hosted window %p: offscreen swapchain %s\n", hwnd, wine_dbgstr_rect(&rect));
+        surface->metal_swapchain = macdrv_create_offscreen_swapchain(hwnd, cgrect_from_rect(rect));
     }
     else
     {
@@ -2016,7 +2038,17 @@ LRESULT macdrv_WindowMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if ((data = get_win_data(hwnd)))
         {
             TRACE("WM_MACDRV_CREATE_REMOTE_LAYER context_id %u\n", (unsigned int)lp);
-            if (data->cocoa_window) macdrv_window_create_ca_layer_host_view(data->cocoa_window, (unsigned int)lp);
+            if (data->desktop_view || data->remote_layer)
+            {
+                /* the client area, relative to the hosted window's visible rect */
+                RECT client = data->rects.client;
+                OffsetRect(&client, -data->rects.visible.left, -data->rects.visible.top);
+                if (data->desktop_view)
+                    macdrv_desktop_child_view_add_layer_host(data->desktop_view, (unsigned int)lp, cgrect_from_rect(client));
+                else
+                    macdrv_remote_desktop_layer_add_layer_host(data->remote_layer, (unsigned int)lp, cgrect_from_rect(client));
+            }
+            else if (data->cocoa_window) macdrv_window_create_ca_layer_host_view(data->cocoa_window, (unsigned int)lp);
             release_win_data(data);
         }
         return 0;
@@ -2024,7 +2056,11 @@ LRESULT macdrv_WindowMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if ((data = get_win_data(hwnd)))
         {
             TRACE("WM_MACDRV_RELEASE_REMOTE_LAYER context_id %u\n", (unsigned int)lp);
-            if (data->cocoa_window) macdrv_window_release_ca_layer_host_view(data->cocoa_window, (unsigned int)lp);
+            if (data->desktop_view)
+                macdrv_desktop_child_view_remove_layer_host(data->desktop_view, (unsigned int)lp);
+            else if (data->remote_layer)
+                macdrv_remote_desktop_layer_remove_layer_host(data->remote_layer, (unsigned int)lp);
+            else if (data->cocoa_window) macdrv_window_release_ca_layer_host_view(data->cocoa_window, (unsigned int)lp);
             release_win_data(data);
         }
         return 0;

@@ -467,7 +467,11 @@ extern void macdrv_order_desktop_child_views(WineWindow *host, WineDesktopChildV
 extern void *macdrv_desktop_child_view_hwnd_at_point(WineWindow *host, CGPoint point);
 extern WineDesktopChildView *macdrv_create_desktop_remote_view(WineWindow *host, void *hwnd,
                                                                unsigned int context_id);
+extern void macdrv_desktop_child_view_add_layer_host(WineDesktopChildView *view, unsigned int context_id, CGRect frame);
+extern void macdrv_desktop_child_view_remove_layer_host(WineDesktopChildView *view, unsigned int context_id);
 extern WineRemoteDesktopLayer *macdrv_create_remote_desktop_layer(unsigned int *context_id);
+extern void macdrv_remote_desktop_layer_add_layer_host(WineRemoteDesktopLayer *layer, unsigned int context_id, CGRect frame);
+extern void macdrv_remote_desktop_layer_remove_layer_host(WineRemoteDesktopLayer *layer, unsigned int context_id);
 extern void macdrv_destroy_remote_desktop_layer(WineRemoteDesktopLayer *layer);
 extern void macdrv_set_remote_desktop_layer_size(WineRemoteDesktopLayer *layer, CGSize size);
 extern void macdrv_remote_desktop_layer_set_io_surface(WineRemoteDesktopLayer *layer, IOSurfaceRef s,

@@ -4074,6 +4074,7 @@ void macdrv_clear_ime_text(void)
     void* hwnd;
     WineDesktopSurfaceView* surfaceView;
     CALayerHost* remoteHost;  /* for windows of other processes */
+    NSMutableDictionary<NSNumber*, CALayerHost*>* clientHosts;  /* offscreen Metal swapchains */
 }
 
 @property (nonatomic) void* hwnd;
@@ -4082,6 +4083,8 @@ void macdrv_clear_ime_text(void)
     - (void) setSurfaceRect:(NSRect)rect;
     - (void) setIOSurface:(IOSurface*)surface;
     - (void) setRemoteContextId:(CAContextID)contextId;
+    - (void) addClientLayerHost:(CAContextID)contextId frame:(NSRect)frame;
+    - (void) removeClientLayerHost:(CAContextID)contextId;
 
 @end
 
@@ -4106,10 +4109,38 @@ void macdrv_clear_ime_text(void)
 
     - (void) dealloc
     {
+        for (CALayerHost* host in [clientHosts allValues])
+            [host removeFromSuperlayer];
+        [clientHosts release];
         [remoteHost removeFromSuperlayer];
         [remoteHost release];
         [surfaceView release];
         [super dealloc];
+    }
+
+    - (void) addClientLayerHost:(CAContextID)contextId frame:(NSRect)frame
+    {
+        CALayerHost* host;
+
+        [self removeClientLayerHost:contextId];
+        if (!clientHosts) clientHosts = [[NSMutableDictionary alloc] init];
+
+        host = [CALayerHost layer];
+        [host setContextId:contextId];
+        host.anchorPoint = CGPointZero;
+        host.magnificationFilter = kCAFilterNearest;
+        host.contentsScale = retina_on ? 2.0 : 1.0;
+        host.frame = NSRectToCGRect(frame);
+        host.zPosition = 1;  /* above the window surface */
+        [self.layer addSublayer:host];
+        [clientHosts setObject:host forKey:@(contextId)];
+    }
+
+    - (void) removeClientLayerHost:(CAContextID)contextId
+    {
+        NSNumber* key = @(contextId);
+        [[clientHosts objectForKey:key] removeFromSuperlayer];
+        [clientHosts removeObjectForKey:key];
     }
 
     - (void) setRemoteContextId:(CAContextID)contextId
@@ -4338,6 +4369,7 @@ WineDesktopChildView *macdrv_create_desktop_remote_view(WineWindow *host, void *
     CAContext* context;
     CALayer* root;
     CALayer* surfaceLayer;
+    NSMutableDictionary<NSNumber*, CALayerHost*>* clientHosts;  /* offscreen Metal swapchains */
 }
 @end
 
@@ -4345,6 +4377,7 @@ WineDesktopChildView *macdrv_create_desktop_remote_view(WineWindow *host, void *
 
     - (void) dealloc
     {
+        [clientHosts release];
         [context setLayer:nil];
         [context release];
         [surfaceLayer release];
@@ -4434,6 +4467,86 @@ void macdrv_remote_desktop_layer_set_io_surface(WineRemoteDesktopLayer *layer, I
         layer->surfaceLayer.contents = surface;
         [CATransaction commit];
         [surface release];
+    });
+}
+}
+
+
+/***********************************************************************
+ *              macdrv_desktop_child_view_add_layer_host
+ *
+ * Show an offscreen Metal swapchain's exported layer in a hosted window.
+ * frame is the client rect relative to the window's visible rect.
+ */
+void macdrv_desktop_child_view_add_layer_host(WineDesktopChildView *view, unsigned int context_id, CGRect frame)
+{
+@autoreleasepool
+{
+    CGRect mac_frame = cgrect_mac_from_win(frame);
+
+    OnMainThreadAsync(^{
+        [view addClientLayerHost:context_id frame:NSRectFromCGRect(mac_frame)];
+    });
+}
+}
+
+void macdrv_desktop_child_view_remove_layer_host(WineDesktopChildView *view, unsigned int context_id)
+{
+@autoreleasepool
+{
+    OnMainThreadAsync(^{
+        [view removeClientLayerHost:context_id];
+    });
+}
+}
+
+
+/***********************************************************************
+ *              macdrv_remote_desktop_layer_add_layer_host
+ *
+ * Same, for a window whose layer is exported to another process's host:
+ * the swapchain's layer is nested into the exported tree.
+ */
+void macdrv_remote_desktop_layer_add_layer_host(WineRemoteDesktopLayer *layer, unsigned int context_id, CGRect frame)
+{
+@autoreleasepool
+{
+    CGRect mac_frame = cgrect_mac_from_win(frame);
+
+    OnMainThreadAsync(^{
+        CALayerHost* host;
+        NSNumber* key = @(context_id);
+
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        [[layer->clientHosts objectForKey:key] removeFromSuperlayer];
+        if (!layer->clientHosts) layer->clientHosts = [[NSMutableDictionary alloc] init];
+
+        host = [CALayerHost layer];
+        [host setContextId:context_id];
+        host.anchorPoint = CGPointZero;
+        host.magnificationFilter = kCAFilterNearest;
+        host.contentsScale = retina_on ? 2.0 : 1.0;
+        host.frame = mac_frame;
+        [layer->root addSublayer:host];
+        [layer->clientHosts setObject:host forKey:key];
+        [CATransaction commit];
+    });
+}
+}
+
+void macdrv_remote_desktop_layer_remove_layer_host(WineRemoteDesktopLayer *layer, unsigned int context_id)
+{
+@autoreleasepool
+{
+    OnMainThreadAsync(^{
+        NSNumber* key = @(context_id);
+
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        [[layer->clientHosts objectForKey:key] removeFromSuperlayer];
+        [layer->clientHosts removeObjectForKey:key];
+        [CATransaction commit];
     });
 }
 }
