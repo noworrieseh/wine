@@ -4584,3 +4584,24 @@ void macdrv_remote_desktop_layer_remove_layer_host(WineRemoteDesktopLayer *layer
     });
 }
 }
+
+
+/***********************************************************************
+ *              macdrv_enter_cocoa_window_fullscreen
+ *
+ * Move a window into its own macOS full screen Space, if it isn't there
+ * already and is allowed to be (see -adjustFullScreenBehavior:).
+ */
+void macdrv_enter_cocoa_window_fullscreen(WineWindow *window)
+{
+@autoreleasepool
+{
+    OnMainThreadAsync(^{
+        if ([window styleMask] & NSWindowStyleMaskFullScreen) return;
+        if (!([window collectionBehavior] & NSWindowCollectionBehaviorFullScreenPrimary)) return;
+
+        [[WineApplicationController sharedController] tryToActivateIgnoringOtherApps:YES];
+        [window toggleFullScreen:nil];
+    });
+}
+}

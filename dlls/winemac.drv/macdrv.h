@@ -142,6 +142,7 @@ enum macdrv_window_messages
     WM_MACDRV_DESKTOP_UPDATE_REMOTE,    /* to the desktop: wp = hwnd */
     WM_MACDRV_DESKTOP_REMOVE_REMOTE,    /* to the desktop: wp = hwnd */
     WM_MACDRV_DESKTOP_MINIMIZE_HOST,    /* to the desktop: minimize the host window */
+    WM_MACDRV_DESKTOP_SYNC_FULLSCREEN,  /* to the desktop: enter full screen if it fits the display */
 };
 
 struct macdrv_thread_data

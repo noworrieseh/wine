@@ -177,9 +177,8 @@ static CGRect get_main_display_rect(void)
 /***********************************************************************
  *              is_desktop_host_fullscreen
  *
- * A virtual desktop the size of the main display is shown full screen:
- * the host has no frame and covers the display, so the Cocoa side treats
- * it like any full-screen window (menu bar and Dock hidden).
+ * A virtual desktop the size of the main display is shown in a macOS full
+ * screen Space: there its content area is exactly the display.
  */
 static BOOL is_desktop_host_fullscreen(const RECT *visible)
 {
@@ -197,12 +196,13 @@ static struct macdrv_window_features get_desktop_host_features(const RECT *visib
 {
     struct macdrv_window_features wf = {0};
 
-    if (is_desktop_host_fullscreen(visible)) return wf;
-
     wf.title_bar = TRUE;
     wf.close_button = TRUE;
     wf.minimize_button = TRUE;
     wf.shadow = TRUE;
+    /* a maximize box without a resizable frame gives the green full screen
+     * button but no resizing by dragging; losing it leaves full screen */
+    if (is_desktop_host_fullscreen(visible)) wf.maximize_button = TRUE;
     return wf;
 }
 
@@ -1189,6 +1189,9 @@ static void sync_window_position(struct macdrv_win_data *data, UINT swp_flags, c
             host_frame.size.width = host_frame.size.height = 1;
         macdrv_set_cocoa_window_frame(data->cocoa_window, &host_frame);
         desktop_host_origin = host_frame.origin;
+        /* decide on full screen once the size has settled (explorer resizes the
+         * desktop more than once while starting) */
+        if (data->on_screen) NtUserPostMessage(data->hwnd, WM_MACDRV_DESKTOP_SYNC_FULLSCREEN, 0, 0);
         TRACE("desktop %p/%p rect %s host frame %s\n", data->hwnd, data->cocoa_window,
               wine_dbgstr_rect(&data->rects.visible), wine_dbgstr_cgrect(host_frame));
         return;
@@ -2050,6 +2053,18 @@ LRESULT macdrv_WindowMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_MACDRV_DESKTOP_REMOVE_REMOTE:
         if (hwnd == desktop_host_hwnd) remove_desktop_remote_view((HWND)wp);
         return 0;
+    case WM_MACDRV_DESKTOP_SYNC_FULLSCREEN:
+        if (hwnd == desktop_host_hwnd && (data = get_win_data(hwnd)))
+        {
+            WineWindow *host = data->on_screen ? data->cocoa_window : NULL;
+            BOOL fullscreen = is_desktop_host_fullscreen(&data->rects.visible);
+
+            release_win_data(data);
+            /* leaving full screen happens when the host loses its maximize box */
+            TRACE("desktop host %p fullscreen %d\n", host, fullscreen);
+            if (host && fullscreen) macdrv_enter_cocoa_window_fullscreen(host);
+        }
+        return 0;
     case WM_MACDRV_DESKTOP_MINIMIZE_HOST:
         if (hwnd == desktop_host_hwnd && (data = get_win_data(hwnd)))
         {
@@ -2251,7 +2266,10 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
             /* layered windows are not shown until their attributes are set */
             if (!data->on_screen &&
                 (data->layered || !(NtUserGetWindowLongW( hwnd, GWL_EXSTYLE ) & WS_EX_LAYERED)))
+            {
                 show_window(data);
+                if (data->desktop_host) NtUserPostMessage(hwnd, WM_MACDRV_DESKTOP_SYNC_FULLSCREEN, 0, 0);
+            }
         }
     }
 
