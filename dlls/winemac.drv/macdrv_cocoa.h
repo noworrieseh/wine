@@ -90,6 +90,7 @@ enum {
 #endif
 DECLARE_CLASS(WineContentView);
 DECLARE_CLASS(WineDesktopChildView);
+DECLARE_CLASS(WineRemoteDesktopLayer);
 DECLARE_CLASS(WineEventQueue);
 DECLARE_CLASS(WineMetalView);
 DECLARE_CLASS(WineOpenGLContext);
@@ -464,6 +465,13 @@ extern void macdrv_desktop_child_view_set_io_surface(WineDesktopChildView *view,
 extern void macdrv_order_desktop_child_views(WineWindow *host, WineDesktopChildView **views,
                                              unsigned int count);
 extern void *macdrv_desktop_child_view_hwnd_at_point(WineWindow *host, CGPoint point);
+extern WineDesktopChildView *macdrv_create_desktop_remote_view(WineWindow *host, void *hwnd,
+                                                               unsigned int context_id);
+extern WineRemoteDesktopLayer *macdrv_create_remote_desktop_layer(unsigned int *context_id);
+extern void macdrv_destroy_remote_desktop_layer(WineRemoteDesktopLayer *layer);
+extern void macdrv_set_remote_desktop_layer_size(WineRemoteDesktopLayer *layer, CGSize size);
+extern void macdrv_remote_desktop_layer_set_io_surface(WineRemoteDesktopLayer *layer, IOSurfaceRef s,
+                                                       CGRect rect, CGRect dirty);
 extern void macdrv_set_window_shape(WineWindow *window, const CGRect *rects, int count);
 extern void macdrv_set_window_alpha(WineWindow *window, CGFloat alpha);
 extern void macdrv_window_use_per_pixel_alpha(WineWindow *window, bool use_per_pixel_alpha);

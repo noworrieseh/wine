@@ -138,6 +138,9 @@ enum macdrv_window_messages
     WM_MACDRV_RELEASE_REMOTE_LAYER,
     WM_MACDRV_INACTIVE_WINDOW_COMMAND,
     WM_MACDRV_HIDE_CLIENT_VIEW,
+    WM_MACDRV_DESKTOP_ADD_REMOTE,       /* to the desktop: wp = hwnd, lp = CAContext id */
+    WM_MACDRV_DESKTOP_UPDATE_REMOTE,    /* to the desktop: wp = hwnd */
+    WM_MACDRV_DESKTOP_REMOVE_REMOTE,    /* to the desktop: wp = hwnd */
 };
 
 struct macdrv_thread_data
@@ -242,6 +245,7 @@ struct macdrv_win_data
     WineWindow         *cocoa_window;
     WineContentView    *client_view;
     WineDesktopChildView *desktop_view;         /* view inside the desktop host (virtual desktop mode) */
+    WineRemoteDesktopLayer *remote_layer;       /* layer exported to the desktop host of another process */
     struct window_rects rects;                  /* window rects in monitor DPI, relative to parent client area */
     HANDLE              drag_event;             /* event to signal that Cocoa-driven window dragging has ended */
     unsigned int        on_screen : 1;          /* is window ordered in? (minimized or not) */

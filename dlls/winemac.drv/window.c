@@ -85,6 +85,27 @@ static UINT virtual_desktop_width, virtual_desktop_height;
 static WineWindow *desktop_host_window;  /* set once the host exists */
 static HWND desktop_host_hwnd;
 static CGPoint desktop_host_origin;      /* host content origin, Wine screen coordinates */
+static CFMutableDictionaryRef remote_views;  /* hwnd -> WineDesktopChildView for other processes' windows */
+static int remote_desktop = -1;          /* in other processes: is the desktop hosted? -1 if unknown */
+
+/* set on the desktop window by the process hosting it */
+static const WCHAR desktop_host_propW[] =
+    {'_','_','w','i','n','e','_','m','a','c','_','d','e','s','k','t','o','p','_','h','o','s','t',0};
+
+
+/***********************************************************************
+ *              in_remote_virtual_desktop
+ *
+ * Return TRUE in a process whose desktop is hosted by another process (the
+ * explorer running the virtual desktop).
+ */
+static BOOL in_remote_virtual_desktop(void)
+{
+    if (virtual_desktop) return FALSE;
+    if (remote_desktop < 0)
+        remote_desktop = NtUserGetProp(NtUserGetDesktopWindow(), desktop_host_propW) != 0;
+    return remote_desktop > 0;
+}
 
 
 /***********************************************************************
@@ -673,6 +694,7 @@ static void create_desktop_host(struct macdrv_win_data *data)
     desktop_host_window = data->cocoa_window;
     desktop_host_hwnd = data->hwnd;
     desktop_host_origin = frame.origin;
+    NtUserSetProp(data->hwnd, desktop_host_propW, (HANDLE)1);
 
     set_cocoa_window_properties(data);
 
@@ -714,8 +736,16 @@ static void sync_desktop_view_order(void)
          hwnd = NtUserGetWindowRelative(hwnd, GW_HWNDNEXT))
     {
         struct macdrv_win_data *data = get_win_data(hwnd);
-        if (data && data->desktop_view) views[count++] = data->desktop_view;
+        WineDesktopChildView *view = data ? data->desktop_view : NULL;
         release_win_data(data);
+
+        if (!view && remote_views)
+        {
+            pthread_mutex_lock(&win_data_mutex);
+            view = (WineDesktopChildView *)CFDictionaryGetValue(remote_views, hwnd);
+            pthread_mutex_unlock(&win_data_mutex);
+        }
+        if (view) views[count++] = view;
     }
 
     /* reverse into bottom-to-top order */
@@ -726,6 +756,141 @@ static void sync_desktop_view_order(void)
         views[count - 1 - i] = tmp;
     }
     macdrv_order_desktop_child_views(desktop_host_window, views, count);
+}
+
+
+/**********************************************************************
+ *              create_remote_desktop_layer
+ *
+ * In a process whose desktop is hosted elsewhere: export a layer for a
+ * top-level window and tell the host about it.
+ */
+static void create_remote_desktop_layer(struct macdrv_win_data *data)
+{
+    unsigned int context_id = 0;
+
+    data->remote_layer = macdrv_create_remote_desktop_layer(&context_id);
+    if (!data->remote_layer)
+    {
+        WARN("failed to export a layer for %p\n", data->hwnd);
+        return;
+    }
+    macdrv_set_remote_desktop_layer_size(data->remote_layer,
+        CGSizeMake(data->rects.visible.right - data->rects.visible.left,
+                   data->rects.visible.bottom - data->rects.visible.top));
+    TRACE("win %p remote layer %p context %u\n", data->hwnd, data->remote_layer, context_id);
+    NtUserPostMessage(NtUserGetDesktopWindow(), WM_MACDRV_DESKTOP_ADD_REMOTE, (WPARAM)data->hwnd, context_id);
+}
+
+
+static void remove_desktop_remote_view(HWND hwnd);
+
+/**********************************************************************
+ *              update_desktop_remote_view
+ *
+ * In the desktop process: bring the view of another process's window in
+ * line with the window's current state, read from the server.
+ */
+static void update_desktop_remote_view(HWND hwnd)
+{
+    WineDesktopChildView *view = NULL;
+    DWORD style;
+    RECT rect;
+    BOOL visible;
+
+    if (!remote_views) return;
+    pthread_mutex_lock(&win_data_mutex);
+    view = (WineDesktopChildView *)CFDictionaryGetValue(remote_views, hwnd);
+    pthread_mutex_unlock(&win_data_mutex);
+    if (!view) return;
+
+    if (!NtUserGetWindowRect(hwnd, &rect, NtUserGetWinMonitorDpi(hwnd, MDT_DEFAULT)))
+    {
+        /* the window is gone; its process may have died without telling us */
+        remove_desktop_remote_view(hwnd);
+        return;
+    }
+    style = NtUserGetWindowLongW(hwnd, GWL_STYLE);
+    visible = (style & (WS_VISIBLE | WS_MINIMIZE)) == WS_VISIBLE;
+
+    TRACE("win %p view %p rect %s visible %d\n", hwnd, view, wine_dbgstr_rect(&rect), visible);
+    macdrv_set_desktop_child_view_rect(view, cgrect_from_rect(rect));
+    macdrv_set_desktop_child_view_hidden(view, !visible);
+    sync_desktop_view_order();
+}
+
+
+/**********************************************************************
+ *              remove_desktop_remote_view
+ */
+static void remove_desktop_remote_view(HWND hwnd)
+{
+    WineDesktopChildView *view = NULL;
+
+    if (!remote_views) return;
+    pthread_mutex_lock(&win_data_mutex);
+    if ((view = (WineDesktopChildView *)CFDictionaryGetValue(remote_views, hwnd)))
+        CFDictionaryRemoveValue(remote_views, hwnd);
+    pthread_mutex_unlock(&win_data_mutex);
+
+    TRACE("win %p view %p\n", hwnd, view);
+    if (view) macdrv_destroy_desktop_child_view(view);
+}
+
+
+/**********************************************************************
+ *              add_desktop_remote_view
+ */
+static void add_desktop_remote_view(HWND hwnd, unsigned int context_id)
+{
+    WineDesktopChildView *view;
+
+    if (!desktop_host_window || !context_id) return;
+
+    remove_desktop_remote_view(hwnd);
+    if (!(view = macdrv_create_desktop_remote_view(desktop_host_window, hwnd, context_id))) return;
+
+    pthread_mutex_lock(&win_data_mutex);
+    if (!remote_views) remote_views = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
+    CFDictionarySetValue(remote_views, hwnd, view);
+    pthread_mutex_unlock(&win_data_mutex);
+
+    TRACE("win %p view %p context %u\n", hwnd, view, context_id);
+    update_desktop_remote_view(hwnd);
+}
+
+
+/**********************************************************************
+ *              create_top_level_window
+ *
+ * Give a window that is (now) a child of the desktop its Mac representation.
+ */
+static void create_top_level_window(struct macdrv_win_data *data)
+{
+    if (desktop_host_window) create_desktop_child_view(data);
+    else if (in_remote_virtual_desktop()) create_remote_desktop_layer(data);
+    else create_cocoa_window(data);
+}
+
+
+/**********************************************************************
+ *              destroy_top_level_window
+ */
+static void destroy_top_level_window(struct macdrv_win_data *data)
+{
+    destroy_cocoa_window(data);
+    if (data->desktop_view)
+    {
+        macdrv_destroy_desktop_child_view(data->desktop_view);
+        data->desktop_view = NULL;
+    }
+    if (data->remote_layer)
+    {
+        NtUserPostMessage(NtUserGetDesktopWindow(), WM_MACDRV_DESKTOP_REMOVE_REMOTE, (WPARAM)data->hwnd, 0);
+        macdrv_destroy_remote_desktop_layer(data->remote_layer);
+        data->remote_layer = NULL;
+    }
+    data->on_screen = FALSE;
 }
 
 
@@ -757,10 +922,7 @@ static struct macdrv_win_data *macdrv_create_win_data(HWND hwnd, const struct wi
     data->rects = *rects;
 
     if (parent == NtUserGetDesktopWindow())
-    {
-        if (desktop_host_window) create_desktop_child_view(data);
-        else create_cocoa_window(data);
-    }
+        create_top_level_window(data);
 
     TRACE("win %p/%p window %s whole %s client %s\n",
            hwnd, data->cocoa_window, wine_dbgstr_rect(&data->rects.window),
@@ -1522,12 +1684,7 @@ void macdrv_DestroyWindow(HWND hwnd)
 
     if (data->drag_event) NtSetEvent(data->drag_event, NULL);
 
-    destroy_cocoa_window(data);
-    if (data->desktop_view)
-    {
-        macdrv_destroy_desktop_child_view(data->desktop_view);
-        data->desktop_view = NULL;
-    }
+    destroy_top_level_window(data);
     if (data->desktop_host)
     {
         desktop_host_window = NULL;
@@ -1603,12 +1760,12 @@ void macdrv_SetParent(HWND hwnd, HWND parent, HWND old_parent)
         if (old_parent == NtUserGetDesktopWindow())
         {
             /* destroy the old Mac window */
-            destroy_cocoa_window(data);
+            destroy_top_level_window(data);
         }
     }
     else  /* new top level window */
     {
-        create_cocoa_window(data);
+        create_top_level_window(data);
     }
     release_win_data(data);
 }
@@ -1807,6 +1964,15 @@ LRESULT macdrv_WindowMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_MACDRV_HIDE_CLIENT_VIEW:
         hide_client_view(hwnd);
         return 0;
+    case WM_MACDRV_DESKTOP_ADD_REMOTE:
+        if (hwnd == desktop_host_hwnd) add_desktop_remote_view((HWND)wp, (unsigned int)lp);
+        return 0;
+    case WM_MACDRV_DESKTOP_UPDATE_REMOTE:
+        if (hwnd == desktop_host_hwnd) update_desktop_remote_view((HWND)wp);
+        return 0;
+    case WM_MACDRV_DESKTOP_REMOVE_REMOTE:
+        if (hwnd == desktop_host_hwnd) remove_desktop_remote_view((HWND)wp);
+        return 0;
     case WM_MACDRV_SET_WIN_REGION:
         if ((data = get_win_data(hwnd)))
         {
@@ -1869,7 +2035,7 @@ BOOL macdrv_WindowPosChanging(HWND hwnd, UINT swp_flags, BOOL shaped, const stru
     if (!data && !(data = macdrv_create_win_data(hwnd, rects))) return FALSE; /* use default surface */
     data->shaped = shaped;
 
-    ret = data->cocoa_window || data->desktop_view; /* use default surface if we don't have a window */
+    ret = data->cocoa_window || data->desktop_view || data->remote_layer; /* use default surface if we don't have a window */
     release_win_data(data);
 
     return ret;
@@ -1886,7 +2052,7 @@ BOOL macdrv_GetWindowStyleMasks(HWND hwnd, UINT style, UINT ex_style, UINT *styl
     *style_mask = *ex_style_mask = 0;
 
     /* windows hosted in a virtual desktop have no Cocoa frame: win32u draws it */
-    if (virtual_desktop) return TRUE;
+    if (virtual_desktop || in_remote_virtual_desktop()) return TRUE;
     if (wf.title_bar)
     {
         *style_mask |= WS_CAPTION;
@@ -1923,6 +2089,16 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
 
     TRACE("win %p/%p new_rects %s style %08x flags %08x surface %p\n", hwnd, data->cocoa_window,
           debugstr_window_rects(new_rects), new_style, swp_flags, surface);
+
+    if (data->remote_layer)
+    {
+        macdrv_set_remote_desktop_layer_size(data->remote_layer,
+            CGSizeMake(new_rects->visible.right - new_rects->visible.left,
+                       new_rects->visible.bottom - new_rects->visible.top));
+        release_win_data(data);
+        NtUserPostMessage(NtUserGetDesktopWindow(), WM_MACDRV_DESKTOP_UPDATE_REMOTE, (WPARAM)hwnd, 0);
+        return;
+    }
 
     if (data->desktop_view)
     {

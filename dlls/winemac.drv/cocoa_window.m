@@ -4073,6 +4073,7 @@ void macdrv_clear_ime_text(void)
 {
     void* hwnd;
     WineDesktopSurfaceView* surfaceView;
+    CALayerHost* remoteHost;  /* for windows of other processes */
 }
 
 @property (nonatomic) void* hwnd;
@@ -4080,6 +4081,7 @@ void macdrv_clear_ime_text(void)
     - (instancetype) initWithHwnd:(void*)h;
     - (void) setSurfaceRect:(NSRect)rect;
     - (void) setIOSurface:(IOSurface*)surface;
+    - (void) setRemoteContextId:(CAContextID)contextId;
 
 @end
 
@@ -4104,8 +4106,26 @@ void macdrv_clear_ime_text(void)
 
     - (void) dealloc
     {
+        [remoteHost removeFromSuperlayer];
+        [remoteHost release];
         [surfaceView release];
         [super dealloc];
+    }
+
+    - (void) setRemoteContextId:(CAContextID)contextId
+    {
+        [remoteHost removeFromSuperlayer];
+        [remoteHost release];
+
+        remoteHost = [[CALayerHost layer] retain];
+        [remoteHost setContextId:contextId];
+        remoteHost.anchorPoint = CGPointZero;
+        remoteHost.magnificationFilter = kCAFilterNearest;
+        remoteHost.contentsScale = retina_on ? 2.0 : 1.0;
+        remoteHost.frame = self.layer.bounds;
+        remoteHost.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
+        [self.layer addSublayer:remoteHost];
+        [surfaceView setHidden:YES];
     }
 
     - (BOOL) isFlipped
@@ -4276,5 +4296,144 @@ void *macdrv_desktop_child_view_hwnd_at_point(WineWindow *host, CGPoint point)
         OnMainThread(block);
 
     return ret;
+}
+}
+
+
+/***********************************************************************
+ *              macdrv_create_desktop_remote_view
+ *
+ * In the desktop process: create a hidden view showing the layer that
+ * another process exported for one of its top-level windows.
+ */
+WineDesktopChildView *macdrv_create_desktop_remote_view(WineWindow *host, void *hwnd,
+                                                        unsigned int context_id)
+{
+@autoreleasepool
+{
+    __block WineDesktopChildView *view;
+
+    OnMainThread(^{
+        view = [[WineDesktopChildView alloc] initWithHwnd:hwnd];
+        [[host contentView] addSubview:view];
+        [view setRemoteContextId:context_id];
+    });
+
+    return view;
+}
+}
+
+
+/***********************************************************************
+ *              WineRemoteDesktopLayer
+ *
+ * In a process other than the desktop's: the layer tree a top-level window
+ * is drawn into, exported through a CAContext so that the desktop host can
+ * show it with a CALayerHost.  The root covers the window's visible rect;
+ * the surface layer sits at the window surface's rect inside it.
+ */
+@interface WineRemoteDesktopLayer : NSObject
+{
+@public
+    CAContext* context;
+    CALayer* root;
+    CALayer* surfaceLayer;
+}
+@end
+
+@implementation WineRemoteDesktopLayer
+
+    - (void) dealloc
+    {
+        [context setLayer:nil];
+        [context release];
+        [surfaceLayer release];
+        [root release];
+        [super dealloc];
+    }
+
+@end
+
+
+WineRemoteDesktopLayer *macdrv_create_remote_desktop_layer(unsigned int *context_id)
+{
+@autoreleasepool
+{
+    __block WineRemoteDesktopLayer *ret = nil;
+
+    OnMainThread(^{
+        WineRemoteDesktopLayer *layer = [[WineRemoteDesktopLayer alloc] init];
+
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        layer->root = [[CALayer alloc] init];
+        layer->root.anchorPoint = CGPointZero;
+        layer->root.geometryFlipped = YES;
+        layer->root.masksToBounds = YES;
+        layer->surfaceLayer = [[CALayer alloc] init];
+        layer->surfaceLayer.anchorPoint = CGPointZero;
+        layer->surfaceLayer.magnificationFilter = kCAFilterNearest;
+        [layer->root addSublayer:layer->surfaceLayer];
+        layer->context = [[CAContext contextWithCGSConnection:CGSMainConnectionID()
+                                                      options:[NSDictionary dictionary]] retain];
+        [layer->context setLayer:layer->root];
+        [CATransaction commit];
+
+        if (layer->context && [layer->context contextId])
+        {
+            *context_id = [layer->context contextId];
+            ret = layer;
+        }
+        else
+            [layer release];
+    });
+
+    return ret;
+}
+}
+
+void macdrv_destroy_remote_desktop_layer(WineRemoteDesktopLayer *layer)
+{
+@autoreleasepool
+{
+    OnMainThreadAsync(^{
+        [layer release];
+    });
+}
+}
+
+void macdrv_set_remote_desktop_layer_size(WineRemoteDesktopLayer *layer, CGSize size)
+{
+@autoreleasepool
+{
+    CGRect bounds = cgrect_mac_from_win(CGRectMake(0, 0, size.width, size.height));
+
+    OnMainThreadAsync(^{
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        layer->root.bounds = bounds;
+        [CATransaction commit];
+    });
+}
+}
+
+void macdrv_remote_desktop_layer_set_io_surface(WineRemoteDesktopLayer *layer, IOSurfaceRef s,
+                                                CGRect rect, CGRect dirty)
+{
+@autoreleasepool
+{
+    IOSurface* surface = (IOSurface*)s;
+    CGRect mac_rect = cgrect_mac_from_win(rect);
+
+    [surface retain];
+
+    OnMainThreadAsync(^{
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        layer->surfaceLayer.frame = mac_rect;
+        layer->surfaceLayer.contents = surface;
+        [CATransaction commit];
+        [surface release];
+    });
 }
 }
