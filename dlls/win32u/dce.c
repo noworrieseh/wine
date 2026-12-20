@@ -264,8 +264,8 @@ static struct window_surface *scaled_surface_create( HWND hwnd, const RECT *surf
 
 static RECT get_surface_rect( RECT rect )
 {
-    OffsetRect( &rect, -rect.left, -rect.top );
-
+    /* rect is relative to the window's visible rect; keep its offset, which is
+     * not zero when the surface was cropped to the virtual screen */
     rect.left &= ~127;
     rect.top  &= ~127;
     rect.right  = max( rect.left + 128, (rect.right + 127) & ~127 );
