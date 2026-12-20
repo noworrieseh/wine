@@ -130,6 +130,10 @@ void macdrv_send_mouse_input(HWND hwnd, UINT flags, int x, int y,
 
     if (flags & MOUSEEVENTF_ABSOLUTE || x || y) flags |= MOUSEEVENTF_MOVE;
 
+    /* events on the virtual desktop host: make them desktop-relative and let
+     * wineserver find the window under the cursor */
+    if (flags & MOUSEEVENTF_ABSOLUTE) macdrv_map_desktop_host_input(&hwnd, &x, &y);
+
     input.type              = INPUT_MOUSE;
     input.mi.dx             = x;
     input.mi.dy             = y;

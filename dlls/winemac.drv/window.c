@@ -78,6 +78,103 @@ static struct macdrv_window_features get_window_features_for_style(DWORD style, 
     return wf;
 }
 
+/* virtual desktop mode (explorer /desktop=name,WxH): the desktop window gets
+ * its own Cocoa window, the "desktop host", sized to the virtual screen. */
+static BOOL virtual_desktop;
+static UINT virtual_desktop_width, virtual_desktop_height;
+static WineWindow *desktop_host_window;  /* set once the host exists */
+static HWND desktop_host_hwnd;
+static CGPoint desktop_host_origin;      /* host content origin, Wine screen coordinates */
+
+
+/***********************************************************************
+ *              macdrv_map_desktop_host_input
+ *
+ * Convert an absolute mouse position reported for the desktop host window
+ * from Wine screen coordinates to virtual desktop coordinates, and replace
+ * *hwnd with the hosted top-level window under that point (or keep the
+ * desktop window).  wineserver uses that window's desktop as the input
+ * desktop, and win32u then finds the child under the point.  Can be called
+ * from the Cocoa main thread.
+ */
+bool macdrv_map_desktop_host_input(HWND *hwnd, int *x, int *y)
+{
+    WineWindow *host = desktop_host_window;
+    HWND hit;
+
+    if (!host || !desktop_host_hwnd || *hwnd != desktop_host_hwnd) return false;
+
+    *x -= desktop_host_origin.x;
+    *y -= desktop_host_origin.y;
+    if ((hit = macdrv_desktop_child_view_hwnd_at_point(host, CGPointMake(*x, *y)))) *hwnd = hit;
+    return true;
+}
+
+
+/***********************************************************************
+ *              macdrv_is_virtual_desktop
+ *
+ * Return TRUE if this process created a virtual desktop and hosts it.
+ */
+bool macdrv_is_virtual_desktop(void)
+{
+    return virtual_desktop;
+}
+
+
+/***********************************************************************
+ *              CreateDesktop   (MACDRV.@)
+ *
+ * Called by win32u when explorer creates a named desktop with a size.
+ * The host window itself is created along with the desktop window's
+ * driver data, in macdrv_create_win_data().
+ */
+BOOL macdrv_CreateDesktop(const WCHAR *name, UINT width, UINT height)
+{
+    TRACE("%s %ux%u\n", debugstr_w(name), width, height);
+
+    if (!width || !height) return FALSE;
+
+    virtual_desktop = TRUE;
+    virtual_desktop_width = width;
+    virtual_desktop_height = height;
+    return TRUE;
+}
+
+
+/***********************************************************************
+ *              get_desktop_host_features
+ */
+static struct macdrv_window_features get_desktop_host_features(void)
+{
+    struct macdrv_window_features wf = {0};
+
+    wf.title_bar = TRUE;
+    wf.close_button = TRUE;
+    wf.minimize_button = TRUE;
+    wf.shadow = TRUE;
+    return wf;
+}
+
+
+/***********************************************************************
+ *              get_desktop_host_frame
+ *
+ * The host window keeps the virtual desktop's size but is placed by the
+ * user, not by Wine: start it centered on the main display.
+ */
+static CGRect get_desktop_host_frame(const RECT *visible)
+{
+    CGRect main_rect = cgrect_win_from_mac(CGDisplayBounds(CGMainDisplayID()));
+    CGFloat width = max(1, visible->right - visible->left);
+    CGFloat height = max(1, visible->bottom - visible->top);
+
+    return CGRectMake(floor(CGRectGetMidX(main_rect) - width / 2),
+                      floor(CGRectGetMidY(main_rect) - height / 2),
+                      width, height);
+}
+
+
 /***********************************************************************
  *              get_cocoa_window_features
  */
@@ -263,6 +360,16 @@ static void set_cocoa_window_properties(struct macdrv_win_data *data)
     WineWindow *owner_win;
     struct macdrv_window_features wf;
     struct macdrv_window_state state;
+
+    if (data->desktop_host)
+    {
+        wf = get_desktop_host_features();
+        macdrv_set_cocoa_window_features(data->cocoa_window, &wf);
+        memset(&state, 0, sizeof(state));
+        /* the host takes key status; keyboard input is routed to the focus by wineserver */
+        macdrv_set_cocoa_window_state(data->cocoa_window, &state);
+        return;
+    }
 
     style = NtUserGetWindowLongW(data->hwnd, GWL_STYLE);
     ex_style = NtUserGetWindowLongW(data->hwnd, GWL_EXSTYLE);
@@ -539,6 +646,89 @@ static void destroy_cocoa_window(struct macdrv_win_data *data)
 }
 
 
+/**********************************************************************
+ *              create_desktop_host
+ *
+ * Create the Cocoa window that shows the desktop window in virtual
+ * desktop mode.  It is an ordinary WineWindow whose hwnd is the desktop
+ * window, so the desktop's window surface and title flow through the
+ * usual paths.
+ */
+static void create_desktop_host(struct macdrv_win_data *data)
+{
+    struct macdrv_thread_data *thread_data = macdrv_init_thread_data();
+    struct macdrv_window_features wf = get_desktop_host_features();
+    CGRect frame = get_desktop_host_frame(&data->rects.visible);
+    WCHAR text[1024];
+
+    TRACE("creating desktop host for %p, frame %s\n", data->hwnd, wine_dbgstr_cgrect(frame));
+
+    data->cocoa_window = macdrv_create_cocoa_window(&wf, frame, data->hwnd, thread_data->queue);
+    if (!data->cocoa_window)
+    {
+        ERR("failed to create the virtual desktop host window\n");
+        return;
+    }
+    data->desktop_host = TRUE;
+    desktop_host_window = data->cocoa_window;
+    desktop_host_hwnd = data->hwnd;
+    desktop_host_origin = frame.origin;
+
+    set_cocoa_window_properties(data);
+
+    if (!NtUserInternalGetWindowText(data->hwnd, text, ARRAY_SIZE(text))) text[0] = 0;
+    macdrv_set_cocoa_window_title(data->cocoa_window, text, wcslen(text));
+}
+
+
+/**********************************************************************
+ *              create_desktop_child_view
+ *
+ * In virtual desktop mode, top-level windows are views in the host.
+ */
+static void create_desktop_child_view(struct macdrv_win_data *data)
+{
+    data->desktop_view = macdrv_create_desktop_child_view(desktop_host_window, data->hwnd);
+    if (!data->desktop_view) return;
+    macdrv_set_desktop_child_view_rect(data->desktop_view, cgrect_from_rect(data->rects.visible));
+    TRACE("win %p view %p rect %s\n", data->hwnd, data->desktop_view, wine_dbgstr_rect(&data->rects.visible));
+}
+
+
+/**********************************************************************
+ *              sync_desktop_view_order
+ *
+ * Restack the hosted views to match Wine's z-order of top-level windows.
+ */
+static void sync_desktop_view_order(void)
+{
+    WineDesktopChildView *views[512];
+    unsigned int count = 0, i;
+    HWND hwnd;
+
+    if (!desktop_host_window) return;
+
+    /* GW_CHILD of the desktop is the topmost window */
+    for (hwnd = NtUserGetWindowRelative(NtUserGetDesktopWindow(), GW_CHILD);
+         hwnd && count < ARRAY_SIZE(views);
+         hwnd = NtUserGetWindowRelative(hwnd, GW_HWNDNEXT))
+    {
+        struct macdrv_win_data *data = get_win_data(hwnd);
+        if (data && data->desktop_view) views[count++] = data->desktop_view;
+        release_win_data(data);
+    }
+
+    /* reverse into bottom-to-top order */
+    for (i = 0; i < count / 2; i++)
+    {
+        WineDesktopChildView *tmp = views[i];
+        views[i] = views[count - 1 - i];
+        views[count - 1 - i] = tmp;
+    }
+    macdrv_order_desktop_child_views(desktop_host_window, views, count);
+}
+
+
 /***********************************************************************
  *              macdrv_create_win_data
  *
@@ -554,14 +744,23 @@ static struct macdrv_win_data *macdrv_create_win_data(HWND hwnd, const struct wi
     if (!(parent = NtUserGetAncestor(hwnd, GA_PARENT)))  /* desktop */
     {
         macdrv_init_thread_data();
-        return NULL;
+        if (!virtual_desktop || hwnd != NtUserGetDesktopWindow()) return NULL;
+
+        if (!(data = alloc_win_data(hwnd))) return NULL;
+        data->rects = *rects;
+        create_desktop_host(data);
+        TRACE("desktop %p/%p window %s\n", hwnd, data->cocoa_window, wine_dbgstr_rect(&data->rects.window));
+        return data;
     }
 
     if (!(data = alloc_win_data(hwnd))) return NULL;
     data->rects = *rects;
 
     if (parent == NtUserGetDesktopWindow())
-        create_cocoa_window(data);
+    {
+        if (desktop_host_window) create_desktop_child_view(data);
+        else create_cocoa_window(data);
+    }
 
     TRACE("win %p/%p window %s whole %s client %s\n",
            hwnd, data->cocoa_window, wine_dbgstr_rect(&data->rects.window),
@@ -767,6 +966,25 @@ RGNDATA *get_region_data(HRGN hrgn, HDC hdc_lptodp)
 static void sync_window_position(struct macdrv_win_data *data, UINT swp_flags, const struct window_rects *old_rects)
 {
     CGRect frame = cgrect_from_rect(data->rects.visible);
+
+    if (data->desktop_host)
+    {
+        CGRect host_frame;
+
+        /* the user places the host; when the desktop changes size (startup,
+         * display mode changes) center it again on the main display */
+        macdrv_get_cocoa_window_frame(data->cocoa_window, &host_frame);
+        if (!data->on_screen || !CGSizeEqualToSize(host_frame.size, frame.size))
+            host_frame = get_desktop_host_frame(&data->rects.visible);
+        constrain_window_frame(NULL, &host_frame.size);
+        if (host_frame.size.width < 1 || host_frame.size.height < 1)
+            host_frame.size.width = host_frame.size.height = 1;
+        macdrv_set_cocoa_window_frame(data->cocoa_window, &host_frame);
+        desktop_host_origin = host_frame.origin;
+        TRACE("desktop %p/%p rect %s host frame %s\n", data->hwnd, data->cocoa_window,
+              wine_dbgstr_rect(&data->rects.visible), wine_dbgstr_cgrect(host_frame));
+        return;
+    }
 
     if (data->cocoa_window)
     {
@@ -1246,7 +1464,8 @@ void macdrv_SetDesktopWindow(HWND hwnd)
 
     if (!width && !height)  /* not initialized yet */
     {
-        CGRect rect = macdrv_get_desktop_rect();
+        CGRect rect = virtual_desktop ? CGRectMake(0, 0, virtual_desktop_width, virtual_desktop_height)
+                                      : macdrv_get_desktop_rect();
 
         SERVER_START_REQ(set_window_pos)
         {
@@ -1304,6 +1523,16 @@ void macdrv_DestroyWindow(HWND hwnd)
     if (data->drag_event) NtSetEvent(data->drag_event, NULL);
 
     destroy_cocoa_window(data);
+    if (data->desktop_view)
+    {
+        macdrv_destroy_desktop_child_view(data->desktop_view);
+        data->desktop_view = NULL;
+    }
+    if (data->desktop_host)
+    {
+        desktop_host_window = NULL;
+        desktop_host_hwnd = 0;
+    }
 
     CFDictionaryRemoveValue(win_datas, hwnd);
     release_win_data(data);
@@ -1640,7 +1869,7 @@ BOOL macdrv_WindowPosChanging(HWND hwnd, UINT swp_flags, BOOL shaped, const stru
     if (!data && !(data = macdrv_create_win_data(hwnd, rects))) return FALSE; /* use default surface */
     data->shaped = shaped;
 
-    ret = !!data->cocoa_window; /* use default surface if we don't have a window */
+    ret = data->cocoa_window || data->desktop_view; /* use default surface if we don't have a window */
     release_win_data(data);
 
     return ret;
@@ -1655,6 +1884,9 @@ BOOL macdrv_GetWindowStyleMasks(HWND hwnd, UINT style, UINT ex_style, UINT *styl
     struct macdrv_window_features wf = get_window_features_for_style(style, ex_style, FALSE);
 
     *style_mask = *ex_style_mask = 0;
+
+    /* windows hosted in a virtual desktop have no Cocoa frame: win32u draws it */
+    if (virtual_desktop) return TRUE;
     if (wf.title_bar)
     {
         *style_mask |= WS_CAPTION;
@@ -1692,6 +1924,22 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
     TRACE("win %p/%p new_rects %s style %08x flags %08x surface %p\n", hwnd, data->cocoa_window,
           debugstr_window_rects(new_rects), new_style, swp_flags, surface);
 
+    if (data->desktop_view)
+    {
+        BOOL visible = (new_style & (WS_VISIBLE | WS_MINIMIZE)) == WS_VISIBLE;
+        BOOL restack = visible && (!data->on_screen || !(swp_flags & SWP_NOZORDER));
+
+        macdrv_set_desktop_child_view_rect(data->desktop_view, cgrect_from_rect(new_rects->visible));
+        if (visible != data->on_screen)
+        {
+            macdrv_set_desktop_child_view_hidden(data->desktop_view, !visible);
+            data->on_screen = visible;
+        }
+        release_win_data(data);
+        if (restack) sync_desktop_view_order();
+        return;
+    }
+
     if (!data->cocoa_window) goto done;
 
     if (data->on_screen)
@@ -1725,7 +1973,7 @@ void macdrv_WindowPosChanged(HWND hwnd, HWND insert_after, HWND owner_hint, UINT
         }
     }
 
-    if (fullscreen || fullscreen != data->fullscreen)
+    if (!data->desktop_host && (fullscreen || fullscreen != data->fullscreen))
     {
         CGRect rect = (fullscreen && !EqualRect(&data->rects.window, &data->rects.visible)) ? cgrect_from_rect(data->rects.window) : CGRectZero;
         macdrv_set_window_mask(data->cocoa_window, rect);
@@ -1745,6 +1993,14 @@ done:
 void macdrv_window_close_requested(HWND hwnd)
 {
     HMENU sysmenu;
+
+    if (virtual_desktop && hwnd == NtUserGetDesktopWindow())
+    {
+        /* closing the host ends the desktop; explorer handles SC_CLOSE with ExitWindows */
+        TRACE("closing virtual desktop %p\n", hwnd);
+        NtUserPostMessage(hwnd, WM_SYSCOMMAND, SC_CLOSE, 0);
+        return;
+    }
 
     if (NtUserGetClassLongW(hwnd, GCL_STYLE) & CS_NOCLOSE)
     {
@@ -1783,7 +2039,13 @@ void macdrv_window_frame_changed(HWND hwnd, const macdrv_event *event)
 
     if (!hwnd) return;
     if (!(data = get_win_data(hwnd))) return;
-    if (!data->on_screen || data->minimized)
+    if (data->desktop_host)
+    {
+        CGRect frame = event->window_frame_changed.frame;
+        desktop_host_origin = frame.origin;
+        TRACE("desktop host moved to %s\n", wine_dbgstr_cgrect(frame));
+    }
+    if (!data->on_screen || data->minimized || data->desktop_host)
     {
         release_win_data(data);
         return;
@@ -1839,6 +2101,7 @@ bool macdrv_window_got_focus(HWND hwnd)
     unsigned int style = NtUserGetWindowLongW(hwnd, GWL_STYLE);
 
     if (!hwnd) return false;
+    if (desktop_host_hwnd && hwnd == desktop_host_hwnd) return true;
 
     TRACE("win %p enabled %d visible %d style %08x fg %p\n",
           hwnd, NtUserIsWindowEnabled(hwnd), NtUserIsWindowVisible(hwnd), style,

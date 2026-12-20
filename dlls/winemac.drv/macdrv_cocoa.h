@@ -89,6 +89,7 @@ enum {
 #define DECLARE_PROTO(x) typedef struct __ ## x *x ## _id
 #endif
 DECLARE_CLASS(WineContentView);
+DECLARE_CLASS(WineDesktopChildView);
 DECLARE_CLASS(WineEventQueue);
 DECLARE_CLASS(WineMetalView);
 DECLARE_CLASS(WineOpenGLContext);
@@ -452,6 +453,17 @@ extern void macdrv_get_cocoa_window_frame(WineWindow *window, CGRect* out_frame)
 extern void macdrv_set_cocoa_parent_window(WineWindow *window, WineWindow *parent);
 extern void macdrv_window_set_io_surface(WineWindow *window, IOSurfaceRef s, CGRect rect, CGRect dirty);
 extern void macdrv_window_shape_changed(WineWindow *window, bool has_shape);
+
+/* virtual desktop: top-level windows drawn as views inside the desktop host */
+extern WineDesktopChildView *macdrv_create_desktop_child_view(WineWindow *host, void *hwnd);
+extern void macdrv_destroy_desktop_child_view(WineDesktopChildView *view);
+extern void macdrv_set_desktop_child_view_rect(WineDesktopChildView *view, CGRect rect);
+extern void macdrv_set_desktop_child_view_hidden(WineDesktopChildView *view, bool hidden);
+extern void macdrv_desktop_child_view_set_io_surface(WineDesktopChildView *view, IOSurfaceRef s,
+                                                     CGRect rect, CGRect dirty);
+extern void macdrv_order_desktop_child_views(WineWindow *host, WineDesktopChildView **views,
+                                             unsigned int count);
+extern void *macdrv_desktop_child_view_hwnd_at_point(WineWindow *host, CGPoint point);
 extern void macdrv_set_window_shape(WineWindow *window, const CGRect *rects, int count);
 extern void macdrv_set_window_alpha(WineWindow *window, CGFloat alpha);
 extern void macdrv_window_use_per_pixel_alpha(WineWindow *window, bool use_per_pixel_alpha);

@@ -179,6 +179,7 @@ extern UINT macdrv_UpdateDisplayDevices(const struct gdi_device_manager *device_
 extern UINT macdrv_GetDeviceGammaRamp(PHYSDEV dev, LPVOID ramp);
 extern UINT macdrv_SetDeviceGammaRamp(PHYSDEV dev, LPVOID ramp);
 extern BOOL macdrv_ClipCursor(const RECT *clip, BOOL reset);
+extern BOOL macdrv_CreateDesktop(const WCHAR *name, UINT width, UINT height);
 extern LRESULT macdrv_NotifyIcon(HWND hwnd, UINT msg, NOTIFYICONDATAW *data);
 extern void macdrv_CleanupIcons(HWND hwnd);
 extern LRESULT macdrv_DesktopWindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam);
@@ -240,6 +241,7 @@ struct macdrv_win_data
     HWND                hwnd;                   /* hwnd that this private data belongs to */
     WineWindow         *cocoa_window;
     WineContentView    *client_view;
+    WineDesktopChildView *desktop_view;         /* view inside the desktop host (virtual desktop mode) */
     struct window_rects rects;                  /* window rects in monitor DPI, relative to parent client area */
     HANDLE              drag_event;             /* event to signal that Cocoa-driven window dragging has ended */
     unsigned int        on_screen : 1;          /* is window ordered in? (minimized or not) */
@@ -249,6 +251,7 @@ struct macdrv_win_data
     unsigned int        per_pixel_alpha : 1;    /* is window using per-pixel alpha? */
     unsigned int        minimized : 1;          /* is window minimized? */
     unsigned int        fullscreen : 1;         /* is the window visible rect fullscreen? (unrelated to native AppKit/Cocoa fullscreen) */
+    unsigned int        desktop_host : 1;       /* is this the desktop window, hosted in its own Cocoa window (virtual desktop mode)? */
 };
 
 struct macdrv_client_surface
@@ -261,6 +264,8 @@ struct macdrv_client_surface
 extern struct macdrv_client_surface *impl_from_client_surface(struct client_surface *client);
 extern bool macdrv_client_surface_acquire_metal_swapchain(struct macdrv_client_surface *surface);
 
+extern bool macdrv_is_virtual_desktop(void);
+extern bool macdrv_map_desktop_host_input(HWND *hwnd, int *x, int *y);
 extern struct macdrv_win_data *get_win_data(HWND hwnd);
 extern void release_win_data(struct macdrv_win_data *data);
 extern void hide_client_view(HWND hwnd);

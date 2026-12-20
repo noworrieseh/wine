@@ -224,6 +224,7 @@ static const struct user_driver_funcs macdrv_funcs =
     .pBeep = macdrv_Beep,
     .pChangeDisplaySettings = macdrv_ChangeDisplaySettings,
     .pClipCursor = macdrv_ClipCursor,
+    .pCreateDesktop = macdrv_CreateDesktop,
     .pNotifyIcon = macdrv_NotifyIcon,
     .pCleanupIcons = macdrv_CleanupIcons,
     .pClipboardWindowProc = macdrv_ClipboardWindowProc,

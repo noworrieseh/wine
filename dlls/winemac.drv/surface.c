@@ -45,6 +45,7 @@ struct macdrv_window_surface
 {
     struct window_surface   header;
     WineWindow             *window;
+    WineDesktopChildView   *view;           /* set instead of window for windows hosted in a virtual desktop */
     IOSurfaceRef            front_buffer;
     IOSurfaceRef            back_buffer;
     vImage_Buffer           shape_mask;
@@ -168,9 +169,14 @@ static BOOL macdrv_surface_flush(struct window_surface *window_surface, const RE
 
     surface->back_buffer = surface->front_buffer;
     surface->front_buffer = io_surface;
-    macdrv_window_set_io_surface(surface->window, io_surface, cgrect_from_rect(*rect), cgrect_from_rect(*dirty));
-
-    if (shape_changed) macdrv_window_shape_changed(surface->window, !!shape_bits);
+    if (surface->view)
+        macdrv_desktop_child_view_set_io_surface(surface->view, io_surface, cgrect_from_rect(*rect),
+                                                 cgrect_from_rect(*dirty));
+    else
+    {
+        macdrv_window_set_io_surface(surface->window, io_surface, cgrect_from_rect(*rect), cgrect_from_rect(*dirty));
+        if (shape_changed) macdrv_window_shape_changed(surface->window, !!shape_bits);
+    }
 
     /* The window may have been previously drawn with client_surface, for example, when the window
      * had been a target for a D3D swapchain. Hide the client_view so that it doesn't occlude the
@@ -210,7 +216,8 @@ static struct macdrv_window_surface *get_mac_surface(struct window_surface *surf
 /***********************************************************************
  *              create_surface
  */
-static struct window_surface *create_surface(HWND hwnd, WineWindow *window, const RECT *rect)
+static struct window_surface *create_surface(HWND hwnd, WineWindow *window, WineDesktopChildView *view,
+                                             const RECT *rect)
 {
     struct macdrv_window_surface *surface;
     int width = rect->right - rect->left, height = rect->bottom - rect->top;
@@ -257,6 +264,7 @@ static struct window_surface *create_surface(HWND hwnd, WineWindow *window, cons
     {
         surface = get_mac_surface(window_surface);
         surface->window = window;
+        surface->view = view;
         surface->front_buffer = io_surface1;
         surface->back_buffer = io_surface2;
         if (vImageBuffer_Init(&surface->shape_mask, height, width, 32, kvImageNoFlags))
@@ -292,7 +300,7 @@ BOOL macdrv_CreateWindowSurface(HWND hwnd, BOOL layered, const RECT *surface_rec
         data->ulw_layered = TRUE;
     }
 
-    *surface = create_surface(hwnd, data->cocoa_window, surface_rect);
+    *surface = create_surface(hwnd, data->cocoa_window, data->desktop_view, surface_rect);
 
     release_win_data(data);
     return TRUE;

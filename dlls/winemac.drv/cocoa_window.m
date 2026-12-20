@@ -3998,3 +3998,283 @@ void macdrv_clear_ime_text(void)
             [[window contentView] clearMarkedText];
     });
 }
+
+
+/***********************************************************************
+ *              WineDesktopChildView
+ *
+ * In virtual desktop mode, each top-level Wine window is drawn by one of
+ * these views inside the desktop host's content view instead of having a
+ * Cocoa window of its own.  The view covers the window's visible rect and
+ * clips to it; the window surface (which win32u pads to 32-pixel
+ * multiples) is shown by an inner view.  Input is taken by the host and
+ * routed by wineserver.
+ */
+@interface WineDesktopSurfaceView : NSView
+{
+    IOSurface* _ioSurface;
+}
+
+    - (void) setIOSurface:(IOSurface*)surface;
+
+@end
+
+@implementation WineDesktopSurfaceView
+
+    - (instancetype) initWithFrame:(NSRect)frame
+    {
+        self = [super initWithFrame:frame];
+        if (self)
+        {
+            [self setWantsLayer:YES];
+            [self setLayerContentsRedrawPolicy:NSViewLayerContentsRedrawOnSetNeedsDisplay];
+        }
+        return self;
+    }
+
+    - (void) dealloc
+    {
+        [_ioSurface release];
+        [super dealloc];
+    }
+
+    - (BOOL) isFlipped
+    {
+        return YES;
+    }
+
+    - (BOOL) wantsUpdateLayer
+    {
+        return YES;
+    }
+
+    - (void) updateLayer
+    {
+        self.layer.contents = _ioSurface;
+    }
+
+    - (NSView*) hitTest:(NSPoint)point
+    {
+        return nil;
+    }
+
+    - (void) setIOSurface:(IOSurface*)surface
+    {
+        [surface retain];
+        [_ioSurface release];
+        _ioSurface = surface;
+        [self setNeedsDisplay:YES];
+    }
+
+@end
+
+
+@interface WineDesktopChildView : NSView
+{
+    void* hwnd;
+    WineDesktopSurfaceView* surfaceView;
+}
+
+@property (nonatomic) void* hwnd;
+
+    - (instancetype) initWithHwnd:(void*)h;
+    - (void) setSurfaceRect:(NSRect)rect;
+    - (void) setIOSurface:(IOSurface*)surface;
+
+@end
+
+@implementation WineDesktopChildView
+
+    @synthesize hwnd;
+
+    - (instancetype) initWithHwnd:(void*)h
+    {
+        self = [super initWithFrame:NSZeroRect];
+        if (self)
+        {
+            hwnd = h;
+            [self setWantsLayer:YES];
+            [self setClipsToBounds:YES];
+            [self setHidden:YES];
+            surfaceView = [[WineDesktopSurfaceView alloc] initWithFrame:NSZeroRect];
+            [self addSubview:surfaceView];
+        }
+        return self;
+    }
+
+    - (void) dealloc
+    {
+        [surfaceView release];
+        [super dealloc];
+    }
+
+    - (BOOL) isFlipped
+    {
+        return YES;
+    }
+
+    - (NSView*) hitTest:(NSPoint)point
+    {
+        return nil;  /* the host takes all input */
+    }
+
+    - (void) setSurfaceRect:(NSRect)rect
+    {
+        [surfaceView setFrame:rect];
+    }
+
+    - (void) setIOSurface:(IOSurface*)surface
+    {
+        [surfaceView setIOSurface:surface];
+    }
+
+@end
+
+
+/***********************************************************************
+ *              macdrv_create_desktop_child_view
+ *
+ * Create a hidden view for a top-level window inside the desktop host.
+ * The caller owns the returned reference.
+ */
+WineDesktopChildView *macdrv_create_desktop_child_view(WineWindow *host, void *hwnd)
+{
+@autoreleasepool
+{
+    __block WineDesktopChildView *view;
+
+    OnMainThread(^{
+        view = [[WineDesktopChildView alloc] initWithHwnd:hwnd];
+        [[host contentView] addSubview:view];
+    });
+
+    return view;
+}
+}
+
+/***********************************************************************
+ *              macdrv_destroy_desktop_child_view
+ */
+void macdrv_destroy_desktop_child_view(WineDesktopChildView *view)
+{
+@autoreleasepool
+{
+    OnMainThread(^{
+        [view removeFromSuperview];
+        [view release];
+    });
+}
+}
+
+/***********************************************************************
+ *              macdrv_set_desktop_child_view_rect
+ *
+ * rect is the window's visible rect in desktop (Wine) coordinates.
+ */
+void macdrv_set_desktop_child_view_rect(WineDesktopChildView *view, CGRect rect)
+{
+@autoreleasepool
+{
+    CGRect mac_rect = cgrect_mac_from_win(rect);
+
+    OnMainThreadAsync(^{
+        [view setFrame:NSRectFromCGRect(mac_rect)];
+    });
+}
+}
+
+/***********************************************************************
+ *              macdrv_set_desktop_child_view_hidden
+ */
+void macdrv_set_desktop_child_view_hidden(WineDesktopChildView *view, bool hidden)
+{
+@autoreleasepool
+{
+    OnMainThreadAsync(^{
+        [view setHidden:hidden];
+    });
+}
+}
+
+/***********************************************************************
+ *              macdrv_desktop_child_view_set_io_surface
+ *
+ * Like macdrv_window_set_io_surface, for a window hosted in the desktop.
+ * rect is the surface rect relative to the window's visible rect.
+ */
+void macdrv_desktop_child_view_set_io_surface(WineDesktopChildView *view, IOSurfaceRef s,
+                                              CGRect rect, CGRect dirty)
+{
+@autoreleasepool
+{
+    IOSurface* surface = (IOSurface*)s;
+    CGRect mac_rect = cgrect_mac_from_win(rect);
+
+    [surface retain];
+
+    OnMainThreadAsync(^{
+        [view setSurfaceRect:NSRectFromCGRect(mac_rect)];
+        [view setIOSurface:surface];
+        [surface release];
+    });
+}
+}
+
+/***********************************************************************
+ *              macdrv_order_desktop_child_views
+ *
+ * Restack the hosted views; views[0] is the bottom-most.
+ */
+void macdrv_order_desktop_child_views(WineWindow *host, WineDesktopChildView **views,
+                                      unsigned int count)
+{
+@autoreleasepool
+{
+    NSArray* order = [NSArray arrayWithObjects:views count:count];
+
+    OnMainThreadAsync(^{
+        NSView* content = [host contentView];
+
+        for (WineDesktopChildView* view in order)
+        {
+            if ([view superview] == content)
+                [content addSubview:view positioned:NSWindowAbove relativeTo:nil];
+        }
+    });
+}
+}
+
+/***********************************************************************
+ *              macdrv_desktop_child_view_hwnd_at_point
+ *
+ * Return the hwnd of the topmost visible hosted window containing point
+ * (desktop coordinates), or NULL if the point is over the desktop itself.
+ */
+void *macdrv_desktop_child_view_hwnd_at_point(WineWindow *host, CGPoint point)
+{
+@autoreleasepool
+{
+    __block void *ret = NULL;
+    NSPoint mac_point = NSPointFromCGPoint(cgrect_mac_from_win(CGRectMake(point.x, point.y, 0, 0)).origin);
+    dispatch_block_t block = ^{
+        for (NSView* view in [[[host contentView] subviews] reverseObjectEnumerator])
+        {
+            if ([view isKindOfClass:[WineDesktopChildView class]] && ![view isHidden] &&
+                NSPointInRect(mac_point, [view frame]))
+            {
+                ret = [(WineDesktopChildView*)view hwnd];
+                break;
+            }
+        }
+    };
+
+    /* mouse input is reported from the main thread, where OnMainThread()
+     * would wait for itself */
+    if ([NSThread isMainThread])
+        block();
+    else
+        OnMainThread(block);
+
+    return ret;
+}
+}

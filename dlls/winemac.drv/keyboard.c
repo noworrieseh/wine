@@ -1011,6 +1011,9 @@ void macdrv_key_event(HWND hwnd, const macdrv_event *event)
 
     if (!vkey) return;
 
+    /* keys typed into the virtual desktop host go to the focus window */
+    if (macdrv_is_virtual_desktop() && hwnd == NtUserGetDesktopWindow()) hwnd = NULL;
+
     flags = 0;
     if (event->type == KEY_RELEASE) flags |= KEYEVENTF_KEYUP;
     if (scan & 0x100)               flags |= KEYEVENTF_EXTENDEDKEY;
