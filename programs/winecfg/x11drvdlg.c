@@ -110,10 +110,10 @@ static BOOL can_enable_desktop(void)
     wcscpy( key, L"System\\CurrentControlSet\\Control\\Video\\{" );
     if (!GlobalGetAtomNameW(guid_atom, key + wcslen(key), 40)) return ret;
     wcscat( key, L"}\\0000" );
+    /* any graphics driver can host a virtual desktop */
     if ((value = get_reg_key(HKEY_LOCAL_MACHINE, key, L"GraphicsDriver", NULL)))
     {
-        if(wcscmp(value, L"winemac.drv"))
-            ret = TRUE;
+        ret = TRUE;
         free(value);
     }
     return ret;
