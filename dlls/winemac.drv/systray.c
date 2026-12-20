@@ -243,6 +243,9 @@ LRESULT macdrv_NotifyIcon(HWND hwnd, UINT msg, NOTIFYICONDATAW *data)
     BOOL ret = FALSE;
     struct tray_icon *icon;
 
+    /* in a virtual desktop, explorer shows the icons in its own taskbar */
+    if (macdrv_is_desktop_host()) return -1;
+
     switch (msg)
     {
     case NIM_ADD:

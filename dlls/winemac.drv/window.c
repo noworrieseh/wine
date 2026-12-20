@@ -144,6 +144,91 @@ bool macdrv_is_virtual_desktop(void)
 
 
 /***********************************************************************
+ *              macdrv_forward_cursor_to_desktop_host
+ *
+ * In a process whose desktop is hosted by another process, send a cursor
+ * change to the host.  System cursors go by name, in a global atom; other
+ * cursors are shown as the arrow for now.  Returns false if not hosted.
+ */
+bool macdrv_forward_cursor_to_desktop_host(CFStringRef name, bool hidden)
+{
+    static pthread_mutex_t mutex = PTHREAD_MUTEX_INITIALIZER;
+    static CFMutableDictionaryRef atoms;  /* cursor name -> atom, so that each is added once */
+    RTL_ATOM atom = 0;
+
+    if (!in_remote_virtual_desktop()) return false;
+
+    if (!hidden)
+    {
+        CFNumberRef number;
+        int value;
+
+        if (!name) name = CFSTR("arrowCursor");
+
+        pthread_mutex_lock(&mutex);
+        if (!atoms) atoms = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+                                                      &kCFTypeDictionaryValueCallBacks);
+        if ((number = CFDictionaryGetValue(atoms, name)) && CFNumberGetValue(number, kCFNumberIntType, &value))
+            atom = value;
+        else
+        {
+            WCHAR buffer[64];
+            CFIndex len = min(CFStringGetLength(name), ARRAY_SIZE(buffer));
+
+            CFStringGetCharacters(name, CFRangeMake(0, len), (UniChar *)buffer);
+            if (!NtAddAtom(buffer, len * sizeof(WCHAR), &atom))
+            {
+                value = atom;
+                number = CFNumberCreate(NULL, kCFNumberIntType, &value);
+                CFDictionarySetValue(atoms, name, number);
+                CFRelease(number);
+            }
+        }
+        pthread_mutex_unlock(&mutex);
+        if (!atom) return true;
+    }
+
+    NtUserPostMessage(NtUserGetDesktopWindow(), WM_MACDRV_DESKTOP_SET_CURSOR, hidden, atom);
+    return true;
+}
+
+
+/**********************************************************************
+ *              set_cursor_from_remote
+ *
+ * In the desktop process: show a cursor that a client process set.
+ */
+static void set_cursor_from_remote(BOOL hidden, RTL_ATOM atom)
+{
+    char buffer[sizeof(ATOM_BASIC_INFORMATION) + 64 * sizeof(WCHAR)];
+    ATOM_BASIC_INFORMATION *info = (ATOM_BASIC_INFORMATION *)buffer;
+    CFStringRef name;
+
+    if (hidden)
+    {
+        macdrv_set_cursor(NULL, NULL);
+        return;
+    }
+    if (NtQueryInformationAtom(atom, AtomBasicInformation, info, sizeof(buffer), NULL)) return;
+    name = CFStringCreateWithCharacters(NULL, (UniChar *)info->Name, info->NameLength / sizeof(WCHAR));
+    TRACE("cursor %s\n", debugstr_cf(name));
+    macdrv_set_cursor(name, NULL);
+    CFRelease(name);
+}
+
+
+/***********************************************************************
+ *              macdrv_is_desktop_host
+ *
+ * Return TRUE if this process shows a virtual desktop in its host window.
+ */
+bool macdrv_is_desktop_host(void)
+{
+    return desktop_host_window != NULL;
+}
+
+
+/***********************************************************************
  *              CreateDesktop   (MACDRV.@)
  *
  * Called by win32u when explorer creates a named desktop with a size.
@@ -698,6 +783,25 @@ static void destroy_cocoa_window(struct macdrv_win_data *data)
 
 
 /**********************************************************************
+ *              set_main_thread_desktop
+ *
+ * Runs on the Cocoa main thread, which reports input and app activation
+ * and looks up windows such as the clipboard manager.  In the process
+ * hosting a virtual desktop it must use that desktop, not the one the
+ * process started on, or merely looking would create the latter.
+ */
+static void set_main_thread_desktop(void *arg)
+{
+    HDESK desktop = arg;
+
+    if (!NtUserSetThreadDesktop(desktop))
+        WARN("failed to move the main thread to desktop %p\n", desktop);
+    else
+        TRACE("main thread now on desktop %p\n", desktop);
+}
+
+
+/**********************************************************************
  *              create_desktop_host
  *
  * Create the Cocoa window that shows the desktop window in virtual
@@ -725,6 +829,7 @@ static void create_desktop_host(struct macdrv_win_data *data)
     desktop_host_hwnd = data->hwnd;
     desktop_host_origin = frame.origin;
     NtUserSetProp(data->hwnd, desktop_host_propW, (HANDLE)1);
+    macdrv_call_on_main_thread(set_main_thread_desktop, NtUserGetThreadDesktop(GetCurrentThreadId()));
 
     set_cocoa_window_properties(data);
 
@@ -2052,6 +2157,9 @@ LRESULT macdrv_WindowMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
     case WM_MACDRV_DESKTOP_REMOVE_REMOTE:
         if (hwnd == desktop_host_hwnd) remove_desktop_remote_view((HWND)wp);
+        return 0;
+    case WM_MACDRV_DESKTOP_SET_CURSOR:
+        if (hwnd == desktop_host_hwnd) set_cursor_from_remote(wp, lp);
         return 0;
     case WM_MACDRV_DESKTOP_SYNC_FULLSCREEN:
         if (hwnd == desktop_host_hwnd && (data = get_win_data(hwnd)))

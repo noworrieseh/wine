@@ -132,7 +132,9 @@ void macdrv_send_mouse_input(HWND hwnd, UINT flags, int x, int y,
 
     /* events on the virtual desktop host: make them desktop-relative and let
      * wineserver find the window under the cursor */
-    if (flags & MOUSEEVENTF_ABSOLUTE) macdrv_map_desktop_host_input(&hwnd, &x, &y);
+    if ((flags & MOUSEEVENTF_ABSOLUTE) && macdrv_map_desktop_host_input(&hwnd, &x, &y) &&
+        (flags & ~(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE)))
+        TRACE("desktop host button flags %#x at (%d,%d) -> %p\n", flags, x, y, hwnd);
 
     input.type              = INPUT_MOUSE;
     input.mi.dx             = x;
@@ -810,7 +812,10 @@ void macdrv_SetCursor(HWND hwnd, HCURSOR cursor)
 
 done:
     TRACE("setting cursor with cursor_name %s cursor_frames %p\n", debugstr_cf(cursor_name), cursor_frames);
-    macdrv_set_cursor(cursor_name, cursor_frames);
+    /* in a process whose windows are shown by another process's virtual desktop
+     * host, only the host (the active app) can change what the user sees */
+    if (!macdrv_forward_cursor_to_desktop_host(cursor_name, !cursor))
+        macdrv_set_cursor(cursor_name, cursor_frames);
     if (cursor_name) CFRelease(cursor_name);
     if (cursor_frames) CFRelease(cursor_frames);
 }

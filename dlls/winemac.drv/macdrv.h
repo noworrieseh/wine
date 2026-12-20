@@ -143,6 +143,7 @@ enum macdrv_window_messages
     WM_MACDRV_DESKTOP_REMOVE_REMOTE,    /* to the desktop: wp = hwnd */
     WM_MACDRV_DESKTOP_MINIMIZE_HOST,    /* to the desktop: minimize the host window */
     WM_MACDRV_DESKTOP_SYNC_FULLSCREEN,  /* to the desktop: enter full screen if it fits the display */
+    WM_MACDRV_DESKTOP_SET_CURSOR,       /* to the desktop: wp = hide, lp = atom of a system cursor name */
 };
 
 struct macdrv_thread_data
@@ -271,6 +272,8 @@ extern struct macdrv_client_surface *impl_from_client_surface(struct client_surf
 extern bool macdrv_client_surface_acquire_metal_swapchain(struct macdrv_client_surface *surface);
 
 extern bool macdrv_is_virtual_desktop(void);
+extern bool macdrv_is_desktop_host(void);
+extern bool macdrv_forward_cursor_to_desktop_host(CFStringRef name, bool hidden);
 extern bool macdrv_map_desktop_host_input(HWND *hwnd, int *x, int *y);
 extern struct macdrv_win_data *get_win_data(HWND hwnd);
 extern void release_win_data(struct macdrv_win_data *data);

@@ -4605,3 +4605,19 @@ void macdrv_enter_cocoa_window_fullscreen(WineWindow *window)
     });
 }
 }
+
+
+/***********************************************************************
+ *              macdrv_call_on_main_thread
+ *
+ * Run a C function asynchronously on the Cocoa main thread.
+ */
+void macdrv_call_on_main_thread(void (*func)(void *), void *arg)
+{
+@autoreleasepool
+{
+    OnMainThreadAsync(^{
+        func(arg);
+    });
+}
+}
