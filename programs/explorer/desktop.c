@@ -677,6 +677,11 @@ static LRESULT CALLBACK clipboard_wndproc( HWND hwnd, UINT msg, WPARAM wp, LPARA
  *
  * Thread running inside the desktop process to manage the clipboard
  */
+/* the desktop this explorer manages, if not the one the process started on;
+ * new threads start on the latter, so helper threads switch over before
+ * creating windows, or they would create (and show) that other desktop */
+static HDESK managed_desktop;
+
 static DWORD WINAPI clipboard_thread( void *arg )
 {
     static const WCHAR clipboard_classname[] = L"__wine_clipboard_manager";
@@ -684,6 +689,7 @@ static DWORD WINAPI clipboard_thread( void *arg )
     ATOM atom;
     MSG msg;
 
+    if (managed_desktop) SetThreadDesktop( managed_desktop );
     if (!wait_clipboard_mutex()) return 0;
 
     memset( &class, 0, sizeof(class) );
@@ -740,6 +746,7 @@ static DWORD WINAPI display_settings_restorer_thread( void *param )
     MSG msg;
 
     SetThreadDescription( GetCurrentThread(), L"wine_explorer_display_settings_restorer" );
+    if (managed_desktop) SetThreadDesktop( managed_desktop );
 
     wait_named_mutex( L"__wine_display_settings_restorer_mutex" );
 
@@ -1260,6 +1267,7 @@ void manage_desktop( WCHAR *arg )
             ExitProcess( 1 );
         }
         SetThreadDesktop( desktop );
+        managed_desktop = desktop;
     }
 
     /* the desktop process should always have an admin token */
