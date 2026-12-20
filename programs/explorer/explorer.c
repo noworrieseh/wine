@@ -336,6 +336,12 @@ static IExplorerBrowserEvents *make_explorer_events(explorer_info *info)
     return &ret->IExplorerBrowserEvents_iface;
 }
 
+/* a shell namespace path such as "::{20D04FE0-3AEA-1069-A2D8-08002B30309D}" (My Computer) */
+static BOOL is_shell_namespace_path(const WCHAR *path)
+{
+    return path[0] == ':' && path[1] == ':';
+}
+
 static IShellFolder *get_starting_shell_folder(WCHAR *path)
 {
     IShellFolder* desktop,*folder;
@@ -393,7 +399,9 @@ static void make_explorer_window(parameters_struct *params)
     CoCreateInstance(&CLSID_ShellWindows, NULL, CLSCTX_LOCAL_SERVER,
             &IID_IShellWindows, (void **)&sw);
 
-    if (params->root[0])
+    if (params->root[0] && is_shell_namespace_path(params->root))
+        path = wcsdup(params->root);
+    else if (params->root[0])
     {
         size = GetFullPathNameW(params->root, 0, NULL, NULL);
         path = malloc( size * sizeof(WCHAR) );
@@ -930,7 +938,7 @@ int WINAPI wWinMain(HINSTANCE hinstance,
         ERR( "Could not initialize COM\n" );
         ExitProcess(EXIT_FAILURE);
     }
-    if(parameters.root[0] && !PathIsDirectoryW(parameters.root))
+    if(parameters.root[0] && !is_shell_namespace_path(parameters.root) && !PathIsDirectoryW(parameters.root))
         if(ShellExecuteW(NULL,NULL,parameters.root,NULL,NULL,SW_SHOWDEFAULT) > (HINSTANCE)32)
             ExitProcess(EXIT_SUCCESS);
     init_info.dwSize = sizeof(INITCOMMONCONTROLSEX);
