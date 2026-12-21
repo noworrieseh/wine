@@ -1,24 +1,24 @@
 @ stub WldpIsAppApprovedByPolicy
-@ stub WldpIsProductionConfiguration
-@ stub WldpIsWcosProductionConfiguration
-@ stub WldpQueryPolicySettingEnabled2
-@ stub WldpQueryPolicySettingEnabled
+@ stdcall WldpIsProductionConfiguration(ptr)
+@ stdcall WldpIsWcosProductionConfiguration(ptr)
+@ stdcall WldpQueryPolicySettingEnabled2(wstr ptr)
+@ stdcall WldpQueryPolicySettingEnabled(long ptr)
 @ stub WldpQueryPolicySettingEnabledInternal
 @ stdcall WldpQueryWindowsLockdownMode(ptr)
-@ stub WldpQueryWindowsLockdownRestriction
+@ stdcall WldpQueryWindowsLockdownRestriction(ptr)
 @ stub WldpResetProductionConfiguration
 @ stub WldpResetWcosProductionConfiguration
 @ stub WldpSetWindowsLockdownRestriction
 @ stub WldpTraceLoggingWDACBlockDialogShown
 @ stub WldpAddDeveloperCertificateForDynamicCodeTrust
 @ stub WldpCheckDeviceEncryptionNotStarted
-@ stub WldpCheckRetailConfiguration
+@ stdcall WldpCheckRetailConfiguration(ptr ptr ptr ptr)
 @ stub WldpCheckWcosDeviceEncryptionSecure
 @ stub WldpDisableDeveloperMode
 @ stub WldpEnableDeveloperMode
 @ stdcall WldpGetLockdownPolicy(ptr ptr long)
 @ stub WldpIsAllowedEntryPoint
-@ stub WldpIsClassInApprovedList
+@ stdcall WldpIsClassInApprovedList(ptr ptr ptr long)
 @ stub WldpIsDebugAllowed
 @ stdcall WldpIsDynamicCodePolicyEnabled(ptr)
 @ stub WldpIsProductionConfigurationInProc

@@ -61,3 +61,84 @@ HRESULT WINAPI WldpQueryWindowsLockdownMode(WLDP_WINDOWS_LOCKDOWN_MODE *lockdown
     *lockdown_mode = WLDP_WINDOWS_LOCKDOWN_MODE_UNLOCKED;
     return S_OK;
 }
+
+/***********************************************************************
+ *      WldpCheckRetailConfiguration (wldp.@)
+ */
+HRESULT WINAPI WldpCheckRetailConfiguration(void *reserved, BOOL *is_retail, DWORD *unk1, DWORD *unk2)
+{
+    /* Windows 10 ignores the first parameter and doesn't check the pointers */
+    TRACE("%p, %p, %p, %p\n", reserved, is_retail, unk1, unk2);
+    *is_retail = TRUE;
+    *unk1 = 0;
+    *unk2 = 0;
+    return S_OK;
+}
+
+/***********************************************************************
+ *      WldpIsProductionConfiguration (wldp.@)
+ */
+HRESULT WINAPI WldpIsProductionConfiguration(BOOL *is_production)
+{
+    TRACE("%p\n", is_production);
+    if (!is_production) return E_INVALIDARG;
+    *is_production = TRUE;
+    return S_OK;
+}
+
+/***********************************************************************
+ *      WldpIsWcosProductionConfiguration (wldp.@)
+ */
+HRESULT WINAPI WldpIsWcosProductionConfiguration(BOOL *is_production)
+{
+    TRACE("%p\n", is_production);
+    if (!is_production) return E_INVALIDARG;
+    *is_production = FALSE;
+    return S_OK;
+}
+
+/***********************************************************************
+ *      WldpQueryPolicySettingEnabled (wldp.@)
+ */
+HRESULT WINAPI WldpQueryPolicySettingEnabled(DWORD setting, BOOL *enabled)
+{
+    TRACE("%lu, %p\n", setting, enabled);
+    if (!enabled) return E_INVALIDARG;
+    *enabled = FALSE;
+    return S_OK;
+}
+
+/***********************************************************************
+ *      WldpQueryPolicySettingEnabled2 (wldp.@)
+ */
+HRESULT WINAPI WldpQueryPolicySettingEnabled2(const WCHAR *setting, BOOL *enabled)
+{
+    TRACE("%s, %p\n", debugstr_w(setting), enabled);
+    if (!enabled) return E_INVALIDARG;
+    *enabled = FALSE;
+    return S_OK;
+}
+
+/***********************************************************************
+ *      WldpIsClassInApprovedList (wldp.@)
+ *
+ * No lockdown policy is enforced, so every class is approved.
+ */
+HRESULT WINAPI WldpIsClassInApprovedList(const CLSID *clsid, const void *host, BOOL *approved, DWORD flags)
+{
+    TRACE("%s, %p, %p, %#lx\n", debugstr_guid(clsid), host, approved, flags);
+    if (!approved) return E_INVALIDARG;
+    *approved = TRUE;
+    return S_OK;
+}
+
+/***********************************************************************
+ *      WldpQueryWindowsLockdownRestriction (wldp.@)
+ */
+HRESULT WINAPI WldpQueryWindowsLockdownRestriction(DWORD *restriction)
+{
+    TRACE("%p\n", restriction);
+    if (!restriction) return E_INVALIDARG;
+    *restriction = 0;
+    return S_OK;
+}
