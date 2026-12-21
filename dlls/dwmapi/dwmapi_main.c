@@ -385,3 +385,121 @@ HRESULT WINAPI DwmShowContact(DWORD pointer_id, enum DWM_SHOWCONTACT showcontact
     FIXME("pointer_id %#lx, showcontact %#x stub\n", pointer_id, showcontact);
     return S_OK;
 }
+
+/*
+ * Private DWM entry points that Windows 10's native shell imports by ordinal:
+ * window transitions, thumbnails, live preview and accent blur. There is no
+ * compositor behind them, so they fail the way Windows does when composition
+ * is off, and callers fall back to drawing without the effect.
+ */
+
+/**********************************************************************
+ *           DwmpActivateLivePreview (DWMAPI.113)
+ */
+HRESULT WINAPI DwmpActivateLivePreview(void)
+{
+    TRACE("\n");
+    return DWM_E_COMPOSITIONDISABLED;
+}
+
+/**********************************************************************
+ *           DwmpQueryThumbnailType (DWMAPI.114)
+ */
+HRESULT WINAPI DwmpQueryThumbnailType(void)
+{
+    TRACE("\n");
+    return DWM_E_COMPOSITIONDISABLED;
+}
+
+/**********************************************************************
+ *           DwmpRegisterThumbnail (DWMAPI.124)
+ */
+HRESULT WINAPI DwmpRegisterThumbnail(void)
+{
+    TRACE("\n");
+    return DWM_E_COMPOSITIONDISABLED;
+}
+
+/**********************************************************************
+ *           DwmpBeginTransitionRequest (DWMAPI.138)
+ */
+HRESULT WINAPI DwmpBeginTransitionRequest(void)
+{
+    TRACE("\n");
+    return DWM_E_COMPOSITIONDISABLED;
+}
+
+/**********************************************************************
+ *           DwmpTransitionWindow (DWMAPI.139)
+ */
+HRESULT WINAPI DwmpTransitionWindow(void)
+{
+    TRACE("\n");
+    return DWM_E_COMPOSITIONDISABLED;
+}
+
+/**********************************************************************
+ *           DwmpEndTransitionRequest (DWMAPI.140)
+ */
+HRESULT WINAPI DwmpEndTransitionRequest(void)
+{
+    TRACE("\n");
+    return DWM_E_COMPOSITIONDISABLED;
+}
+
+/**********************************************************************
+ *           DwmpTransitionWindowWithRects (DWMAPI.141)
+ */
+HRESULT WINAPI DwmpTransitionWindowWithRects(void)
+{
+    TRACE("\n");
+    return DWM_E_COMPOSITIONDISABLED;
+}
+
+/**********************************************************************
+ *           DwmpUpdateAccentBlurRect (DWMAPI.159)
+ */
+HRESULT WINAPI DwmpUpdateAccentBlurRect(void)
+{
+    TRACE("\n");
+    return DWM_E_COMPOSITIONDISABLED;
+}
+
+/**********************************************************************
+ *           DwmRenderGesture         (DWMAPI.@)
+ */
+HRESULT WINAPI DwmRenderGesture(int type, UINT count, const DWORD *ids, const POINT *points)
+{
+    return DWM_E_COMPOSITIONDISABLED;
+}
+
+/**********************************************************************
+ *           DwmTetherContact         (DWMAPI.@)
+ */
+HRESULT WINAPI DwmTetherContact(DWORD id, BOOL enable, POINT pt)
+{
+    return DWM_E_COMPOSITIONDISABLED;
+}
+
+/**********************************************************************
+ *           DwmGetUnmetTabRequirements         (DWMAPI.@)
+ */
+HRESULT WINAPI DwmGetUnmetTabRequirements(HWND hwnd, enum DWM_TAB_WINDOW_REQUIREMENTS *requirements)
+{
+    TRACE("%p %p\n", hwnd, requirements);
+
+    if (!requirements) return E_INVALIDARG;
+    /* the system has no window tabs */
+    *requirements = DWMTWR_IMPLEMENTED_BY_SYSTEM;
+    return S_OK;
+}
+
+/* stubs for the native Windows 10 shell; signatures not modelled */
+/***********************************************************************
+ *      DwmQueryThumbnailSourceSize
+ */
+LONG WINAPI DwmQueryThumbnailSourceSize(void)
+{
+    FIXME("stub\n");
+    return 0x80263001 /* DWM_E_COMPOSITIONDISABLED */;
+}

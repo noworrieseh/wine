@@ -210,6 +210,21 @@ typedef struct _DWM_PRESENT_PARAMETERS {
 
 #pragma pack(pop)
 
+enum DWM_TAB_WINDOW_REQUIREMENTS
+{
+    DWMTWR_NONE                  = 0x0000,
+    DWMTWR_IMPLEMENTED_BY_SYSTEM = 0x0001,
+    DWMTWR_WINDOW_RELATIONSHIP   = 0x0002,
+    DWMTWR_WINDOW_STYLES         = 0x0004,
+    DWMTWR_WINDOW_REGION         = 0x0008,
+    DWMTWR_WINDOW_DWM_ATTRIBUTES = 0x0010,
+    DWMTWR_WINDOW_MARGINS        = 0x0020,
+    DWMTWR_TABBING_ENABLED       = 0x0040,
+    DWMTWR_USER_POLICY           = 0x0080,
+    DWMTWR_GROUP_POLICY          = 0x0100,
+    DWMTWR_APP_COMPAT            = 0x0200,
+};
+
 DWMAPI DwmAttachMilContent(HWND);
 DWMAPI_(BOOL) DwmDefWindowProc(HWND, UINT, WPARAM, LPARAM, LRESULT*);
 DWMAPI DwmDetachMilContent(HWND);
@@ -223,6 +238,7 @@ DWMAPI DwmGetCompositionTimingInfo(HWND,DWM_TIMING_INFO*);
 DWMAPI DwmGetGraphicsStreamClient(UINT, UUID *);
 DWMAPI DwmGetGraphicsStreamTransformHint(UINT, MilMatrix3x2D *);
 DWMAPI DwmGetTransportAttributes(BOOL*, BOOL*, DWORD*);
+DWMAPI DwmGetUnmetTabRequirements(HWND, enum DWM_TAB_WINDOW_REQUIREMENTS*);
 DWMAPI DwmGetWindowAttribute(HWND, DWORD, PVOID, DWORD);
 DWMAPI DwmInvalidateIconicBitmaps(HWND);
 DWMAPI DwmIsCompositionEnabled(BOOL*);
