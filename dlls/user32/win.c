@@ -370,7 +370,15 @@ HWND WIN_CreateWindowEx( CREATESTRUCTW *cs, LPCWSTR className, HINSTANCE module,
         }
     }
 
-    if (!unicode && cs->lpszName)
+    if (cs->lpszName && IS_INTRESOURCE(cs->lpszName))
+    {
+        /* a resource ordinal instead of a name, as native callers sometimes pass */
+        name_buf[0] = 0xffff;
+        name_buf[1] = LOWORD(cs->lpszName);
+        name_buf[2] = 0;
+        RtlInitUnicodeString( &window_name, name_buf );
+    }
+    else if (!unicode && cs->lpszName)
     {
         const char *nameA = (const char *)cs->lpszName;
         /* resource ID string is a special case */
