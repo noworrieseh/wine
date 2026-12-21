@@ -25,7 +25,7 @@
 @ stub WinStationConnectA
 @ stub WinStationConnectCallback
 @ stub WinStationConnectW
-@ stub WinStationDisconnect
+@ stdcall WinStationDisconnect()
 @ stub WinStationEnumerateA
 @ stub WinStationEnumerateLicenses
 @ stub WinStationEnumerateProcesses
@@ -43,6 +43,7 @@
 @ stub WinStationGetTermSrvCountersValue
 @ stub WinStationInstallLicense
 @ stub WinStationIsHelpAssistantSession
+@ stdcall WinStationIsSessionRemoteable(ptr long ptr)
 @ stub WinStationNameFromLogonIdA
 @ stub WinStationNameFromLogonIdW
 @ stub WinStationNtsdDebug
@@ -63,7 +64,7 @@
 @ stub WinStationSendWindowMessage
 @ stub WinStationServerPing
 @ stub WinStationSetInformationA
-@ stub WinStationSetInformationW
+@ stdcall WinStationSetInformationW()
 @ stub WinStationSetPoolCount
 @ stub WinStationShadow
 @ stub WinStationShadowStop

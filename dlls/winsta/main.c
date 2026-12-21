@@ -35,6 +35,20 @@ BOOLEAN WINAPI WinStationQueryInformationA( HANDLE server, ULONG logon_id, WINST
     return FALSE;
 }
 
+BOOLEAN WINAPI WinStationIsSessionRemoteable( HANDLE server, ULONG session_id, BOOLEAN *remoteable )
+{
+    TRACE( "%p %lu %p\n", server, session_id, remoteable );
+
+    if (!remoteable)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    /* Wine only has the local console session */
+    *remoteable = FALSE;
+    return TRUE;
+}
+
 BOOLEAN WINAPI WinStationQueryInformationW( HANDLE server, ULONG logon_id, WINSTATIONINFOCLASS class,
                                             void *info, ULONG len, ULONG *ret_len )
 {
@@ -87,5 +101,26 @@ BOOLEAN WINAPI WinStationEnumerateW( HANDLE server, PSESSIONIDW *sessionids, ULO
 {
     FIXME( "%p %p %p\n", server, sessionids, count );
     SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+    return FALSE;
+}
+
+/* stubs for the native Windows 10 shell; signatures not modelled */
+/***********************************************************************
+ *      WinStationSetInformationW
+ */
+BOOL WINAPI WinStationSetInformationW(void)
+{
+    FIXME("stub\n");
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return FALSE;
+}
+
+/***********************************************************************
+ *      WinStationDisconnect
+ */
+BOOL WINAPI WinStationDisconnect(void)
+{
+    FIXME("stub\n");
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
     return FALSE;
 }
