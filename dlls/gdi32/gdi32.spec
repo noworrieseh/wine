@@ -51,7 +51,7 @@
 @ stdcall CopyMetaFileA(long str)
 @ stdcall CopyMetaFileW(long wstr)
 @ stdcall CreateBitmap(long long long long ptr)
-# @ stub CreateBitmapFromDxSurface
+@ stdcall CreateBitmapFromDxSurface(ptr long long long ptr)
 # @ stub CreateBitmapFromDxSurface2
 @ stdcall CreateBitmapIndirect(ptr)
 @ stdcall CreateBrushIndirect(ptr)
@@ -63,6 +63,7 @@
 @ stdcall CreateDCW(wstr wstr wstr ptr)
 @ stdcall CreateDIBPatternBrush(long long)
 @ stdcall CreateDIBPatternBrushPt(ptr long)
+@ stdcall CreateDPIScaledDIBSection(long ptr long ptr long long long)
 @ stdcall CreateDIBSection(long ptr long ptr long long)
 @ stdcall CreateDIBitmap(long ptr long ptr ptr long)
 # @ stub CreateDPIScaledDIBSection
@@ -366,6 +367,7 @@
 @ stdcall GetCurrentPositionEx(long ptr)
 @ stdcall GetDCBrushColor(long)
 # @ stub GetDCDpiScaleValue
+@ stdcall GetDCDpiScaleValue(long)
 @ stdcall GetDCOrgEx(long ptr)
 @ stdcall GetDCPenColor(long)
 @ stdcall GetDIBColorTable(long long long ptr)
@@ -513,7 +515,7 @@
 @ stdcall PolylineTo(long ptr long)
 @ stdcall PtInRegion(long long long) NtGdiPtInRegion
 @ stdcall PtVisible(long long long) NtGdiPtVisible
-# @ stub QueryFontAssocStatus
+@ stdcall QueryFontAssocStatus()
 @ stdcall RealizePalette(long)
 @ stdcall RectInRegion(long ptr) NtGdiRectInRegion
 @ stdcall RectVisible(long ptr) NtGdiRectVisible
@@ -605,7 +607,7 @@
 @ stdcall SetICMProfileA(long str)
 @ stdcall SetICMProfileW(long wstr)
 @ stdcall SetLayout(long long)
-# @ stub SetLayoutWidth
+@ stdcall SetLayoutWidth(long long long)
 @ stdcall SetMagicColors(ptr long long) NtGdiSetMagicColors
 @ stdcall SetMapMode(long long)
 @ stdcall SetMapperFlags(long long)

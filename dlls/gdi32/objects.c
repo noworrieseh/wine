@@ -1094,3 +1094,47 @@ BOOL WINAPI GdiDllInitialize( HINSTANCE inst, DWORD reason, LPVOID reserved )
     FIXME( "stub\n" );
     return TRUE;
 }
+
+/***********************************************************************
+ *           CreateDPIScaledDIBSection    (GDI32.@)
+ */
+HBITMAP WINAPI CreateDPIScaledDIBSection( HDC hdc, const BITMAPINFO *bmi, UINT usage, void **bits,
+                                          HANDLE section, DWORD offset, DWORD dpi )
+{
+    return CreateDIBSection( hdc, bmi, usage, bits, section, offset );
+}
+
+/***********************************************************************
+ *           GetDCDpiScaleValue    (GDI32.@)
+ *
+ * Integer scale factor of a DC; Wine DCs are never GDI-scaled.
+ */
+int WINAPI GetDCDpiScaleValue( HDC hdc )
+{
+    return 1;
+}
+
+/***********************************************************************
+ *           QueryFontAssocStatus    (GDI32.@)
+ */
+DWORD WINAPI QueryFontAssocStatus(void)
+{
+    return 0;
+}
+
+/***********************************************************************
+ *           SetLayoutWidth    (GDI32.@)
+ */
+DWORD WINAPI SetLayoutWidth( HDC hdc, LONG width, DWORD layout )
+{
+    return SetLayout( hdc, layout );
+}
+
+/***********************************************************************
+ *           CreateBitmapFromDxSurface    (GDI32.@)
+ */
+HBITMAP WINAPI CreateBitmapFromDxSurface( HDC hdc, UINT width, UINT height, DWORD format, HANDLE surface )
+{
+    FIXME( "(%p %u %u %#lx %p): stub\n", hdc, width, height, format, surface );
+    return 0;
+}
