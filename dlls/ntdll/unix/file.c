@@ -5065,6 +5065,13 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
         else status = STATUS_INFO_LENGTH_MISMATCH;
         break;
 
+    case FileStorageReserveIdInformation:
+        /* storage reserve areas are an NTFS feature; accept and ignore */
+        if (len >= sizeof(ULONG))
+            TRACE( "ignoring FileStorageReserveIdInformation %u\n", *(ULONG *)ptr );
+        else status = STATUS_INFO_LENGTH_MISMATCH;
+        break;
+
     case FileAllInformation:
         status = STATUS_INVALID_INFO_CLASS;
         break;
