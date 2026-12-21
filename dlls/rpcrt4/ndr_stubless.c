@@ -2312,3 +2312,14 @@ __ASM_GLOBAL_FUNC( Ndr64AsyncClientCall,
 #endif
 
 #endif /* _WIN64 */
+
+/***********************************************************************
+ *            NdrStubCall3 [RPCRT4.@]
+ *
+ * The 64-bit stubless server entry point of newer MIDL; same as NdrStubCall2.
+ */
+LONG WINAPI NdrStubCall3( struct IRpcStubBuffer *stub, struct IRpcChannelBuffer *channel,
+                          PRPC_MESSAGE msg, DWORD *phase )
+{
+    return NdrStubCall2( stub, channel, msg, phase );
+}

@@ -113,6 +113,12 @@ BOOL fill_delegated_proxy_table(IUnknownVtbl *vtbl, DWORD num)
         FIXME( "%lu methods not supported\n", num );
         return FALSE;
     }
+    /* The tables of newer MIDL versions are complete and in read-only memory. */
+    if (vtbl->QueryInterface && vtbl->AddRef && vtbl->Release)
+    {
+        for (i = 0; i < num - 3; i++) if (!entry[i]) break;
+        if (i == num - 3) return TRUE;
+    }
     vtbl->QueryInterface = IUnknown_QueryInterface_Proxy;
     vtbl->AddRef = IUnknown_AddRef_Proxy;
     vtbl->Release = IUnknown_Release_Proxy;
@@ -467,4 +473,40 @@ void WINAPI NdrStubGetBuffer(LPRPCSTUBBUFFER iface,
   }
 
   pStubMsg->Buffer = pStubMsg->RpcMsg->Buffer;
+}
+
+/* The exported names of the delegating ("buffer 2") stub methods, which MIDL
+ * generated stubs of Windows 8 and later reference through CStdStubBuffer2_METHODS.
+ * The stubs are built by NdrDllGetClassObject, so they have the layout above. */
+
+/***********************************************************************
+ *           CStdStubBuffer2_QueryInterface [RPCRT4.@]
+ */
+HRESULT WINAPI CStdStubBuffer2_QueryInterface(LPRPCSTUBBUFFER iface, REFIID riid, LPVOID *obj)
+{
+    return CStdStubBuffer_QueryInterface(iface, riid, obj);
+}
+
+/***********************************************************************
+ *           CStdStubBuffer2_Connect [RPCRT4.@]
+ */
+HRESULT WINAPI CStdStubBuffer2_Connect(LPRPCSTUBBUFFER iface, LPUNKNOWN server)
+{
+    return CStdStubBuffer_Delegating_Connect(iface, server);
+}
+
+/***********************************************************************
+ *           CStdStubBuffer2_Disconnect [RPCRT4.@]
+ */
+void WINAPI CStdStubBuffer2_Disconnect(LPRPCSTUBBUFFER iface)
+{
+    CStdStubBuffer_Delegating_Disconnect(iface);
+}
+
+/***********************************************************************
+ *           CStdStubBuffer2_CountRefs [RPCRT4.@]
+ */
+ULONG WINAPI CStdStubBuffer2_CountRefs(LPRPCSTUBBUFFER iface)
+{
+    return CStdStubBuffer_Delegating_CountRefs(iface);
 }
