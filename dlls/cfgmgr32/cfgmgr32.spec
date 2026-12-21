@@ -212,8 +212,8 @@
 @ stub CM_Request_Device_EjectW
 @ stub CM_Request_Device_Eject_ExA
 @ stub CM_Request_Device_Eject_ExW
-@ stub CM_Request_Eject_PC
-@ stub CM_Request_Eject_PC_Ex
+@ stdcall CM_Request_Eject_PC()
+@ stdcall CM_Request_Eject_PC_Ex(ptr)
 @ stub CM_RestoreAll_DefaultPowerSchemes
 @ stub CM_Restore_DefaultPowerScheme
 @ stub CM_Run_Detection

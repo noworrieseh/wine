@@ -2258,3 +2258,22 @@ WORD WINAPI CM_Get_Version( void )
     TRACE( "\n" );
     return 0x0400;
 }
+
+/* stubs for the native Windows 10 shell; signatures not modelled */
+/***********************************************************************
+ *      CM_Request_Eject_PC
+ */
+CONFIGRET WINAPI CM_Request_Eject_PC(void)
+{
+    FIXME("stub\n");
+    return CR_CALL_NOT_IMPLEMENTED;
+}
+
+/***********************************************************************
+ *      CM_Request_Eject_PC_Ex
+ */
+CONFIGRET WINAPI CM_Request_Eject_PC_Ex(HMACHINE machine)
+{
+    FIXME("stub\n");
+    return CR_CALL_NOT_IMPLEMENTED;
+}
