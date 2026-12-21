@@ -305,6 +305,7 @@ DIALOGINFO *DIALOG_get_info( HWND hwnd, BOOL create )
         dlgInfo->yBaseUnit   = 0;
         dlgInfo->idResult    = IDOK;
         dlgInfo->flags       = 0;
+        dlgInfo->dpi_behavior = 0;
         NtUserSetDialogInfo( hwnd, dlgInfo );
     }
 

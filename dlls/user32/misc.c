@@ -22,6 +22,7 @@
  */
 
 #include <stdarg.h>
+#include <string.h>
 
 #include "windef.h"
 #include "wine/windef16.h"
@@ -541,3 +542,672 @@ LRESULT WINAPI ImeWndProcW( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
     if (!imm_ime_wnd_proc) return DefWindowProcW(hwnd, msg, wParam, lParam);
     return imm_ime_wnd_proc( hwnd, msg, wParam, lParam, FALSE );
 }
+
+
+/*
+ * Private shell entry points that Windows 10's native explorer imports by
+ * ordinal. Wine has no win32k shell bookkeeping behind them, so they report
+ * the plain desktop case.
+ */
+
+/**********************************************************************
+ *              SetChildWindowNoActivate (USER32.2005)
+ */
+BOOL WINAPI SetChildWindowNoActivate( HWND hwnd )
+{
+    FIXME( "%p: stub\n", hwnd );
+
+    if (!IsWindow( hwnd ))
+    {
+        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+        return FALSE;
+    }
+    if (hwnd == GetDesktopWindow() || NtUserGetAncestor( hwnd, GA_PARENT ) == GetDesktopWindow())
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/**********************************************************************
+ *              GetProcessUIContextInformation (USER32.2521)
+ */
+BOOL WINAPI GetProcessUIContextInformation( HANDLE process, DWORD *info )
+{
+    TRACE( "%p, %p\n", process, info );
+
+    if (!info)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    info[0] = 0;  /* PROCESS_UICONTEXT_DESKTOP */
+    info[1] = 0;  /* flags */
+    return TRUE;
+}
+
+/**********************************************************************
+ *              SetBrokeredForeground (USER32.2522)
+ *
+ * Fails like this on Windows for the windows of ordinary programs.
+ */
+BOOL WINAPI SetBrokeredForeground( HWND hwnd )
+{
+    TRACE( "%p\n", hwnd );
+    SetLastError( ERROR_INVALID_PARAMETER );
+    return FALSE;
+}
+
+/**********************************************************************
+ *              EnableMouseInputForCursorSuppression (USER32.2519)
+ *
+ * Mouse input can be turned off while the pointer is hidden, before the desktop is ready. Here
+ * it is always on; explorer turns it on when the user's session has started.
+ */
+BOOL WINAPI EnableMouseInputForCursorSuppression( BOOL enable )
+{
+    TRACE( "%d\n", enable );
+    return enable;
+}
+
+/**********************************************************************
+ *              IsMouseInputEnabled (USER32.2520)
+ */
+BOOL WINAPI IsMouseInputEnabled(void)
+{
+    TRACE( "\n" );
+    return TRUE;
+}
+
+/**********************************************************************
+ *              IsShellFrameWindow (USER32.2573)
+ */
+BOOL WINAPI IsShellFrameWindow( HWND hwnd )
+{
+    TRACE( "%p\n", hwnd );
+    return FALSE;
+}
+
+/**********************************************************************
+ *              IsShellManagedWindow (USER32.2574)
+ */
+BOOL WINAPI IsShellManagedWindow( HWND hwnd )
+{
+    TRACE( "%p\n", hwnd );
+    return FALSE;
+}
+
+/**********************************************************************
+ *              EnableWindowResizeOptimization (USER32.2611)
+ */
+BOOL WINAPI EnableWindowResizeOptimization( HWND hwnd, BOOL enable )
+{
+    TRACE( "%p, %d\n", hwnd, enable );
+    return TRUE;
+}
+
+static const WCHAR shell_change_notify_prop[] = L"__wine_shell_change_notify_window";
+
+/**********************************************************************
+ *              SetShellChangeNotifyWindow (USER32.@)
+ *
+ * Registers the window that receives shell change notifications for the whole desktop.
+ */
+BOOL WINAPI SetShellChangeNotifyWindow( HWND hwnd )
+{
+    TRACE( "%p\n", hwnd );
+    return SetPropW( GetDesktopWindow(), shell_change_notify_prop, hwnd );
+}
+
+/**********************************************************************
+ *              GetShellChangeNotifyWindow (USER32.@)
+ */
+HWND WINAPI GetShellChangeNotifyWindow(void)
+{
+    HWND hwnd = GetPropW( GetDesktopWindow(), shell_change_notify_prop );
+
+    if (hwnd && !IsWindow( hwnd )) hwnd = 0;
+    TRACE( "returning %p\n", hwnd );
+    return hwnd;
+}
+
+/**********************************************************************
+ *              GhostWindowFromHungWindow (USER32.@)
+ *
+ * Windows shows a ghost copy in place of a window that stopped responding. Wine doesn't, so no
+ * window has one or is one.
+ */
+HWND WINAPI GhostWindowFromHungWindow( HWND hwnd )
+{
+    TRACE( "%p\n", hwnd );
+    return 0;
+}
+
+/**********************************************************************
+ *              HungWindowFromGhostWindow (USER32.@)
+ */
+HWND WINAPI HungWindowFromGhostWindow( HWND hwnd )
+{
+    TRACE( "%p\n", hwnd );
+    return 0;
+}
+
+/**********************************************************************
+ *              GetWindowProcessHandle (USER32.@)
+ */
+HANDLE WINAPI GetWindowProcessHandle( HWND hwnd, DWORD access )
+{
+    DWORD pid;
+
+    TRACE( "%p %#lx\n", hwnd, access );
+    if (!GetWindowThreadProcessId( hwnd, &pid )) return 0;
+    return OpenProcess( access, FALSE, pid );
+}
+
+/**********************************************************************
+ *              IsSETEnabled (USER32.@)
+ *
+ * Shutdown event tracker: ask for the reason of a shutdown.
+ */
+BOOL WINAPI IsSETEnabled(void)
+{
+    return FALSE;
+}
+
+/**********************************************************************
+ *              InjectKeyboardInput (USER32.@)
+ */
+BOOL WINAPI InjectKeyboardInput( const void *input, int count )
+{
+    FIXME( "%p %d: stub\n", input, count );
+    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+    return FALSE;
+}
+
+/**********************************************************************
+ *              InjectMouseInput (USER32.@)
+ */
+BOOL WINAPI InjectMouseInput( const void *input, int count )
+{
+    FIXME( "%p %d: stub\n", input, count );
+    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+    return FALSE;
+}
+
+/**********************************************************************
+ *              GetWindowFeedbackSetting (USER32.@)
+ *
+ * Touch and pen input has no visual feedback here, so there are no settings to keep.
+ */
+BOOL WINAPI GetWindowFeedbackSetting( HWND hwnd, FEEDBACK_TYPE type, DWORD flags, UINT32 *size, void *config )
+{
+    TRACE( "%p %d %#lx %p %p\n", hwnd, type, flags, size, config );
+    return FALSE;  /* not configured */
+}
+
+/**********************************************************************
+ *              SetWindowFeedbackSetting (USER32.@)
+ */
+BOOL WINAPI SetWindowFeedbackSetting( HWND hwnd, FEEDBACK_TYPE type, DWORD flags, UINT32 size, const void *config )
+{
+    TRACE( "%p %d %#lx %u %p\n", hwnd, type, flags, size, config );
+    if (IsWindow( hwnd )) return TRUE;
+    SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+    return FALSE;
+}
+
+/**********************************************************************
+ *              GetDialogDpiChangeBehavior (USER32.@)
+ */
+DIALOG_DPI_CHANGE_BEHAVIORS WINAPI GetDialogDpiChangeBehavior( HWND hwnd )
+{
+    DIALOGINFO *info;
+
+    TRACE( "%p\n", hwnd );
+
+    if (!IsWindow( hwnd ))
+    {
+        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+        return DDC_DEFAULT;
+    }
+    if (!(info = DIALOG_get_info( hwnd, FALSE )))
+    {
+        SetLastError( ERROR_WINDOW_NOT_DIALOG );
+        return DDC_DEFAULT;
+    }
+    return info->dpi_behavior;
+}
+
+/**********************************************************************
+ *              SetDialogDpiChangeBehavior (USER32.@)
+ *
+ * FIXME: the flags are only stored, dialogs don't respond to dpi changes yet.
+ */
+BOOL WINAPI SetDialogDpiChangeBehavior( HWND hwnd, DIALOG_DPI_CHANGE_BEHAVIORS mask,
+                                        DIALOG_DPI_CHANGE_BEHAVIORS values )
+{
+    static const UINT all_flags = DDC_DISABLE_ALL | DDC_DISABLE_RESIZE | DDC_DISABLE_CONTROL_RELAYOUT;
+    DIALOGINFO *info;
+    DWORD pid;
+
+    TRACE( "%p %#x %#x\n", hwnd, mask, values );
+
+    if (!GetWindowThreadProcessId( hwnd, &pid ))
+    {
+        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+        return FALSE;
+    }
+    if (pid != GetCurrentProcessId())
+    {
+        SetLastError( ERROR_ACCESS_DENIED );
+        return FALSE;
+    }
+    if (!(info = DIALOG_get_info( hwnd, FALSE )))
+    {
+        SetLastError( ERROR_WINDOW_NOT_DIALOG );
+        return FALSE;
+    }
+    info->dpi_behavior = (info->dpi_behavior & ~mask) | (values & mask & all_flags);
+    return TRUE;
+}
+
+/* move a popup along one axis so that it doesn't cover the excluded range; prefer the nearest side */
+static BOOL avoid_range( LONG *pos, LONG size, LONG low, LONG high, LONG excl_low, LONG excl_high )
+{
+    BOOL before = excl_low - size >= low, after = excl_high + size <= high;
+
+    if (before && after) before = *pos - (excl_low - size) < excl_high - *pos;
+    if (before) *pos = excl_low - size;
+    else if (after) *pos = excl_high;
+    else return FALSE;
+    return TRUE;
+}
+
+/**********************************************************************
+ *              CalculatePopupWindowPosition (USER32.@)
+ */
+BOOL WINAPI CalculatePopupWindowPosition( const POINT *anchor, const SIZE *size, UINT flags,
+                                          RECT *exclude, RECT *popup )
+{
+    MONITORINFO info = { sizeof(info) };
+    RECT area, rect, dummy;
+    LONG x, y;
+
+    if (!anchor || !size || !popup)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    TRACE( "anchor %s size %ldx%ld flags %#x exclude %s\n", wine_dbgstr_point( anchor ),
+           size->cx, size->cy, flags, wine_dbgstr_rect( exclude ));
+
+    if (!GetMonitorInfoW( MonitorFromPoint( *anchor, MONITOR_DEFAULTTONEAREST ), &info )) return FALSE;
+    area = (flags & TPM_WORKAREA) ? info.rcWork : info.rcMonitor;
+
+    x = anchor->x;
+    if (flags & TPM_CENTERALIGN) x -= size->cx / 2;
+    else if (flags & TPM_RIGHTALIGN) x -= size->cx;
+    y = anchor->y;
+    if (flags & TPM_VCENTERALIGN) y -= size->cy / 2;
+    else if (flags & TPM_BOTTOMALIGN) y -= size->cy;
+
+    x = max( min( x, area.right - size->cx ), area.left );
+    y = max( min( y, area.bottom - size->cy ), area.top );
+
+    SetRect( &rect, x, y, x + size->cx, y + size->cy );
+    if (exclude && IntersectRect( &dummy, &rect, exclude ))
+    {
+        if (flags & TPM_VERTICAL)
+        {
+            if (!avoid_range( &y, size->cy, area.top, area.bottom, exclude->top, exclude->bottom ))
+                avoid_range( &x, size->cx, area.left, area.right, exclude->left, exclude->right );
+        }
+        else
+        {
+            if (!avoid_range( &x, size->cx, area.left, area.right, exclude->left, exclude->right ))
+                avoid_range( &y, size->cy, area.top, area.bottom, exclude->top, exclude->bottom );
+        }
+    }
+    SetRect( popup, x, y, x + size->cx, y + size->cy );
+    TRACE( "returning %s\n", wine_dbgstr_rect( popup ));
+    return TRUE;
+}
+
+/*
+ * Z-order bands. Windows keeps shell surfaces (desktop, taskbar, immersive UI)
+ * in separate z-order bands. Wine has a single band: windows are created
+ * normally and every window reports the desktop band.
+ */
+#define ZBID_DESKTOP 1
+
+/**********************************************************************
+ *              CreateWindowInBandEx (USER32.@)
+ */
+HWND WINAPI CreateWindowInBandEx( DWORD ex_style, const WCHAR *class_name, const WCHAR *window_name,
+                                  DWORD style, INT x, INT y, INT width, INT height, HWND parent,
+                                  HMENU menu, HINSTANCE instance, void *params, DWORD band,
+                                  DWORD type_flags )
+{
+    TRACE( "band %lu, type flags %#lx\n", band, type_flags );
+    return CreateWindowExW( ex_style, class_name, window_name, style, x, y, width, height,
+                            parent, menu, instance, params );
+}
+
+/**********************************************************************
+ *              CreateWindowInBand (USER32.@)
+ */
+HWND WINAPI CreateWindowInBand( DWORD ex_style, const WCHAR *class_name, const WCHAR *window_name,
+                                DWORD style, INT x, INT y, INT width, INT height, HWND parent,
+                                HMENU menu, HINSTANCE instance, void *params, DWORD band )
+{
+    return CreateWindowInBandEx( ex_style, class_name, window_name, style, x, y, width, height,
+                                 parent, menu, instance, params, band, 0 );
+}
+
+/**********************************************************************
+ *              GetWindowBand (USER32.@)
+ */
+BOOL WINAPI GetWindowBand( HWND hwnd, DWORD *band )
+{
+    TRACE( "%p, %p\n", hwnd, band );
+
+    if (!IsWindow( hwnd ) || !band)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    *band = ZBID_DESKTOP;
+    return TRUE;
+}
+
+/**********************************************************************
+ *              SetWindowBand (USER32.@)
+ */
+BOOL WINAPI SetWindowBand( HWND hwnd, HWND insert_after, DWORD band )
+{
+    TRACE( "%p, %p, %lu\n", hwnd, insert_after, band );
+    return IsWindow( hwnd );
+}
+
+/**********************************************************************
+ *              IsWindowGdiScaledX (USER32.2635)
+ */
+BOOL WINAPI IsWindowGdiScaledX( HWND hwnd )
+{
+    TRACE( "%p\n", hwnd );
+    return FALSE;
+}
+
+/**********************************************************************
+ *              GetDialogBaseUnits96 (USER32.2700)
+ */
+LONG WINAPI GetDialogBaseUnits96(void)
+{
+    return GetDialogBaseUnits();
+}
+
+/**********************************************************************
+ *              IsNonClientDpiScalingEnabled (USER32.2703)
+ */
+BOOL WINAPI IsNonClientDpiScalingEnabled( HWND hwnd )
+{
+    TRACE( "%p\n", hwnd );
+    return FALSE;
+}
+
+/**********************************************************************
+ *              EnableChildWindowDpiMessage (USER32.2704)
+ */
+BOOL WINAPI EnableChildWindowDpiMessage( HWND hwnd, BOOL enable )
+{
+    TRACE( "%p, %d\n", hwnd, enable );
+    return TRUE;
+}
+
+/**********************************************************************
+ *              IsWindowBroadcastingDpiToChildren (USER32.2706)
+ */
+BOOL WINAPI IsWindowBroadcastingDpiToChildren( HWND hwnd )
+{
+    TRACE( "%p\n", hwnd );
+    return FALSE;
+}
+
+/**********************************************************************
+ *              GetWindowDPI (USER32.2707)
+ */
+UINT WINAPI GetWindowDPI( HWND hwnd )
+{
+    return GetDpiForWindow( hwnd );
+}
+
+/**********************************************************************
+ *              EnableWindowGDIScaledDpiMessage (USER32.2709)
+ */
+BOOL WINAPI EnableWindowGDIScaledDpiMessage( HWND hwnd, BOOL enable )
+{
+    TRACE( "%p, %d\n", hwnd, enable );
+    return TRUE;
+}
+
+/**********************************************************************
+ *              GetOemCheckboxSize (USER32.2714)
+ *
+ * Returns the size of the OEM check-box bitmap, scaled for dpi.
+ */
+SIZE WINAPI GetOemCheckboxSize( UINT dpi )
+{
+    SIZE size;
+
+    if (!dpi || dpi > 1000) dpi = 96;
+    size.cx = size.cy = MulDiv( 13, dpi, 96 );
+    return size;
+}
+
+/**********************************************************************
+ *              DrawFrame (USER32.@)
+ */
+BOOL WINAPI DrawFrame( HDC hdc, const RECT *rect, int width, DWORD flags )
+{
+    /* a system color shifted by 3, and whether to invert the frame instead of filling it */
+    DWORD rop = (flags & 1) ? PATINVERT : PATCOPY;
+    int cx = rect->right - rect->left, cy = rect->bottom - rect->top;
+    HBRUSH brush;
+
+    TRACE( "%p, %s, %d, %#lx\n", hdc, wine_dbgstr_rect( rect ), width, flags );
+
+    if (!(brush = SelectObject( hdc, GetSysColorBrush( flags >> 3 )))) return FALSE;
+    PatBlt( hdc, rect->left, rect->top, cx, width, rop );
+    PatBlt( hdc, rect->left, rect->bottom - width, cx, width, rop );
+    PatBlt( hdc, rect->left, rect->top + width, width, cy - 2 * width, rop );
+    PatBlt( hdc, rect->right - width, rect->top + width, width, cy - 2 * width, rop );
+    SelectObject( hdc, brush );
+    return TRUE;
+}
+
+/**********************************************************************
+ *              MBToWCSEx (USER32.@)
+ */
+int WINAPI MBToWCSEx( WORD codepage, const char *str, int len, WCHAR **wstr, int wlen, BOOL alloc )
+{
+    if (!codepage) codepage = CP_ACP;
+    if (len == -1) len = strlen( str ) + 1;
+    if (alloc)
+    {
+        wlen = MultiByteToWideChar( codepage, 0, str, len, NULL, 0 );
+        if (!(*wstr = HeapAlloc( GetProcessHeap(), 0, (wlen + 1) * sizeof(WCHAR) ))) return 0;
+    }
+    else if (!*wstr) return 0;
+    return MultiByteToWideChar( codepage, 0, str, len, *wstr, wlen );
+}
+
+/**********************************************************************
+ *              IsTopLevelWindow (USER32.@)
+ */
+BOOL WINAPI IsTopLevelWindow( HWND hwnd )
+{
+    return IsWindow( hwnd ) && NtUserGetAncestor( hwnd, GA_PARENT ) == GetDesktopWindow();
+}
+
+/**********************************************************************
+ *              InheritWindowMonitor (USER32.@)
+ */
+BOOL WINAPI InheritWindowMonitor( HWND hwnd, HWND from )
+{
+    DWORD pid;
+
+    FIXME( "%p, %p: stub\n", hwnd, from );
+
+    if (!GetWindowThreadProcessId( hwnd, &pid ) || (from && !IsWindow( from )))
+    {
+        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+        return FALSE;
+    }
+    if (pid != GetCurrentProcessId())
+    {
+        SetLastError( ERROR_ACCESS_DENIED );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/**********************************************************************
+ *              IsThreadDesktopComposited (USER32.@)
+ */
+BOOL WINAPI IsThreadDesktopComposited(void)
+{
+    return FALSE;
+}
+
+/* touch, gesture and GDI-scaling ordinals of the native shell: none of it exists here */
+#define USER_FALSE_STUB(name) BOOL WINAPI name(void) { TRACE( "\n" ); return FALSE; }
+USER_FALSE_STUB(SendTouchFrame)
+USER_FALSE_STUB(SendGesture)
+USER_FALSE_STUB(PromotePointer)
+USER_FALSE_STUB(RegisterNaturalInputHandler)
+USER_FALSE_STUB(GetHimetricScaleFactorFromPixelLocation)
+USER_FALSE_STUB(IsCurrentProcessGdiScaledX)
+USER_FALSE_STUB(GetCurrentDpiInfoForWindow)
+USER_FALSE_STUB(DownlevelTouchpad)
+
+/**********************************************************************
+ *              SetProcessInteractionFlags (USER32.2595)
+ */
+BOOL WINAPI SetProcessInteractionFlags( DWORD flags )
+{
+    TRACE( "%#lx\n", flags );
+    return TRUE;
+}
+
+/**********************************************************************
+ *              EndTask (USER32.@)
+ */
+BOOL WINAPI EndTask( HWND hwnd, BOOL shutdown, BOOL force )
+{
+    DWORD pid;
+    HANDLE process;
+
+    TRACE( "%p, %d, %d\n", hwnd, shutdown, force );
+    if (!force) return PostMessageW( hwnd, WM_CLOSE, 0, 0 );
+    if (!GetWindowThreadProcessId( hwnd, &pid )) return FALSE;
+    if (!(process = OpenProcess( PROCESS_TERMINATE, FALSE, pid ))) return FALSE;
+    TerminateProcess( process, 0 );
+    CloseHandle( process );
+    return TRUE;
+}
+
+/**********************************************************************
+ * GetPointerDevice [USER32.@]
+ */
+BOOL WINAPI GetPointerDevice( HANDLE device, POINTER_DEVICE_INFO *info )
+{
+    FIXME( "(%p %p): stub\n", device, info );
+    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+    return FALSE;
+}
+
+/**********************************************************************
+ * GetPointerCursorId [USER32.@]
+ */
+BOOL WINAPI GetPointerCursorId( UINT32 id, UINT32 *cursor )
+{
+    FIXME( "(%u %p): stub\n", id, cursor );
+    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+    return FALSE;
+}
+
+/**********************************************************************
+ * IsOneCoreTransformMode [USER32.@]
+ */
+BOOL WINAPI IsOneCoreTransformMode(void)
+{
+    return FALSE;
+}
+
+/**********************************************************************
+ * GetOwnerTransformedMonitorRect [USER32.2559]
+ */
+BOOL WINAPI GetOwnerTransformedMonitorRect( HWND hwnd, HMONITOR monitor, BOOL work, RECT *rect )
+{
+    MONITORINFO info = {.cbSize = sizeof(info)};
+
+    TRACE( "%p %p %d %p\n", hwnd, monitor, work, rect );
+
+    /* FIXME: the rectangle isn't scaled to the DPI of the window */
+    if (!GetMonitorInfoW( monitor, &info )) return FALSE;
+    *rect = work ? info.rcWork : info.rcMonitor;
+    return TRUE;
+}
+
+/**********************************************************************
+ * IsWindowInDestroy [USER32.@]
+ */
+BOOL WINAPI IsWindowInDestroy( HWND hwnd )
+{
+    TRACE( "%p\n", hwnd );
+
+    /* FIXME: a window whose WM_DESTROY is being handled counts too */
+    return !IsWindow( hwnd );
+}
+
+/**********************************************************************
+ * GetTouchValidationStatus [USER32.2517]
+ *
+ * The System page of the Control Panel asks for it, to describe a touch screen. 1 is a special case there.
+ */
+UINT WINAPI GetTouchValidationStatus( HWND hwnd )
+{
+    TRACE( "(%p)\n", hwnd );
+    return 0;
+}
+
+#ifdef _WIN64  /* the parameters aren't known */
+
+/**********************************************************************
+ * GetPointerDeviceInputSpace [USER32.@]
+ */
+BOOL WINAPI GetPointerDeviceInputSpace(void)
+{
+    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+    return FALSE;
+}
+
+/**********************************************************************
+ * InputSpaceRegionFromPoint [USER32.@]
+ */
+BOOL WINAPI InputSpaceRegionFromPoint(void)
+{
+    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+    return FALSE;
+}
+
+/**********************************************************************
+ * ReportInertia [USER32.@]
+ */
+BOOL WINAPI ReportInertia(void)
+{
+    return TRUE;
+}
+
+#endif

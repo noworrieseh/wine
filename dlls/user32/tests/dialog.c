@@ -2527,6 +2527,60 @@ static void test_create_controls(void)
     DestroyWindow(control);
 }
 
+static void test_dpi_change_behavior(void)
+{
+    DIALOG_DPI_CHANGE_BEHAVIORS (WINAPI *pGetDialogDpiChangeBehavior)( HWND );
+    BOOL (WINAPI *pSetDialogDpiChangeBehavior)( HWND, DIALOG_DPI_CHANGE_BEHAVIORS, DIALOG_DPI_CHANGE_BEHAVIORS );
+    static const struct { UINT mask, values, expect; } tests[] =
+    {
+        { 7, 2, 2 }, { 4, 6, 6 }, { 2, 0, 4 }, { 0, 7, 4 }, { 0xff, 0xff, 7 }, { 7, 0, 0 },
+    };
+    HWND hwnd, dialog, other = GetDesktopWindow();
+    unsigned int i, ret;
+
+    pGetDialogDpiChangeBehavior = (void *)GetProcAddress( GetModuleHandleA( "user32.dll" ), "GetDialogDpiChangeBehavior" );
+    pSetDialogDpiChangeBehavior = (void *)GetProcAddress( GetModuleHandleA( "user32.dll" ), "SetDialogDpiChangeBehavior" );
+    if (!pSetDialogDpiChangeBehavior)
+    {
+        win_skip( "SetDialogDpiChangeBehavior is missing\n" );
+        return;
+    }
+
+    dialog = CreateWindowA( "#32770", "dialog", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, 0, 0, 0, NULL );
+    ok( dialog != NULL, "CreateWindow failed\n" );
+    SetLastError( 0xdeadbeef );
+    ret = pGetDialogDpiChangeBehavior( dialog );
+    ok( !ret, "got %#x\n", ret );
+    ok( GetLastError() == 0xdeadbeef, "got error %lu\n", GetLastError() );
+    for (i = 0; i < ARRAY_SIZE(tests); i++)
+    {
+        ret = pSetDialogDpiChangeBehavior( dialog, tests[i].mask, tests[i].values );
+        ok( ret, "%u: failed %lu\n", i, GetLastError() );
+        ret = pGetDialogDpiChangeBehavior( dialog );
+        ok( ret == tests[i].expect, "%u: got %#x\n", i, ret );
+    }
+    DestroyWindow( dialog );
+
+    hwnd = CreateWindowA( "static", "test", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, 0, 0, 0, NULL );
+    SetLastError( 0xdeadbeef );
+    ret = pSetDialogDpiChangeBehavior( hwnd, 1, 1 );
+    ok( !ret && GetLastError() == ERROR_WINDOW_NOT_DIALOG, "got %u, error %lu\n", ret, GetLastError() );
+    SetLastError( 0xdeadbeef );
+    ret = pGetDialogDpiChangeBehavior( hwnd );
+    ok( !ret && GetLastError() == ERROR_WINDOW_NOT_DIALOG, "got %u, error %lu\n", ret, GetLastError() );
+    DestroyWindow( hwnd );
+
+    SetLastError( 0xdeadbeef );
+    ret = pSetDialogDpiChangeBehavior( hwnd, 1, 1 );
+    ok( !ret && GetLastError() == ERROR_INVALID_WINDOW_HANDLE, "got %u, error %lu\n", ret, GetLastError() );
+    SetLastError( 0xdeadbeef );
+    ret = pGetDialogDpiChangeBehavior( hwnd );
+    ok( !ret && GetLastError() == ERROR_INVALID_WINDOW_HANDLE, "got %u, error %lu\n", ret, GetLastError() );
+    SetLastError( 0xdeadbeef );
+    ret = pSetDialogDpiChangeBehavior( other, 1, 1 );
+    ok( !ret && GetLastError() == ERROR_ACCESS_DENIED, "got %u, error %lu\n", ret, GetLastError() );
+}
+
 START_TEST(dialog)
 {
     char **argv;
@@ -2552,6 +2606,7 @@ START_TEST(dialog)
     test_focus();
     test_GetDlgItem();
     test_GetDlgItemText();
+    test_dpi_change_behavior();
     test_create_controls();
     test_DialogBoxParam();
     test_DisabledDialogTest();

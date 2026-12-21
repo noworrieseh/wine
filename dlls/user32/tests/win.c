@@ -14741,6 +14741,63 @@ static void test_toolwindow_width_clamping_size(void)
     DestroyWindow( normal );
 }
 
+static void test_shell_window_functions(void)
+{
+    BOOL (WINAPI *pSetChildWindowNoActivate)( HWND ), (WINAPI *pSetBrokeredForeground)( HWND );
+    BOOL (WINAPI *pInheritWindowMonitor)( HWND, HWND );
+    HMODULE user32 = GetModuleHandleA( "user32.dll" );
+    HWND hwnd, child, desktop = GetDesktopWindow(), bad = (HWND)0xdeadbeee;
+    HWND tray = FindWindowA( "Shell_TrayWnd", NULL );  /* of another process */
+    BOOL ret;
+
+    pInheritWindowMonitor = (void *)GetProcAddress( user32, "InheritWindowMonitor" );
+    if (!pInheritWindowMonitor)
+    {
+        win_skip( "InheritWindowMonitor is missing\n" );
+        return;
+    }
+    pSetChildWindowNoActivate = (void *)GetProcAddress( user32, MAKEINTRESOURCEA(2005) );
+    pSetBrokeredForeground = (void *)GetProcAddress( user32, MAKEINTRESOURCEA(2522) );
+
+    hwnd = CreateWindowA( "static", "test", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, 0, 0, 0, NULL );
+    child = CreateWindowA( "static", "test", WS_CHILD, 0, 0, 10, 10, hwnd, 0, 0, NULL );
+
+#define check( call, expect, error ) \
+    do { \
+        SetLastError( 0xdeadbeef ); \
+        ret = call; \
+        ok( ret == expect, #call " returned %d\n", ret ); \
+        ok( GetLastError() == error, #call " error %lu\n", GetLastError() ); \
+    } while (0)
+
+    check( pInheritWindowMonitor( hwnd, child ), TRUE, 0xdeadbeef );
+    check( pInheritWindowMonitor( child, hwnd ), TRUE, 0xdeadbeef );
+    check( pInheritWindowMonitor( hwnd, 0 ), TRUE, 0xdeadbeef );
+    check( pInheritWindowMonitor( hwnd, desktop ), TRUE, 0xdeadbeef );
+    check( pInheritWindowMonitor( hwnd, bad ), FALSE, ERROR_INVALID_WINDOW_HANDLE );
+    check( pInheritWindowMonitor( bad, hwnd ), FALSE, ERROR_INVALID_WINDOW_HANDLE );
+    ret = pInheritWindowMonitor( desktop, hwnd );  /* doesn't set an error */
+    ok( !ret, "got %d\n", ret );
+    if (tray) check( pInheritWindowMonitor( tray, hwnd ), FALSE, ERROR_ACCESS_DENIED );
+
+    if (pSetChildWindowNoActivate)
+    {
+        check( pSetChildWindowNoActivate( child ), TRUE, 0xdeadbeef );
+        check( pSetChildWindowNoActivate( hwnd ), FALSE, ERROR_INVALID_PARAMETER );
+        check( pSetChildWindowNoActivate( desktop ), FALSE, ERROR_INVALID_PARAMETER );
+        check( pSetChildWindowNoActivate( bad ), FALSE, ERROR_INVALID_WINDOW_HANDLE );
+        check( pSetChildWindowNoActivate( 0 ), FALSE, ERROR_INVALID_WINDOW_HANDLE );
+    }
+    if (pSetBrokeredForeground)
+    {
+        check( pSetBrokeredForeground( hwnd ), FALSE, ERROR_INVALID_PARAMETER );
+        check( pSetBrokeredForeground( bad ), FALSE, ERROR_INVALID_PARAMETER );
+        check( pSetBrokeredForeground( 0 ), FALSE, ERROR_INVALID_PARAMETER );
+    }
+#undef check
+    DestroyWindow( hwnd );
+}
+
 START_TEST(win)
 {
     char **argv;
@@ -14836,6 +14893,7 @@ START_TEST(win)
     test_FindWindowEx();
     test_FindWindow();
     test_SetParent();
+    test_shell_window_functions();
 
     hwndMain2 = CreateWindowExA(/*WS_EX_TOOLWINDOW*/ 0, "MainWindowClass", "Main window 2",
                                 WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX |
