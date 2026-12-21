@@ -17,7 +17,7 @@
 @ stub AuditSetSystemPolicy
 @ stub BuildSecurityDescriptorForSharingAccess
 @ stub BuildSecurityDescriptorForSharingAccessEx
-@ stub CapabilityCheck
+@ stdcall CapabilityCheck(long wstr ptr)
 @ stub CapabilityCheckForSingleSessionSku
 @ stdcall ChangeServiceConfig2A(long long ptr)
 @ stdcall ChangeServiceConfig2W(long long ptr)
@@ -88,16 +88,16 @@
 @ stdcall EnableTraceEx2(int64 ptr long long int64 int64 long ptr)
 @ stdcall EnumDependentServicesW(long long ptr long ptr ptr)
 @ stdcall EnumServicesStatusExW(long long long long ptr long ptr ptr ptr wstr)
-@ stub EnumerateIdentityProviders
+@ stdcall EnumerateIdentityProviders()
 @ stdcall EnumerateTraceGuidsEx(long ptr long ptr long ptr) advapi32.EnumerateTraceGuidsEx
 @ stub EtwQueryRealtimeConsumer
 @ stub EventAccessControl
 @ stub EventAccessQuery
 @ stub EventAccessRemove
 @ stub FreeTransientObjectSecurityDescriptor
-@ stub GetDefaultIdentityProvider
-@ stub GetIdentityProviderInfoByGUID
-@ stub GetIdentityProviderInfoByName
+@ stdcall GetDefaultIdentityProvider()
+@ stdcall GetIdentityProviderInfoByGUID()
+@ stdcall GetIdentityProviderInfoByName()
 @ stub GetServiceDirectory
 @ stdcall GetServiceDisplayNameW(ptr wstr ptr ptr)
 @ stdcall GetServiceKeyNameW(long wstr ptr ptr)
@@ -147,7 +147,7 @@
 @ stub LsaLookupSids2
 @ stub LsaLookupTranslateNames
 @ stub LsaLookupTranslateSids
-@ stub LsaLookupUserAccountType
+@ stdcall LsaLookupUserAccountType(ptr ptr)
 @ stdcall LsaOpenPolicy(long ptr long long) advapi32.LsaOpenPolicy
 @ stub LsaOpenSecret
 @ stdcall LsaQueryInformationPolicy(ptr long ptr) advapi32.LsaQueryInformationPolicy
@@ -186,7 +186,7 @@
 @ stdcall RegisterServiceCtrlHandlerExW(wstr ptr ptr)
 @ stdcall RegisterServiceCtrlHandlerW(wstr ptr)
 @ stdcall RegisterTraceGuidsA(ptr ptr ptr long ptr str str ptr) advapi32.RegisterTraceGuidsA
-@ stub ReleaseIdentityProviderEnumContext
+@ stdcall ReleaseIdentityProviderEnumContext()
 @ stub RemoveTraceCallback
 @ stub RpcClientCapabilityCheck
 @ stub SetLocalRpcServerInterfaceSecurity

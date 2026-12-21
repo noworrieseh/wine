@@ -694,6 +694,19 @@ WINADVAPI NTSTATUS WINAPI LsaEnumerateTrustedDomainsEx(LSA_HANDLE,PLSA_ENUMERATI
 WINADVAPI NTSTATUS WINAPI LsaFreeMemory(PVOID);
 WINADVAPI NTSTATUS WINAPI LsaLookupNames(LSA_HANDLE,ULONG,PLSA_UNICODE_STRING,PLSA_REFERENCED_DOMAIN_LIST*,
                                          PLSA_TRANSLATED_SID*);
+typedef enum _LSA_USER_ACCOUNT_TYPE
+{
+    UnknownUserAccountType,
+    LocalUserAccountType,
+    PrimaryDomainUserAccountType,
+    ExternalDomainUserAccountType,
+    LocalConnectedUserAccountType,
+    AADUserAccountType,
+    InternetUserAccountType,
+    MSAUserAccountType
+} LSA_USER_ACCOUNT_TYPE, *PLSA_USER_ACCOUNT_TYPE;
+
+NTSTATUS WINAPI LsaLookupUserAccountType(PSID,PLSA_USER_ACCOUNT_TYPE);
 WINADVAPI NTSTATUS WINAPI LsaLookupNames2(LSA_HANDLE,ULONG,ULONG,PLSA_UNICODE_STRING,PLSA_REFERENCED_DOMAIN_LIST*,
                                           PLSA_TRANSLATED_SID2*);
 WINADVAPI NTSTATUS WINAPI LsaLookupSids(LSA_HANDLE,ULONG,PSID *,PLSA_REFERENCED_DOMAIN_LIST *,PLSA_TRANSLATED_NAME *);

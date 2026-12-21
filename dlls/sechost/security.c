@@ -21,10 +21,14 @@
 #include <assert.h>
 #include <stdarg.h>
 
+#include "ntstatus.h"
+#define WIN32_NO_STATUS
+
 #define WINADVAPI
 #include "windef.h"
 #include "winbase.h"
 #include "sddl.h"
+#include "ntsecapi.h"
 #include "iads.h"
 
 #include "wine/debug.h"
@@ -1268,5 +1272,82 @@ BOOL WINAPI DECLSPEC_HOTPATCH ConvertStringSecurityDescriptorToSecurityDescripto
     }
 
     if (ret_size) *ret_size = size;
+    return TRUE;
+}
+
+/******************************************************************************
+ * LsaLookupUserAccountType   (sechost.@)
+ *
+ * Wine has local accounts only.
+ */
+NTSTATUS WINAPI LsaLookupUserAccountType( PSID sid, PLSA_USER_ACCOUNT_TYPE type )
+{
+    TRACE( "(%p, %p)\n", sid, type );
+
+    if (!sid || !type) return STATUS_INVALID_PARAMETER;
+    *type = LocalUserAccountType;
+    return STATUS_SUCCESS;
+}
+
+/* stubs for the native Windows 10 shell; signatures not modelled */
+/***********************************************************************
+ *      EnumerateIdentityProviders
+ */
+LONG WINAPI EnumerateIdentityProviders(void)
+{
+    FIXME("stub\n");
+    return 0xc00000bb;
+}
+
+/***********************************************************************
+ *      GetDefaultIdentityProvider
+ */
+LONG WINAPI GetDefaultIdentityProvider(void)
+{
+    FIXME("stub\n");
+    return 0xc00000bb;
+}
+
+/***********************************************************************
+ *      GetIdentityProviderInfoByGUID
+ */
+LONG WINAPI GetIdentityProviderInfoByGUID(void)
+{
+    FIXME("stub\n");
+    return 0xc00000bb;
+}
+
+/***********************************************************************
+ *      GetIdentityProviderInfoByName
+ */
+LONG WINAPI GetIdentityProviderInfoByName(void)
+{
+    FIXME("stub\n");
+    return 0xc00000bb;
+}
+
+/***********************************************************************
+ *      ReleaseIdentityProviderEnumContext
+ */
+LONG WINAPI ReleaseIdentityProviderEnumContext(void)
+{
+    FIXME("stub\n");
+    return 0;
+}
+
+/******************************************************************************
+ * CapabilityCheck (sechost.@)
+ *
+ * Desktop (non-AppContainer) callers hold every capability.
+ */
+BOOL WINAPI CapabilityCheck( HANDLE token, const WCHAR *name, BOOL *has )
+{
+    TRACE( "%p, %s, %p\n", token, debugstr_w(name), has );
+    if (!has)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    *has = TRUE;
     return TRUE;
 }
