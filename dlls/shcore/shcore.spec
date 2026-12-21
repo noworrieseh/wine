@@ -193,6 +193,6 @@
 282 stub -noname SuspendSHNotify
 283 stub -noname ResumeSHNotify
 284 stub -noname IsNotifySuspended
-290 stub -noname SHCreateDirectoryExW
-291 stub -noname SHCreateDirectoryExA
-292 stub -noname SHCreateDirectory
+290 stdcall -noname SHCreateDirectoryExW(long wstr ptr)
+291 stdcall -noname SHCreateDirectoryExA(long str ptr)
+292 stdcall -noname SHCreateDirectory(long wstr)

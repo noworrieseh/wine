@@ -2593,3 +2593,74 @@ void WINAPI RecordFeatureUsage(UINT32 feature_id, UINT32 kind, UINT32 addend, co
 {
     FIXME("(%u, %u, %u, %s) stub!\n", feature_id, kind, addend, wine_dbgstr_a(origin_name));
 }
+
+/*************************************************************************
+ * SHCreateDirectoryExW        [SHCORE.290]
+ *
+ * Creates a directory and any missing parents. Unlike shell32's version,
+ * no change notifications are sent.
+ */
+int WINAPI SHCreateDirectoryExW(HWND hwnd, const WCHAR *path, SECURITY_ATTRIBUTES *sec)
+{
+    WCHAR buffer[MAX_PATH + 1], *end, *slash;
+    int ret;
+
+    TRACE("(%p, %s, %p)\n", hwnd, debugstr_w(path), sec);
+
+    /* absolute means "X:\..." or a UNC "\\server\..." path */
+    if (!path || !((path[0] && path[1] == ':' && path[2] == '\\') || (path[0] == '\\' && path[1] == '\\')))
+    {
+        SetLastError(ERROR_BAD_PATHNAME);
+        return ERROR_BAD_PATHNAME;
+    }
+
+    if (CreateDirectoryW(path, sec)) return ERROR_SUCCESS;
+    ret = GetLastError();
+    if (ret == ERROR_FILE_EXISTS || ret == ERROR_ALREADY_EXISTS || ret == ERROR_FILENAME_EXCED_RANGE)
+        return ret;
+
+    lstrcpynW(buffer, path, MAX_PATH);
+    end = buffer + lstrlenW(buffer);
+    if (end > buffer && end[-1] != '\\' && end - buffer < MAX_PATH)
+    {
+        *end++ = '\\';
+        *end = 0;
+    }
+    slash = buffer + 3;
+    while (*slash)
+    {
+        while (*slash && *slash != '\\') slash++;
+        if (*slash)
+        {
+            *slash = 0;
+            ret = CreateDirectoryW(buffer, slash + 1 == end ? sec : NULL) ? ERROR_SUCCESS : GetLastError();
+        }
+        *slash++ = '\\';
+    }
+
+    if (ret && hwnd && ret != ERROR_CANCELLED && ret != ERROR_ALREADY_EXISTS)
+        FIXME("should show an error for %s, error %d\n", debugstr_w(path), ret);
+    return ret;
+}
+
+/*************************************************************************
+ * SHCreateDirectoryExA        [SHCORE.291]
+ */
+int WINAPI SHCreateDirectoryExA(HWND hwnd, const char *path, SECURITY_ATTRIBUTES *sec)
+{
+    WCHAR pathW[MAX_PATH];
+
+    TRACE("(%p, %s, %p)\n", hwnd, debugstr_a(path), sec);
+
+    if (!path || !MultiByteToWideChar(CP_ACP, 0, path, -1, pathW, MAX_PATH))
+        return ERROR_FILENAME_EXCED_RANGE;
+    return SHCreateDirectoryExW(hwnd, pathW, sec);
+}
+
+/*************************************************************************
+ * SHCreateDirectory        [SHCORE.292]
+ */
+int WINAPI SHCreateDirectory(HWND hwnd, const WCHAR *path)
+{
+    return SHCreateDirectoryExW(hwnd, path, NULL);
+}
