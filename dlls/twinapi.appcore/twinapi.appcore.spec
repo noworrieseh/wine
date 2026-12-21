@@ -18,7 +18,7 @@
 @ stub BiChangeApplicationStateForPackageNameForUser
 @ stub BiChangeApplicationStateForPsmKey
 @ stub BiChangeApplicationStateForPsmKeyForUser
-@ stub BiChangeSessionState
+@ stdcall BiChangeSessionState()
 @ stub BiChangeUserState
 @ stub BiEnumerateWorkItemsForPackageNameAndUser
 @ stub BiGetActiveBackgroundTasksEvent
@@ -27,7 +27,7 @@
 @ stub BiIsApplicationTerminateSensitive
 @ stub BiIsApplicationTerminateSensitiveForUser
 @ stub BiNotifyNewSession
-@ stub BiNotifyNewSessionComplete
+@ stdcall BiNotifyNewSessionComplete()
 @ stub BiNotifyNewUser
 @ stub BiPlmFreeMemory
 @ stub BiPtActivateDeferredWorkItem
@@ -35,7 +35,7 @@
 @ stub BiPtActivateInBackgroundEx
 @ stub BiPtActivateWorkItem
 @ stub BiPtAssociateActivationProxy
-@ stub BiPtAssociateApplicationEntryPoint
+@ stdcall BiPtAssociateApplicationEntryPoint()
 @ stub BiPtAssociateApplicationExtensionClass
 @ stub BiPtCancelWorkItem
 @ stub BiPtCancelWorkItemEx
@@ -49,14 +49,14 @@
 @ stub BiPtEnableWorkItem
 @ stub BiPtEnumerateBrokeredEvents
 @ stub BiPtEnumerateBrokeredEventsEx
-@ stub BiPtEnumerateWorkItemsForPackageName
+@ stdcall BiPtEnumerateWorkItemsForPackageName()
 @ stub BiPtEnumerateWorkItemsForPackageNameEx
-@ stub BiPtFreeMemory
+@ stdcall BiPtFreeMemory()
 @ stub BiPtGetStatusStateNameFromBrokerEventId
 @ stub BiPtQueryBrokerEventId
 @ stub BiPtQueryBrokeredEvent
 @ stub BiPtQuerySystemStateBroadcastChannels
-@ stub BiPtQueryWorkItem
+@ stdcall BiPtQueryWorkItem()
 @ stub BiPtQueryWorkItemEx
 @ stub BiPtQueryWorkItemStatusStateName
 @ stub BiPtSignalEvent

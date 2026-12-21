@@ -85,3 +85,58 @@ HRESULT WINAPI DllGetActivationFactory( HSTRING classid, IActivationFactory **fa
     if (*factory) return S_OK;
     return CLASS_E_CLASSNOTAVAILABLE;
 }
+
+/* stubs for the native Windows 10 shell; signatures not modelled */
+/***********************************************************************
+ *      BiChangeSessionState
+ */
+LONG WINAPI BiChangeSessionState(void)
+{
+    FIXME("stub\n");
+    return 0;
+}
+
+/***********************************************************************
+ *      BiNotifyNewSessionComplete
+ */
+LONG WINAPI BiNotifyNewSessionComplete(void)
+{
+    FIXME("stub\n");
+    return 0;
+}
+
+/***********************************************************************
+ *      BiPtAssociateApplicationEntryPoint
+ */
+LONG WINAPI BiPtAssociateApplicationEntryPoint(void)
+{
+    FIXME("stub\n");
+    return 0xc00000bb;
+}
+
+/***********************************************************************
+ *      BiPtEnumerateWorkItemsForPackageName
+ */
+LONG WINAPI BiPtEnumerateWorkItemsForPackageName(void)
+{
+    FIXME("stub\n");
+    return 0xc00000bb;
+}
+
+/***********************************************************************
+ *      BiPtFreeMemory
+ */
+LONG WINAPI BiPtFreeMemory(void)
+{
+    FIXME("stub\n");
+    return 0;
+}
+
+/***********************************************************************
+ *      BiPtQueryWorkItem
+ */
+LONG WINAPI BiPtQueryWorkItem(void)
+{
+    FIXME("stub\n");
+    return 0xc00000bb;
+}
