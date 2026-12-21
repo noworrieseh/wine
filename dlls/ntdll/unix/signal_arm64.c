@@ -1307,6 +1307,19 @@ static void ill_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
             leave_handler( data, sigcontext );
             return;
         }
+        /* emulate mrs xN, PMCCNTR_EL0: Windows lets user mode read the cycle
+         * counter, and native Windows code uses it for timing. Return the
+         * virtual timer count, which user mode may read and which only increases. */
+        if ((instr & ~0x1f) == 0xd53b9d00) {
+            ULONG reg = instr & 0x1f;
+            ULONG64 count;
+
+            __asm__ __volatile__( "mrs %0, cntvct_el0" : "=r" (count) );
+            if (reg != 31) REGn_sig(reg, sigcontext) = count;
+            PC_sig(sigcontext) += 4;
+            leave_handler( data, sigcontext );
+            return;
+        }
     }
 
     save_context( &context, sigcontext );
