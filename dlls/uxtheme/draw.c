@@ -1763,6 +1763,54 @@ HRESULT WINAPI DrawThemeText(HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
     return DrawThemeTextEx(hTheme, hdc, iPartId, iStateId, pszText, iCharCount, flags, &rt, &opts);
 }
 
+/* DTT_COMPOSITED: text that keeps the alpha channel valid, for surfaces that a
+ * compositor blends (glass, or a window with an accent such as the Windows 10
+ * taskbar). GDI text leaves alpha at 0, so render the coverage into a 32 bpp
+ * buffer and blend the coloured, premultiplied result. */
+static void draw_text_composited(HDC hdc, LPCWSTR text, int count, DWORD flags, const RECT *rect, COLORREF color)
+{
+    BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    int width = rect->right - rect->left, height = rect->bottom - rect->top, i;
+    BITMAPINFO info = {{sizeof(BITMAPINFOHEADER)}};
+    RECT local = {0, 0, width, height};
+    HBITMAP bitmap, old_bitmap;
+    HGDIOBJ old_font;
+    DWORD *bits;
+    HDC mem;
+
+    if (width <= 0 || height <= 0) return;
+    if (!(mem = CreateCompatibleDC(hdc))) return;
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    if (!(bitmap = CreateDIBSection(mem, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0)))
+    {
+        DeleteDC(mem);
+        return;
+    }
+    old_bitmap = SelectObject(mem, bitmap);
+    old_font = SelectObject(mem, GetCurrentObject(hdc, OBJ_FONT));
+    SetTextColor(mem, RGB(255, 255, 255));
+    SetBkMode(mem, TRANSPARENT);
+    DrawTextW(mem, text, count, &local, flags & ~DT_CALCRECT);
+
+    for (i = 0; i < width * height; i++)
+    {
+        DWORD coverage = max(max(bits[i] & 0xff, (bits[i] >> 8) & 0xff), (bits[i] >> 16) & 0xff);
+
+        bits[i] = coverage << 24 | (GetRValue(color) * coverage / 255) << 16 |
+                  (GetGValue(color) * coverage / 255) << 8 | GetBValue(color) * coverage / 255;
+    }
+    GdiAlphaBlend(hdc, rect->left, rect->top, width, height, mem, 0, 0, width, height, blend);
+
+    SelectObject(mem, old_font);
+    SelectObject(mem, old_bitmap);
+    DeleteObject(bitmap);
+    DeleteDC(mem);
+}
+
 /***********************************************************************
  *      DrawThemeTextEx                                     (UXTHEME.@)
  */
@@ -1785,8 +1833,12 @@ HRESULT WINAPI DrawThemeTextEx(HTHEME hTheme, HDC hdc, int iPartId, int iStateId
         return E_HANDLE;
 
     if(options) {
-        if(options->dwFlags & ~(DTT_TEXTCOLOR | DTT_FONTPROP))
+        /* glow, shadow and border effects and the callback are not drawn */
+        if(options->dwFlags & ~(DTT_TEXTCOLOR | DTT_FONTPROP | DTT_CALCRECT | DTT_COMPOSITED |
+                                DTT_STATEID | DTT_CALLBACK | DTT_GLOWSIZE))
             FIXME("unsupported flags 0x%08lx\n", options->dwFlags);
+        if(options->dwFlags & DTT_CALCRECT)
+            flags |= DT_CALCRECT;
         if(options->dwFlags & DTT_FONTPROP)
             fontProp = options->iFontPropId;
         if(options->dwFlags & DTT_TEXTCOLOR)
@@ -1810,7 +1862,10 @@ HRESULT WINAPI DrawThemeTextEx(HTHEME hTheme, HDC hdc, int iPartId, int iStateId
 
     oldTextColor = SetTextColor(hdc, textColor);
     oldBkMode = SetBkMode(hdc, TRANSPARENT);
-    DrawTextW(hdc, pszText, iCharCount, rect, flags);
+    if(options && (options->dwFlags & DTT_COMPOSITED) && !(flags & DT_CALCRECT))
+        draw_text_composited(hdc, pszText, iCharCount, flags, rect, textColor);
+    else
+        DrawTextW(hdc, pszText, iCharCount, rect, flags);
     SetBkMode(hdc, oldBkMode);
     SetTextColor(hdc, oldTextColor);
 

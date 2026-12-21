@@ -38,11 +38,12 @@
 46 stub -noname ClassicAdjustWindowRectEx
 47 stdcall DrawThemeBackgroundEx(ptr ptr long long ptr ptr)
 48 stub -noname GetThemeParseErrorInfo
-49 stub @
+49 stdcall -noname OpenNcThemeData(ptr wstr)
 60 stub -noname CreateThemeDataFromObjects
 61 stdcall OpenThemeDataEx(ptr wstr long)
 62 stub -noname ServerClearStockObjects
 63 stub -noname MarkSelection
+86 stdcall -noname IsValidShakeWindow(ptr)
 95 stdcall GetImmersiveColorFromColorSetEx(long long long long)
 96 stdcall -noname GetImmersiveColorTypeFromName(wstr)
 98 stdcall GetImmersiveUserColorSetPreference(long long)
@@ -69,6 +70,7 @@
 @ stdcall DrawThemeEdge(ptr ptr long long ptr long long ptr)
 @ stdcall DrawThemeIcon(ptr ptr long long ptr ptr long)
 @ stdcall DrawThemeParentBackground(ptr ptr ptr)
+@ stdcall DrawThemeParentBackgroundEx(ptr ptr long ptr)
 @ stdcall DrawThemeText(ptr ptr long long wstr long long long ptr)
 @ stdcall DrawThemeTextEx(ptr ptr long long wstr long long ptr ptr)
 @ stdcall EnableThemeDialogTexture(ptr long)
@@ -124,3 +126,10 @@
 @ stdcall SetThemeAppProperties(long)
 @ stdcall SetWindowTheme(ptr wstr wstr)
 @ stdcall SetWindowThemeAttribute(ptr long ptr long)
+
+139 stdcall -noname IsDarkModeAllowedForApp()
+72 stdcall -noname DrawThemeIconEx(ptr ptr long long ptr ptr long ptr)
+75 stdcall -noname ThemeForwardCapturedMouseMessage(ptr long long long)
+131 stdcall -noname GetBufferedPaintBitsEx(ptr ptr ptr ptr)
+@ stdcall GetThemeAnimationProperty(ptr long long long ptr long ptr)
+@ stdcall GetThemeAnimationTransform(ptr long long long ptr long ptr)

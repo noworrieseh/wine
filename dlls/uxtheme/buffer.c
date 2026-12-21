@@ -168,22 +168,58 @@ HRESULT WINAPI EndBufferedPaint(HPAINTBUFFER bufferhandle, BOOL update)
     return S_OK;
 }
 
+/* Run over the pixels of a 32 bpp buffer inside rect (target coordinates, the
+ * whole buffer when NULL). clear: zero the pixels; otherwise set their alpha. */
+static HRESULT update_buffer_pixels(struct paintbuffer *buffer, const RECT *rect, BOOL clear, BYTE alpha)
+{
+    int width, height, x, y;
+    DIBSECTION dib;
+    RECT r;
+
+    if (!buffer)
+        return E_INVALIDARG;
+    if (!buffer->bits || GetObjectW(buffer->bitmap, sizeof(dib), &dib) != sizeof(dib) ||
+            dib.dsBmih.biBitCount != 32)
+    {
+        FIXME("only 32 bpp DIB buffers are supported\n");
+        return E_NOTIMPL;
+    }
+    width = buffer->rect.right - buffer->rect.left;
+    height = abs(dib.dsBmih.biHeight);
+    if (!rect) r = buffer->rect;
+    else if (!IntersectRect(&r, rect, &buffer->rect)) return S_OK;
+    OffsetRect(&r, -buffer->rect.left, -buffer->rect.top);
+
+    for (y = r.top; y < r.bottom; y++)
+    {
+        int row = dib.dsBmih.biHeight > 0 ? height - 1 - y : y;
+        DWORD *line = (DWORD *)buffer->bits + row * width;
+
+        for (x = r.left; x < r.right; x++)
+            line[x] = clear ? 0 : (line[x] & 0x00ffffff) | ((DWORD)alpha << 24);
+    }
+    return S_OK;
+}
+
 /***********************************************************************
  *      BufferedPaintClear                                 (UXTHEME.@)
  */
 HRESULT WINAPI BufferedPaintClear(HPAINTBUFFER hBufferedPaint, const RECT *prc)
 {
-    FIXME("Stub (%p %p)\n", hBufferedPaint, prc);
-    return E_NOTIMPL;
+    TRACE("(%p %s)\n", hBufferedPaint, wine_dbgstr_rect(prc));
+    return update_buffer_pixels(get_buffer_obj(hBufferedPaint), prc, TRUE, 0);
 }
 
 /***********************************************************************
  *      BufferedPaintSetAlpha                              (UXTHEME.@)
+ *
+ * Code that paints with plain GDI into a buffer (which leaves alpha at 0)
+ * calls this to make the result opaque for compositing.
  */
 HRESULT WINAPI BufferedPaintSetAlpha(HPAINTBUFFER hBufferedPaint, const RECT *prc, BYTE alpha)
 {
-    FIXME("Stub (%p %p %u)\n", hBufferedPaint, prc, alpha);
-    return E_NOTIMPL;
+    TRACE("(%p %s %u)\n", hBufferedPaint, wine_dbgstr_rect(prc), alpha);
+    return update_buffer_pixels(get_buffer_obj(hBufferedPaint), prc, FALSE, alpha);
 }
 
 /***********************************************************************

@@ -1439,13 +1439,36 @@ static const MSSTYLES_CLASS_NAME mapClass[] = {
     {classWindow, L"WINDOW"}
 };
 
+/* a part or state given by number, for classes whose names are not in the tables
+ * (the private Windows 10 shell classes such as TaskBand2 or TaskbarPearl) */
+static BOOL parse_numeric_id(LPCWSTR str, int *id)
+{
+    int value = 0;
+
+    if (!str || !*str) return FALSE;
+    for (; *str; str++)
+    {
+        if (*str < '0' || *str > '9') return FALSE;
+        value = value * 10 + (*str - '0');
+    }
+    if (!value) return FALSE;
+    *id = value;
+    return TRUE;
+}
+
 BOOL MSSTYLES_LookupPartState(LPCWSTR pszClass, LPCWSTR pszPart, LPCWSTR pszState, int *iPartId, int *iStateId)
 {
     unsigned int i;
     const MSSTYLES_CLASS_MAP *map;
+    BOOL numeric_part, numeric_state;
 
     *iPartId = 0;
     *iStateId = 0;
+    numeric_part = parse_numeric_id(pszPart, iPartId);
+    numeric_state = parse_numeric_id(pszState, iStateId);
+    if ((!pszPart || numeric_part) && (!pszState || numeric_state)) return TRUE;
+    if (numeric_part) pszPart = NULL;
+    if (numeric_state) pszState = NULL;
     for(i=0; i<ARRAY_SIZE(mapClass); i++) {
         if(!lstrcmpiW(mapClass[i].pszClass, pszClass)) {
             map = mapClass[i].lpMap;

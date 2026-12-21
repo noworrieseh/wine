@@ -1381,3 +1381,83 @@ const WCHAR ** WINAPI GetImmersiveColorNamedTypeByIndex(UINT index)
     FIXME("%u: stub\n", index);
     return NULL;
 }
+
+/**********************************************************************
+ *      IsDarkModeAllowedForApp                         (UXTHEME.139)
+ */
+BOOLEAN WINAPI IsDarkModeAllowedForApp(void)
+{
+    TRACE("\n");
+    return FALSE;
+}
+
+/**********************************************************************
+ *      IsValidShakeWindow                              (UXTHEME.86)
+ *
+ * Whether shaking the window's title bar minimizes the others; Wine has
+ * no Aero Shake.
+ */
+BOOL WINAPI IsValidShakeWindow(HWND hwnd)
+{
+    TRACE("%p\n", hwnd);
+    return FALSE;
+}
+
+/***********************************************************************
+ *      DrawThemeIconEx                                 (UXTHEME.72)
+ */
+HRESULT WINAPI DrawThemeIconEx(HTHEME theme, HDC hdc, int part, int state, const RECT *rect,
+                               HIMAGELIST list, int index, void *params)
+{
+    return DrawThemeIcon(theme, hdc, part, state, rect, list, index);
+}
+
+/***********************************************************************
+ *      ThemeForwardCapturedMouseMessage                (UXTHEME.75)
+ */
+BOOL WINAPI ThemeForwardCapturedMouseMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    return FALSE;
+}
+
+/***********************************************************************
+ *      GetBufferedPaintBitsEx                          (UXTHEME.131)
+ */
+HRESULT WINAPI GetBufferedPaintBitsEx(HPAINTBUFFER buffer, RGBQUAD **bits, int *width, void *unk)
+{
+    return GetBufferedPaintBits(buffer, bits, width);
+}
+
+/***********************************************************************
+ *      DrawThemeParentBackgroundEx                     (UXTHEME.@)
+ */
+HRESULT WINAPI DrawThemeParentBackgroundEx(HWND hwnd, HDC hdc, DWORD flags, const RECT *rect)
+{
+    return DrawThemeParentBackground(hwnd, hdc, (RECT *)rect);
+}
+
+/***********************************************************************
+ *      GetThemeAnimationProperty                       (UXTHEME.@)
+ */
+HRESULT WINAPI GetThemeAnimationProperty(HTHEME theme, int storyboard, int target, int prop,
+                                         void *buf, DWORD size, DWORD *out)
+{
+    return E_NOTIMPL;
+}
+
+/***********************************************************************
+ *      GetThemeAnimationTransform                      (UXTHEME.@)
+ */
+HRESULT WINAPI GetThemeAnimationTransform(HTHEME theme, int storyboard, int target, DWORD index,
+                                          void *transform, DWORD size, DWORD *out)
+{
+    return E_NOTIMPL;
+}
+
+/***********************************************************************
+ *      OpenNcThemeData                                 (UXTHEME.49)
+ */
+HTHEME WINAPI OpenNcThemeData(HWND hwnd, LPCWSTR classlist)
+{
+    return OpenThemeData(hwnd, classlist);
+}
