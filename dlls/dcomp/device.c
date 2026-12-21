@@ -45,3 +45,62 @@ HRESULT WINAPI DCompositionCreateDevice3(IUnknown *rendering_device, REFIID iid,
 
     return E_NOTIMPL;
 }
+
+/*
+ * dcomp ordinals 1043-1048 forward to win32k composition system calls on
+ * Windows. There is no compositor, so they report the calls as unsupported.
+ */
+
+/***********************************************************************
+ *           CompositionSetDropTarget (DCOMP.1043)
+ */
+LONG WINAPI CompositionSetDropTarget(void)
+{
+    TRACE("\n");
+    return 0xc00000bb; /* STATUS_NOT_SUPPORTED */
+}
+
+/***********************************************************************
+ *           CreateImplicitCompositionInputSink (DCOMP.1044)
+ */
+LONG WINAPI CreateImplicitCompositionInputSink(void)
+{
+    TRACE("\n");
+    return 0xc00000bb; /* STATUS_NOT_SUPPORTED */
+}
+
+/***********************************************************************
+ *           DCompositionCommitSynchronizationObject (DCOMP.1045)
+ */
+LONG WINAPI DCompositionCommitSynchronizationObject(void)
+{
+    TRACE("\n");
+    return 0xc00000bb; /* STATUS_NOT_SUPPORTED */
+}
+
+/***********************************************************************
+ *           DCompositionGetFrameStatistics (DCOMP.1046)
+ */
+LONG WINAPI DCompositionGetFrameStatistics(void)
+{
+    TRACE("\n");
+    return 0xc00000bb; /* STATUS_NOT_SUPPORTED */
+}
+
+/***********************************************************************
+ *           DCompositionGetMaterialProperty (DCOMP.1047)
+ */
+LONG WINAPI DCompositionGetMaterialProperty(void)
+{
+    TRACE("\n");
+    return 0xc00000bb; /* STATUS_NOT_SUPPORTED */
+}
+
+/***********************************************************************
+ *           DCompositionSetMaterialProperty (DCOMP.1048)
+ */
+LONG WINAPI DCompositionSetMaterialProperty(void)
+{
+    TRACE("\n");
+    return 0xc00000bb; /* STATUS_NOT_SUPPORTED */
+}

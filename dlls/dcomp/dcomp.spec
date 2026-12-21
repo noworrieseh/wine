@@ -8,6 +8,12 @@
 1040 stub @
 1041 stub @
 1042 stub @
+1043 stdcall -noname CompositionSetDropTarget()
+1044 stdcall -noname CreateImplicitCompositionInputSink()
+1045 stdcall -noname DCompositionCommitSynchronizationObject()
+1046 stdcall -noname DCompositionGetFrameStatistics()
+1047 stdcall -noname DCompositionGetMaterialProperty()
+1048 stdcall -noname DCompositionSetMaterialProperty()
 
 @ stub CompileEffectDescription
 @ stub CreateEffectDescription
