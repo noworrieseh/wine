@@ -614,6 +614,39 @@ void window_surface_unlock( struct window_surface *surface )
     pthread_mutex_unlock( &surface->mutex );
 }
 
+/* A window with a composition accent (SetWindowCompositionAttribute) relies on DWM
+ * to show the accent colour wherever it left the alpha channel at 0, as Windows 10's
+ * taskbar does. Wine has no compositor, so do that one step when the pixels go out. */
+static BOOL get_window_accent( HWND hwnd, DWORD *color )
+{
+    static const WCHAR accent_colorW[] = {'_','_','w','i','n','e','_','a','c','c','e','n','t','_','c','o','l','o','r',0};
+    ULONG_PTR value;
+
+    if (!hwnd || !(value = (ULONG_PTR)NtUserGetProp( hwnd, accent_colorW ))) return FALSE;
+    *color = (DWORD)value;  /* 0xAABBGGRR; the high bits hold the accent state */
+    return TRUE;
+}
+
+static void apply_window_accent( const BITMAPINFO *info, void *bits, const RECT *dirty, DWORD color )
+{
+    int width = info->bmiHeader.biWidth, height = abs( info->bmiHeader.biHeight ), x, y;
+    DWORD alpha = color >> 24, pixel;
+
+    if (info->bmiHeader.biBitCount != 32 || info->bmiHeader.biCompression != BI_RGB) return;
+    /* blend the accent over black by its own alpha, as DWM would over an empty desktop */
+    pixel = 0xff000000 | ((color & 0xff) * alpha / 255) << 16 | (((color >> 8) & 0xff) * alpha / 255) << 8 |
+            ((color >> 16) & 0xff) * alpha / 255;
+
+    for (y = max( dirty->top, 0 ); y < min( dirty->bottom, height ); y++)
+    {
+        int row = info->bmiHeader.biHeight > 0 ? height - 1 - y : y;
+        DWORD *line = (DWORD *)bits + row * width;
+
+        for (x = max( dirty->left, 0 ); x < min( dirty->right, width ); x++)
+            if (!(line[x] >> 24)) line[x] = pixel;
+    }
+}
+
 void window_surface_flush( struct window_surface *surface )
 {
     char color_buf[FIELD_OFFSET( BITMAPINFO, bmiColors[256] )];
@@ -622,6 +655,8 @@ void window_surface_flush( struct window_surface *surface )
     BITMAPINFO *shape_info = (BITMAPINFO *)shape_buf;
     RECT dirty = surface->rect, bounds;
     void *color_bits;
+    DWORD accent_color;
+    BOOL accent = surface != &dummy_surface && get_window_accent( surface->hwnd, &accent_color );
 
     window_surface_lock( surface );
 
@@ -635,8 +670,12 @@ void window_surface_flush( struct window_surface *surface )
 
     if (intersect_rect( &dirty, &dirty, &bounds ) && (color_bits = window_surface_get_color( surface, color_info )))
     {
-        BOOL shape_changed = update_surface_shape( surface, &surface->rect, &dirty, color_info, color_bits );
-        void *shape_bits = window_surface_get_shape( surface, shape_info );
+        BOOL shape_changed;
+        void *shape_bits;
+
+        if (accent) apply_window_accent( color_info, color_bits, &dirty, accent_color );
+        shape_changed = update_surface_shape( surface, &surface->rect, &dirty, color_info, color_bits );
+        shape_bits = window_surface_get_shape( surface, shape_info );
 
         TRACE( "Flushing hwnd %p, surface %p %s, bounds %s, dirty %s\n", surface->hwnd, surface,
                wine_dbgstr_rect( &surface->rect ), wine_dbgstr_rect( &surface->bounds ), wine_dbgstr_rect( &dirty ) );

@@ -27,6 +27,7 @@
 #include "wine/debug.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(win);
+WINE_DECLARE_DEBUG_CHANNEL(accent);
 
 #define MAX_ATOM_LEN 255 /* from dlls/kernel32/atom.c */
 
@@ -1600,11 +1601,69 @@ BOOL WINAPI SetWindowDisplayAffinity(HWND hwnd, DWORD affinity)
 /**********************************************************************
  *              SetWindowCompositionAttribute (USER32.@)
  */
+struct window_composition_attrib_data
+{
+    DWORD  attrib;
+    void  *data;
+    SIZE_T size;
+};
+
+#define WCA_ACCENT_POLICY 19
+
+struct accent_policy
+{
+    DWORD state;     /* ACCENT_DISABLED (0), gradient (1, 2), blur (3), acrylic (4), ... */
+    DWORD flags;
+    DWORD color;     /* 0xAABBGGRR */
+    DWORD animation;
+};
+
+/* Wine has no compositor. The one composition effect that changes what a window
+ * looks like without one is the accent: the colour DWM puts behind a window that
+ * paints itself transparent (the Windows 10 taskbar). Record it on the window;
+ * win32u fills the transparent pixels with it when the window surface is flushed. */
 BOOL WINAPI SetWindowCompositionAttribute(HWND hwnd, void *data)
 {
-    FIXME("(%p, %p): stub\n", hwnd, data);
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return FALSE;
+    struct window_composition_attrib_data *attr = data;
+
+    TRACE("(%p, %p)\n", hwnd, data);
+
+    if (!IsWindow( hwnd ) || !attr)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    TRACE("attrib %lu, size %Iu\n", attr->attrib, attr->size);
+    if (attr->attrib == WCA_ACCENT_POLICY && attr->data && attr->size >= sizeof(struct accent_policy))
+    {
+        const struct accent_policy *accent = attr->data;
+
+        TRACE_(accent)( "%p state %lu flags %#lx color %#08lx animation %lu\n", hwnd,
+                        accent->state, accent->flags, accent->color, accent->animation );
+        if (accent->state)
+            SetPropW( hwnd, L"__wine_accent_color", (HANDLE)(ULONG_PTR)(accent->color | ((ULONG64)accent->state << 32)) );
+        else
+            RemovePropW( hwnd, L"__wine_accent_color" );
+    }
+    return TRUE;
+}
+
+/**********************************************************************
+ *              GetWindowCompositionAttribute (USER32.@)
+ */
+BOOL WINAPI GetWindowCompositionAttribute(HWND hwnd, void *data)
+{
+    struct window_composition_attrib_data *attr = data;
+
+    TRACE("(%p, %p)\n", hwnd, data);
+
+    if (!IsWindow( hwnd ) || !attr || (attr->size && !attr->data))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    if (attr->size) memset( attr->data, 0, attr->size );
+    return TRUE;
 }
 
 /**********************************************************************
