@@ -707,3 +707,14 @@ HRESULT WINAPI AccessibleChildren(IAccessible *container,
     *children_cnt = i;
     return i==count ? S_OK : S_FALSE;
 }
+
+/* stubs for the native Windows 10 shell; signatures not modelled */
+/***********************************************************************
+ *      CreateStdAccessibleProxyW
+ */
+HRESULT WINAPI CreateStdAccessibleProxyW(HWND hwnd, LPCWSTR class_name, LONG object_id, REFIID riid, void **obj)
+{
+    FIXME("%p, %s, %ld, %s, %p: stub\n", hwnd, debugstr_w(class_name), object_id, debugstr_guid(riid), obj);
+    if (obj) *obj = NULL;
+    return E_NOTIMPL;
+}
