@@ -2796,6 +2796,22 @@ static const IObjContextVtbl thread_object_context_vtbl =
 /***********************************************************************
  *           CoGetContextToken    (combase.@)
  */
+/***********************************************************************
+ *           CoCreateObjectInContext    (combase.@)
+ *
+ * There is only one context per apartment here, so the object is already
+ * in the caller's context.
+ */
+HRESULT WINAPI CoCreateObjectInContext(IUnknown *unk, REFIID riid, void **obj)
+{
+    TRACE("%p, %s, %p\n", unk, debugstr_guid(riid), obj);
+
+    if (!obj) return E_POINTER;
+    *obj = NULL;
+    if (!unk) return E_INVALIDARG;
+    return IUnknown_QueryInterface(unk, riid, obj);
+}
+
 HRESULT WINAPI CoGetContextToken(ULONG_PTR *token)
 {
     struct tlsdata *tlsdata;

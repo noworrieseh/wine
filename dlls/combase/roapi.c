@@ -639,3 +639,132 @@ void WINAPI RoFailFastWithErrorContext(HRESULT hr)
     FIXME("(0x%08lx)\n", hr);
     RaiseFailFastException(NULL, NULL, 0);
 }
+
+/* stubs for the native Windows 10 shell; signatures not modelled */
+/***********************************************************************
+ *      RoTransformError
+ */
+BOOL WINAPI RoTransformError(void)
+{
+    FIXME("stub\n");
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return FALSE;
+}
+
+/***********************************************************************
+ *      RoTransformErrorW
+ */
+BOOL WINAPI RoTransformErrorW(void)
+{
+    FIXME("stub\n");
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return FALSE;
+}
+
+/***********************************************************************
+ *      IsErrorPropagationEnabled
+ */
+BOOL WINAPI IsErrorPropagationEnabled(void)
+{
+    FIXME("stub\n");
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return FALSE;
+}
+
+/***********************************************************************
+ *      RoReportFailedDelegate
+ */
+LONG WINAPI RoReportFailedDelegate(void)
+{
+    FIXME("stub\n");
+    return 0;
+}
+
+/***********************************************************************
+ *      CoCancelCall
+ */
+LONG WINAPI CoCancelCall(void)
+{
+    FIXME("stub\n");
+    return 0x80010116 /* CO_E_CANCEL_DISABLED */;
+}
+
+/***********************************************************************
+ *      RoGetMatchingRestrictedErrorInfo (combase.@)
+ */
+HRESULT WINAPI RoGetMatchingRestrictedErrorInfo(HRESULT hr, IRestrictedErrorInfo **info)
+{
+    FIXME("%#lx, %p: stub\n", hr, info);
+    if (!info) return E_POINTER;
+    *info = NULL;
+    return S_FALSE;
+}
+
+/***********************************************************************
+ *      CoGetStdMarshalEx (combase.@)
+ */
+HRESULT WINAPI CoGetStdMarshalEx(IUnknown *outer, DWORD flags, IUnknown **marshal)
+{
+    FIXME("%p, %#lx, %p: stub\n", outer, flags, marshal);
+    if (marshal) *marshal = NULL;
+    return E_NOTIMPL;
+}
+
+/***********************************************************************
+ *      RoGetDesignMode (combase.90)
+ */
+HRESULT WINAPI RoGetDesignMode(BOOL *design_mode)
+{
+    TRACE("%p\n", design_mode);
+    if (!design_mode) return E_POINTER;
+    *design_mode = FALSE;
+    return S_OK;
+}
+
+/***********************************************************************
+ *      RoGetDesignModeV2 (combase.157)
+ */
+HRESULT WINAPI RoGetDesignModeV2(DWORD *design_mode)
+{
+    TRACE("%p\n", design_mode);
+    if (!design_mode) return E_POINTER;
+    *design_mode = 0;
+    return S_OK;
+}
+
+/***********************************************************************
+ *      RoInitializeASTA (combase.134)
+ */
+HRESULT WINAPI RoInitializeASTA(RO_INIT_TYPE type)
+{
+    FIXME("%d: initializing a plain STA\n", type);
+    return RoInitialize(RO_INIT_SINGLETHREADED);
+}
+
+/***********************************************************************
+ *      RoGetActivationFactoryAsUser (combase.148)
+ */
+HRESULT WINAPI RoGetActivationFactoryAsUser(HSTRING classid, HANDLE token, REFIID iid, void **factory)
+{
+    TRACE("%p, %p, %s, %p\n", classid, token, debugstr_guid(iid), factory);
+    return RoGetActivationFactory(classid, iid, factory);
+}
+
+/***********************************************************************
+ *      CoAllowSetForegroundWindow (combase.140)
+ */
+HRESULT WINAPI CoAllowSetForegroundWindow(IUnknown *unk, void *reserved)
+{
+    FIXME("%p, %p: stub\n", unk, reserved);
+    return S_OK;
+}
+
+/***********************************************************************
+ *      CoGetCallContextOfObject (combase.167)
+ */
+HRESULT WINAPI CoGetCallContextOfObject(IUnknown *unk, REFIID iid, void **context)
+{
+    FIXME("%p, %s, %p: stub\n", unk, debugstr_guid(iid), context);
+    if (context) *context = NULL;
+    return RPC_E_CALL_COMPLETE;
+}

@@ -79,7 +79,7 @@
 @ stub ClearCleanupFlag
 @ stdcall CoAddRefServerProcess()
 @ stub CoAllowUnmarshalerCLSID
-@ stub CoCancelCall
+@ stdcall CoCancelCall()
 @ stdcall CoCopyProxy(ptr ptr)
 @ stdcall CoCreateErrorInfo(ptr) CreateErrorInfo
 @ stdcall CoCreateFreeThreadedMarshaler(ptr ptr)
@@ -87,7 +87,7 @@
 @ stdcall CoCreateInstance(ptr ptr long ptr ptr)
 @ stdcall CoCreateInstanceEx(ptr ptr long ptr long ptr)
 @ stdcall CoCreateInstanceFromApp(ptr ptr long ptr long ptr)
-@ stub CoCreateObjectInContext
+@ stdcall CoCreateObjectInContext(ptr ptr ptr)
 @ stub CoDeactivateObject
 @ stdcall CoDecodeProxy(long int64 ptr)
 @ stdcall CoDecrementMTAUsage(ptr)
@@ -122,7 +122,7 @@
 @ stdcall CoGetPSClsid(ptr ptr)
 @ stub CoGetProcessIdentifier
 @ stdcall CoGetStandardMarshal(ptr ptr long ptr long ptr)
-@ stub CoGetStdMarshalEx
+@ stdcall CoGetStdMarshalEx(ptr long ptr)
 @ stub CoGetSystemSecurityPermissions
 @ stdcall CoGetTreatAsClass(ptr ptr)
 @ stdcall CoImpersonateClient()
@@ -283,7 +283,7 @@
 @ stub InternalStubInvoke
 @ stdcall InternalTlsAllocData(ptr)
 @ stub InternalUnmarshalObjRef
-@ stub IsErrorPropagationEnabled
+@ stdcall IsErrorPropagationEnabled()
 @ stub NdrExtStubInitialize
 @ stub NdrOleDllGetClassObject
 @ stub NdrpFindInterface
@@ -301,7 +301,7 @@
 @ stdcall RoGetAgileReference(long ptr ptr ptr)
 @ stdcall RoGetApartmentIdentifier(ptr)
 @ stdcall RoGetErrorReportingFlags(ptr)
-@ stub RoGetMatchingRestrictedErrorInfo
+@ stdcall RoGetMatchingRestrictedErrorInfo(long ptr)
 @ stdcall RoGetParameterizedTypeInstanceIID(long ptr ptr ptr ptr)
 @ stdcall RoGetServerActivatableClasses(ptr ptr ptr)
 @ stdcall RoInitialize(long)
@@ -313,14 +313,14 @@
 @ stub RoParameterizedTypeExtraGetTypeSignature
 @ stdcall RoRegisterActivationFactories(ptr ptr long ptr)
 @ stdcall RoRegisterForApartmentShutdown(ptr ptr ptr)
-@ stub RoReportCapabilityCheckFailure
-@ stub RoReportFailedDelegate
+# @ stub RoReportCapabilityCheckFailure
+@ stdcall RoReportFailedDelegate()
 @ stdcall RoReportUnhandledError(ptr)
 @ stub RoResolveRestrictedErrorInfoReference
 @ stub RoRevokeActivationFactories
 @ stdcall RoSetErrorReportingFlags(long)
-@ stub RoTransformError
-@ stub RoTransformErrorW
+@ stdcall RoTransformError()
+@ stdcall RoTransformErrorW()
 @ stdcall RoUninitialize()
 @ stub RoUnregisterForApartmentShutdown
 @ stub SetCleanupFlag
@@ -357,6 +357,14 @@
 @ stdcall WindowsSubstringWithSpecifiedLength(ptr long long ptr)
 @ stdcall WindowsTrimStringEnd(ptr ptr ptr)
 @ stdcall WindowsTrimStringStart(ptr ptr ptr)
+
+# Windows 10 ordinal-only exports, imported by ordinal from native shell DLLs
+90 stdcall -noname RoGetDesignMode(ptr)
+134 stdcall -noname RoInitializeASTA(long)
+140 stdcall CoAllowSetForegroundWindow(ptr ptr)
+148 stdcall -noname RoGetActivationFactoryAsUser(ptr ptr ptr ptr)
+157 stdcall -noname RoGetDesignModeV2(ptr)
+167 stdcall -noname CoGetCallContextOfObject(ptr ptr ptr)
 @ stdcall -arch=win64 CLIPFORMAT_UserFree64(ptr ptr) CLIPFORMAT_UserFree
 @ stdcall -arch=win64 CLIPFORMAT_UserMarshal64(ptr ptr ptr) CLIPFORMAT_UserMarshal
 @ stdcall -arch=win64 CLIPFORMAT_UserSize64(ptr long ptr) CLIPFORMAT_UserSize
