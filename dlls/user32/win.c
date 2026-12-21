@@ -25,6 +25,7 @@
 #include "wine/asm.h"
 #include "wine/exception.h"
 #include "wine/debug.h"
+#include "wine/list.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(win);
 WINE_DECLARE_DEBUG_CHANNEL(accent);
@@ -1532,6 +1533,94 @@ BOOL WINAPI ScrollWindow( HWND hwnd, INT dx, INT dy, const RECT *rect, const REC
 
 #ifdef _WIN64
 
+/* GetWindowLongPtr( hwnd, -1 ), undocumented: Windows returns a pointer to the
+ * window's WW block (state, state2, ExStyle, style), which comctl32 v6 reads
+ * directly. Wine keeps one per window that asked for it, refreshes it before
+ * every message delivered to that window and drops it after WM_NCDESTROY. */
+#define GWLP_WINDOW_WORDS (-1)
+
+struct window_words
+{
+    DWORD state;
+    DWORD state2;
+    DWORD ex_style;
+    DWORD style;
+};
+
+struct window_words_entry
+{
+    struct list         entry;
+    HWND                hwnd;
+    BOOL                destroyed;  /* freed lazily: outer subclass procs may still use it */
+    struct window_words ww;
+};
+
+static struct list window_words_list = LIST_INIT( window_words_list );
+static CRITICAL_SECTION window_words_cs;
+static CRITICAL_SECTION_DEBUG window_words_cs_debug =
+{
+    0, 0, &window_words_cs,
+    { &window_words_cs_debug.ProcessLocksList, &window_words_cs_debug.ProcessLocksList },
+      0, 0, { (DWORD_PTR)(__FILE__ ": window_words_cs") }
+};
+static CRITICAL_SECTION window_words_cs = { &window_words_cs_debug, -1, 0, 0, 0, 0 };
+
+static struct window_words_entry *find_window_words( HWND hwnd )
+{
+    struct window_words_entry *e;
+
+    LIST_FOR_EACH_ENTRY( e, &window_words_list, struct window_words_entry, entry )
+        if (e->hwnd == hwnd && !e->destroyed) return e;
+    return NULL;
+}
+
+static void fill_window_words( struct window_words_entry *e )
+{
+    e->ww.ex_style = NtUserGetWindowLongW( e->hwnd, GWL_EXSTYLE );
+    e->ww.style    = NtUserGetWindowLongW( e->hwnd, GWL_STYLE );
+}
+
+static LONG_PTR get_window_words( HWND hwnd )
+{
+    struct window_words_entry *e, *next;
+
+    if (!IsWindow( hwnd ))
+    {
+        SetLastError( ERROR_INVALID_WINDOW_HANDLE );
+        return 0;
+    }
+    EnterCriticalSection( &window_words_cs );
+    LIST_FOR_EACH_ENTRY_SAFE( e, next, &window_words_list, struct window_words_entry, entry )
+    {
+        if (!e->destroyed) continue;
+        list_remove( &e->entry );
+        free( e );
+    }
+    if (!(e = find_window_words( hwnd )) && (e = calloc( 1, sizeof(*e) )))
+    {
+        e->hwnd = hwnd;
+        list_add_head( &window_words_list, &e->entry );
+    }
+    if (e) fill_window_words( e );
+    LeaveCriticalSection( &window_words_cs );
+    return e ? (LONG_PTR)&e->ww : 0;
+}
+
+/* called around each window procedure call */
+void update_window_words( HWND hwnd, UINT msg, BOOL after )
+{
+    struct window_words_entry *e;
+
+    if (list_empty( &window_words_list )) return;
+    EnterCriticalSection( &window_words_cs );
+    if ((e = find_window_words( hwnd )))
+    {
+        if (!after) fill_window_words( e );
+        else if (msg == WM_NCDESTROY) e->destroyed = TRUE;
+    }
+    LeaveCriticalSection( &window_words_cs );
+}
+
 /* 64bit versions */
 
 #undef GetWindowLongPtrW
@@ -1544,7 +1633,10 @@ BOOL WINAPI ScrollWindow( HWND hwnd, INT dx, INT dy, const RECT *rect, const REC
  */
 LONG_PTR WINAPI GetWindowLongPtrW( HWND hwnd, INT offset )
 {
-    LONG_PTR ret = NtUserGetWindowLongPtrW( hwnd, offset );
+    LONG_PTR ret;
+
+    if (offset == GWLP_WINDOW_WORDS) return get_window_words( hwnd );
+    ret = NtUserGetWindowLongPtrW( hwnd, offset );
     return get_window_long_ptr( hwnd, offset, ret, FALSE );
 }
 
@@ -1553,7 +1645,10 @@ LONG_PTR WINAPI GetWindowLongPtrW( HWND hwnd, INT offset )
  */
 LONG_PTR WINAPI GetWindowLongPtrA( HWND hwnd, INT offset )
 {
-    LONG_PTR ret = NtUserGetWindowLongPtrA( hwnd, offset );
+    LONG_PTR ret;
+
+    if (offset == GWLP_WINDOW_WORDS) return get_window_words( hwnd );
+    ret = NtUserGetWindowLongPtrA( hwnd, offset );
     return get_window_long_ptr( hwnd, offset, ret, TRUE );
 }
 

@@ -78,6 +78,7 @@ extern LRESULT WINPROC_CallProcAtoW( winproc_callback_t callback, HWND hwnd, UIN
 extern INT_PTR WINPROC_CallDlgProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam );
 extern INT_PTR WINPROC_CallDlgProcW( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam );
 extern void winproc_init(void);
+extern void update_window_words( HWND hwnd, UINT msg, BOOL after );
 extern LRESULT dispatch_win_proc_params( struct win_proc_params *params );
 
 extern DWORD get_app_version(void);
