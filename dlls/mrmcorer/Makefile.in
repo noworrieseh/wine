@@ -1,0 +1,4 @@
+MODULE    = mrmcorer.dll
+
+SOURCES = \
+	main.c
