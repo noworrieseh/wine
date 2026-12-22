@@ -2032,20 +2032,35 @@ void macdrv_SetWindowText(HWND hwnd, LPCWSTR text)
 }
 
 
+/* check if a minimized window should be hidden (i.e. moved off-screen): in a virtual desktop, when
+ * the taskbar is active */
+static BOOL hide_desktop_icon(HWND hwnd)
+{
+    static const WCHAR trayW[] = {'S','h','e','l','l','_','T','r','a','y','W','n','d',0};
+    UNICODE_STRING str = RTL_CONSTANT_STRING(trayW);
+
+    if (!desktop_host_window && !in_remote_virtual_desktop()) return FALSE;
+    if (NtUserGetAncestor(hwnd, GA_PARENT) != NtUserGetDesktopWindow()) return FALSE;
+    return NtUserIsWindowVisible(NtUserFindWindowEx(0, 0, &str, NULL, 0));
+}
+
+
 /***********************************************************************
  *              ShowWindow   (MACDRV.@)
  */
 UINT macdrv_ShowWindow(HWND hwnd, INT cmd, RECT *rect, UINT swp)
 {
     struct macdrv_thread_data *thread_data = macdrv_thread_data();
+    BOOL minimized = !!(NtUserGetWindowLongW(hwnd, GWL_STYLE) & WS_MINIMIZE);
+    BOOL hide_icon = minimized && hide_desktop_icon(hwnd);
     struct macdrv_win_data *data = get_win_data(hwnd);
     CGRect frame;
 
     TRACE("win %p/%p cmd %d at %s flags %08x\n",
           hwnd, data ? data->cocoa_window : NULL, cmd, wine_dbgstr_rect(rect), swp);
 
-    if (!data || !data->cocoa_window) goto done;
-    if (NtUserGetWindowLongW(hwnd, GWL_STYLE) & WS_MINIMIZE)
+    if (!hide_icon && (!data || !data->cocoa_window)) goto done;
+    if (minimized)
     {
         if (rect->left != -32000 || rect->top != -32000)
         {
