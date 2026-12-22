@@ -1335,15 +1335,37 @@ BOOLEAN WINAPI IsDarkModeAllowedForWindow(HWND hwnd)
     return FALSE;
 }
 
+/* a few of the more than 1200 color types */
+enum immersive_color_type
+{
+    IMCLR_ApplicationBackground           = 210,
+    IMCLR_ApplicationBackgroundLightTheme = 211,
+    IMCLR_ApplicationBackgroundDarkTheme  = 212,
+    IMCLR_ControlTransparent              = 574,
+};
+
 /**********************************************************************
  *      GetImmersiveColorFromColorSetEx                    (UXTHEME.95)
  *
  * Semi-stub: the immersive color tables are not implemented; return a
- * color following ShouldAppsUseDarkMode (black for light, white for dark).
+ * color following ShouldAppsUseDarkMode (black for light, white for dark)
+ * for all but a few types.
  */
 DWORD WINAPI GetImmersiveColorFromColorSetEx(UINT color_set, UINT color_type,
                                              BOOL ignore_high_contrast, UINT high_contrast_cache_mode)
 {
+    switch (color_type)
+    {
+    case IMCLR_ApplicationBackground:
+        return ShouldAppsUseDarkMode() ? 0xff000000 : 0xffffffff;
+    case IMCLR_ApplicationBackgroundLightTheme:
+        return 0xffffffff;
+    case IMCLR_ApplicationBackgroundDarkTheme:
+        return 0xff000000;
+    case IMCLR_ControlTransparent:
+        return 0;
+    }
+
     FIXME("%u %u %d %u: semi-stub\n", color_set, color_type,
           ignore_high_contrast, high_contrast_cache_mode);
 
