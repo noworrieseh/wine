@@ -1,0 +1,4 @@
+MODULE    = dsreg.dll
+
+SOURCES = \
+	main.c

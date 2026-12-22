@@ -1,0 +1,8 @@
+@ stdcall DsrCanCurrentUserResetNgcKey(long ptr ptr)
+@ stdcall DsrFreeCxhScenarioInfo(ptr)
+@ stdcall DsrGetCurrentUserNgcProvisionStatus(ptr)
+@ stdcall DsrGetCxhScenarioInfo(long ptr)
+@ stdcall DsrIsDeviceJoined(ptr ptr)
+@ stdcall NgcGetKeyId(ptr ptr)
+@ stdcall NgcIncrementPinRetryAttempts()
+@ stdcall NgcNeedProvision(ptr)
