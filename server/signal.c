@@ -21,6 +21,9 @@
 #include "config.h"
 
 #include <signal.h>
+#ifdef __APPLE__
+#include <execinfo.h>
+#endif
 #include <stdio.h>
 #include <sys/time.h>
 #include <poll.h>
@@ -203,6 +206,12 @@ static void do_sigchld( int signum )
 static void do_sigsegv( int signum )
 {
     fprintf( stderr, "wineserver crashed, please enable coredumps (ulimit -c unlimited) and restart.\n");
+#ifdef __APPLE__
+    {
+        void *frames[64];
+        backtrace_symbols_fd( frames, backtrace( frames, 64 ), 2 );
+    }
+#endif
     abort();
 }
 
