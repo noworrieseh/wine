@@ -24,7 +24,13 @@ WINE_DEFAULT_DEBUG_CHANNEL(storage);
 
 HRESULT WINAPI DllGetClassObject( REFCLSID clsid, REFIID riid, void **out )
 {
-    FIXME( "clsid %s, riid %s, out %p stub!\n", debugstr_guid( clsid ), debugstr_guid( riid ), out );
+    HRESULT (WINAPI *get_class_object)( REFCLSID clsid, REFIID riid, void **out );
+
+    TRACE( "clsid %s, riid %s, out %p\n", debugstr_guid( clsid ), debugstr_guid( riid ), out );
+
+    /* on Windows 10 the shell's classes are here; Wine's are still in shell32 */
+    get_class_object = (void *)GetProcAddress( GetModuleHandleW( L"shell32.dll" ), "DllGetClassObject" );
+    if (get_class_object) return get_class_object( clsid, riid, out );
     return CLASS_E_CLASSNOTAVAILABLE;
 }
 
