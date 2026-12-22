@@ -285,7 +285,7 @@ struct security_descriptor *mode_to_sd( mode_t mode, const struct sid *user, con
     char *ptr;
 
     dacl_size = sizeof(*dacl) + sizeof(*ace) + sid_len( &local_system_sid );
-    if (mode & S_IRWXU) dacl_size += sizeof(*ace) + sid_len( user );
+    if (mode & S_IRWXU) dacl_size += 2 * sizeof(*ace) + sid_len( user ) + sid_len( &builtin_admins_sid );
     if ((!(mode & S_IRUSR) && (mode & (S_IRGRP|S_IROTH))) ||
         (!(mode & S_IWUSR) && (mode & (S_IWGRP|S_IWOTH))) ||
         (!(mode & S_IXUSR) && (mode & (S_IXGRP|S_IXOTH))))
@@ -310,7 +310,7 @@ struct security_descriptor *mode_to_sd( mode_t mode, const struct sid *user, con
     dacl->size     = dacl_size;
     dacl->count    = 1;
     dacl->pad2     = 0;
-    if (mode & S_IRWXU) dacl->count++;
+    if (mode & S_IRWXU) dacl->count += 2;
     if ((!(mode & S_IRUSR) && (mode & (S_IRGRP|S_IROTH))) ||
         (!(mode & S_IWUSR) && (mode & (S_IWGRP|S_IWOTH))) ||
         (!(mode & S_IXUSR) && (mode & (S_IXGRP|S_IXOTH))))
@@ -329,6 +329,10 @@ struct security_descriptor *mode_to_sd( mode_t mode, const struct sid *user, con
         ace = set_ace( ace_next( ace ), user, ACCESS_ALLOWED_ACE_TYPE, flags, WRITE_DAC | WRITE_OWNER );
         if (mode & S_IRUSR) ace->mask |= FILE_GENERIC_READ | FILE_GENERIC_EXECUTE;
         if (mode & S_IWUSR) ace->mask |= FILE_GENERIC_WRITE | DELETE | FILE_DELETE_CHILD;
+
+        /* the same for administrators, not more: sd_to_mode() gives the owner the rights of
+         * its groups, and setting this descriptor again must not change the mode */
+        ace = set_ace( ace_next( ace ), &builtin_admins_sid, ACCESS_ALLOWED_ACE_TYPE, flags, ace->mask );
     }
     if ((!(mode & S_IRUSR) && (mode & (S_IRGRP|S_IROTH))) ||
         (!(mode & S_IWUSR) && (mode & (S_IWGRP|S_IWOTH))) ||
