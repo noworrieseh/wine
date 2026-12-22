@@ -233,6 +233,7 @@ struct StorageBaseImpl
    */
   StorageBaseImpl *transactedChild;
   enum swmr_mode lockingrole;
+  BOOL writeaccess;  /* IDirectWriterLock */
 };
 
 /* virtual methods for StorageBaseImpl objects */

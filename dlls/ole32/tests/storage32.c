@@ -3368,6 +3368,13 @@ if (hr == S_OK) {
         IStorage_Release(stg);
         ok(ref2 == ref + 1, "got %lu\n", ref2);
 
+        hr = IDirectWriterLock_WaitForWriteAccess(dwlock, 0);
+        ok(hr == S_OK, "got %08lx\n", hr);
+        hr = IDirectWriterLock_HaveWriteAccess(dwlock);
+        ok(hr == S_OK, "got %08lx\n", hr);
+        hr = IDirectWriterLock_ReleaseWriteAccess(dwlock);
+        ok(hr == S_OK, "got %08lx\n", hr);
+
         IDirectWriterLock_Release(dwlock);
         IStorage_Release(stg);
     }

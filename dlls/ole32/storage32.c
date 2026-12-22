@@ -458,25 +458,46 @@ static ULONG WINAPI directwriterlock_Release(IDirectWriterLock *iface)
   return IStorage_Release(&This->IStorage_iface);
 }
 
+/* The writer holds the commit lock while it has access, so that it doesn't write while another storage object
+ * commits or takes a snapshot. FIXME: a reader that is already open isn't kept from reading meanwhile. */
 static HRESULT WINAPI directwriterlock_WaitForWriteAccess(IDirectWriterLock *iface, DWORD timeout)
 {
   StorageBaseImpl *This = impl_from_IDirectWriterLock(iface);
-  FIXME("%p, %ld: stub\n", This, timeout);
-  return E_NOTIMPL;
+  HRESULT hr;
+
+  TRACE("%p, %ld\n", This, timeout);
+
+  if (This->reverted) return STG_E_REVERTED;
+  if (This->writeaccess) return S_OK;
+
+  /* FIXME: the timeout is ignored */
+  hr = StorageBaseImpl_LockTransaction(This, FALSE);
+  if (SUCCEEDED(hr)) This->writeaccess = TRUE;
+  return hr;
 }
 
 static HRESULT WINAPI directwriterlock_ReleaseWriteAccess(IDirectWriterLock *iface)
 {
   StorageBaseImpl *This = impl_from_IDirectWriterLock(iface);
-  FIXME("(%p): stub\n", This);
-  return E_NOTIMPL;
+  HRESULT hr;
+
+  TRACE("%p\n", This);
+
+  if (!This->writeaccess) return S_OK;
+
+  hr = StorageBaseImpl_Flush(This);
+  StorageBaseImpl_UnlockTransaction(This, FALSE);
+  This->writeaccess = FALSE;
+  return hr;
 }
 
 static HRESULT WINAPI directwriterlock_HaveWriteAccess(IDirectWriterLock *iface)
 {
   StorageBaseImpl *This = impl_from_IDirectWriterLock(iface);
-  FIXME("(%p): stub\n", This);
-  return E_NOTIMPL;
+
+  TRACE("%p\n", This);
+
+  return This->writeaccess ? S_OK : S_FALSE;
 }
 
 static const IDirectWriterLockVtbl DirectWriterLockVtbl =
@@ -5326,7 +5347,7 @@ static HRESULT StorageImpl_Construct(
   This->base.ref = 1;
   This->base.create = create;
 
-  if (openFlags == (STGM_DIRECT_SWMR|STGM_READWRITE|STGM_SHARE_DENY_WRITE))
+  if (This->base.openFlags == (STGM_DIRECT_SWMR|STGM_READWRITE|STGM_SHARE_DENY_WRITE))
     This->base.lockingrole = SWMR_Writer;
   else if (openFlags == (STGM_DIRECT_SWMR|STGM_READ|STGM_SHARE_DENY_NONE))
     This->base.lockingrole = SWMR_Reader;
