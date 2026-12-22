@@ -638,3 +638,16 @@ HRESULT WINAPI ActivateAudioInterfaceAsync(const WCHAR *path, REFIID riid,
 
     return S_OK;
 }
+
+#ifdef _WIN64
+/***********************************************************************
+ *           mmdevapi_28   (MMDEVAPI.28)
+ *
+ * Undocumented; the volume control of the taskbar calls it.
+ */
+HRESULT WINAPI mmdevapi_28(void)
+{
+    FIXME("stub\n");
+    return E_NOTIMPL;
+}
+#endif

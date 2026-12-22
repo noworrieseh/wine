@@ -14,6 +14,7 @@
 15 stub @
 16 stub @
 17 stdcall ActivateAudioInterfaceAsync( wstr ptr ptr ptr ptr )
+28 stdcall -noname -arch=win64 mmdevapi_28()
 
 @ stdcall -private DllCanUnloadNow()
 @ stdcall -private DllGetClassObject( ptr ptr ptr )
