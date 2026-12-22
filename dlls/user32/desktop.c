@@ -32,6 +32,8 @@ static HBRUSH hbrushPattern;
 static HBITMAP hbitmapWallPaper;
 static SIZE bitmapSize;
 static BOOL fTileWallPaper;
+static BOOL wallpaper_loaded;
+static int wallpaper_style;  /* WallpaperStyle: 0 centre, 2 stretch, 6 fit, 10 fill, 22 span */
 
 
 /***********************************************************************
@@ -61,6 +63,8 @@ static void init_wallpaper( const WCHAR *wallpaper )
 {
     HBITMAP hbitmap = DESKTOP_LoadBitmap( wallpaper );
 
+    wallpaper_loaded = TRUE;
+
     if (hbitmapWallPaper) DeleteObject( hbitmapWallPaper );
     hbitmapWallPaper = hbitmap;
     if (hbitmap)
@@ -70,6 +74,7 @@ static void init_wallpaper( const WCHAR *wallpaper )
 	bitmapSize.cx = (bmp.bmWidth != 0) ? bmp.bmWidth : 1;
 	bitmapSize.cy = (bmp.bmHeight != 0) ? bmp.bmHeight : 1;
         fTileWallPaper = GetProfileIntA( "desktop", "TileWallPaper", 0 );
+        wallpaper_style = GetProfileIntA( "desktop", "WallpaperStyle", 0 );
     }
 }
 
@@ -128,10 +133,21 @@ BOOL WINAPI PaintDesktop(HDC hdc)
 
         GetClientRect( hwnd, &rect );
 
+        /* the wallpaper is only loaded by the process that set it; other
+         * processes, such as an external shell, load it on first use */
+        if (!wallpaper_loaded)
+        {
+            WCHAR wallpaper[MAX_PATH];
+
+            if (!SystemParametersInfoW( SPI_GETDESKWALLPAPER, ARRAY_SIZE(wallpaper), wallpaper, 0 ))
+                wallpaper[0] = 0;
+            init_wallpaper( wallpaper );
+        }
+
         /* Paint desktop pattern (only if wall paper does not cover everything) */
 
-        if (!hbitmapWallPaper ||
-            (!fTileWallPaper && ((bitmapSize.cx < rect.right) || (bitmapSize.cy < rect.bottom))))
+        if (!hbitmapWallPaper || (!fTileWallPaper && wallpaper_style == 6) ||
+            (!fTileWallPaper && !wallpaper_style && ((bitmapSize.cx < rect.right) || (bitmapSize.cy < rect.bottom))))
         {
             HBRUSH brush = hbrushPattern;
             if (!brush) brush = (HBRUSH)GetClassLongPtrW( hwnd, GCLP_HBRBACKGROUND );
@@ -155,6 +171,24 @@ BOOL WINAPI PaintDesktop(HDC hdc)
                 for (y = 0; y < rect.bottom; y += bitmapSize.cy)
                     for (x = 0; x < rect.right; x += bitmapSize.cx)
                         BitBlt( hdc, x, y, bitmapSize.cx, bitmapSize.cy, hMemDC, 0, 0, SRCCOPY );
+            }
+            else if (wallpaper_style == 2 || wallpaper_style == 22 || wallpaper_style == 6 || wallpaper_style == 10)
+            {
+                int w = rect.right - rect.left, h = rect.bottom - rect.top, dw = w, dh = h;
+
+                if (wallpaper_style == 6 || wallpaper_style == 10)
+                {
+                    /* keep the aspect ratio: fit inside (6) or cover (10) the desktop */
+                    BOOL wide = (LONGLONG)w * bitmapSize.cy > (LONGLONG)h * bitmapSize.cx;
+                    if (wide == (wallpaper_style == 10))
+                        dh = MulDiv( w, bitmapSize.cy, bitmapSize.cx );
+                    else
+                        dw = MulDiv( h, bitmapSize.cx, bitmapSize.cy );
+                }
+                SetStretchBltMode( hdc, HALFTONE );
+                SetBrushOrgEx( hdc, 0, 0, NULL );
+                StretchBlt( hdc, rect.left + (w - dw) / 2, rect.top + (h - dh) / 2, dw, dh,
+                            hMemDC, 0, 0, bitmapSize.cx, bitmapSize.cy, SRCCOPY );
             }
             else
             {
