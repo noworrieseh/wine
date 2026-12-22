@@ -500,27 +500,137 @@ BOOL WINAPI DECLSPEC_HOTPATCH AreFileApisANSI(void)
     return !oem_file_apis;
 }
 
+/* state of a CopyFile2 progress routine */
+struct copy_progress
+{
+    PCOPYFILE2_PROGRESS_ROUTINE routine;  /* NULL when it doesn't want calls any more */
+    void           *context;
+    BOOL           *cancel;
+    HANDLE          source;
+    HANDLE          dest;
+    ULARGE_INTEGER  size;                 /* of the file */
+    ULARGE_INTEGER  done;                 /* bytes transferred */
+    ULARGE_INTEGER  chunk;                /* number of the current chunk */
+    BOOL            remove;               /* the canceled copy has to be deleted */
+};
+
+/* tell the progress routine about a step; FALSE when the copy has to end */
+static BOOL report_copy_progress( struct copy_progress *progress, COPYFILE2_MESSAGE_TYPE type, DWORD chunk_size )
+{
+    COPYFILE2_MESSAGE msg = { type };
+
+    if (progress->cancel && *progress->cancel)
+    {
+        progress->remove = TRUE;
+        SetLastError( ERROR_REQUEST_ABORTED );
+        return FALSE;
+    }
+    if (!progress->routine) return TRUE;
+
+    switch (type)
+    {
+    case COPYFILE2_CALLBACK_CHUNK_STARTED:
+        msg.Info.ChunkStarted.dwStreamNumber = 1;
+        msg.Info.ChunkStarted.hSourceFile = progress->source;
+        msg.Info.ChunkStarted.hDestinationFile = progress->dest;
+        msg.Info.ChunkStarted.uliChunkNumber = progress->chunk;
+        msg.Info.ChunkStarted.uliChunkSize.QuadPart = chunk_size;
+        msg.Info.ChunkStarted.uliStreamSize = progress->size;
+        msg.Info.ChunkStarted.uliTotalFileSize = progress->size;
+        break;
+    case COPYFILE2_CALLBACK_CHUNK_FINISHED:
+        msg.Info.ChunkFinished.dwStreamNumber = 1;
+        msg.Info.ChunkFinished.hSourceFile = progress->source;
+        msg.Info.ChunkFinished.hDestinationFile = progress->dest;
+        msg.Info.ChunkFinished.uliChunkNumber = progress->chunk;
+        msg.Info.ChunkFinished.uliChunkSize.QuadPart = chunk_size;
+        msg.Info.ChunkFinished.uliStreamSize = progress->size;
+        msg.Info.ChunkFinished.uliStreamBytesTransferred = progress->done;
+        msg.Info.ChunkFinished.uliTotalFileSize = progress->size;
+        msg.Info.ChunkFinished.uliTotalBytesTransferred = progress->done;
+        break;
+    case COPYFILE2_CALLBACK_STREAM_STARTED:
+        msg.Info.StreamStarted.dwStreamNumber = 1;
+        msg.Info.StreamStarted.hSourceFile = progress->source;
+        msg.Info.StreamStarted.hDestinationFile = progress->dest;
+        msg.Info.StreamStarted.uliStreamSize = progress->size;
+        msg.Info.StreamStarted.uliTotalFileSize = progress->size;
+        break;
+    case COPYFILE2_CALLBACK_STREAM_FINISHED:
+        msg.Info.StreamFinished.dwStreamNumber = 1;
+        msg.Info.StreamFinished.hSourceFile = progress->source;
+        msg.Info.StreamFinished.hDestinationFile = progress->dest;
+        msg.Info.StreamFinished.uliStreamSize = progress->size;
+        msg.Info.StreamFinished.uliStreamBytesTransferred = progress->done;
+        msg.Info.StreamFinished.uliTotalFileSize = progress->size;
+        msg.Info.StreamFinished.uliTotalBytesTransferred = progress->done;
+        break;
+    default:
+        return TRUE;
+    }
+
+    switch (progress->routine( &msg, progress->context ))
+    {
+    case COPYFILE2_PROGRESS_CANCEL:
+        progress->remove = TRUE;
+        SetLastError( ERROR_REQUEST_ABORTED );
+        return FALSE;
+    case COPYFILE2_PROGRESS_STOP:
+        SetLastError( ERROR_REQUEST_ABORTED );
+        return FALSE;
+    case COPYFILE2_PROGRESS_PAUSE:
+        SetLastError( ERROR_REQUEST_PAUSED );
+        return FALSE;
+    case COPYFILE2_PROGRESS_QUIET:
+        progress->routine = NULL;
+        return TRUE;
+    default:
+        return TRUE;
+    }
+}
+
+/* tell the progress routine about an error, which stays the last error */
+static void report_copy_error( struct copy_progress *progress, COPYFILE2_COPY_PHASE phase )
+{
+    COPYFILE2_MESSAGE msg = { COPYFILE2_CALLBACK_ERROR };
+    DWORD error = GetLastError();
+
+    if (!progress->routine) return;
+    msg.Info.Error.CopyPhase = phase;
+    msg.Info.Error.dwStreamNumber = progress->source ? 1 : 0;
+    msg.Info.Error.hrFailure = HRESULT_FROM_WIN32( error );
+    msg.Info.Error.uliChunkNumber = progress->chunk;
+    msg.Info.Error.uliStreamSize = progress->size;
+    msg.Info.Error.uliStreamBytesTransferred = progress->done;
+    msg.Info.Error.uliTotalFileSize = progress->size;
+    msg.Info.Error.uliTotalBytesTransferred = progress->done;
+    progress->routine( &msg, progress->context );
+    SetLastError( error );
+}
+
+
 /******************************************************************************
  *  copy_file
  */
 static BOOL copy_file( const WCHAR *source, const WCHAR *dest, COPYFILE2_EXTENDED_PARAMETERS *params )
 {
     DWORD flags = params ? params->dwCopyFlags : 0;
-    BOOL *cancel_ptr = params ? params->pfCancel : NULL;
-    PCOPYFILE2_PROGRESS_ROUTINE progress = params ? params->pProgressRoutine : NULL;
+    struct copy_progress progress = { 0 };
 
     static const int buffer_size = 65536;
     HANDLE h1, h2;
     FILE_BASIC_INFORMATION info;
     IO_STATUS_BLOCK io;
-    DWORD count;
+    DWORD count, error;
     BOOL ret = FALSE;
     char *buffer;
 
-    if (cancel_ptr)
-        FIXME("pfCancel is not supported\n");
-    if (progress)
-        FIXME("PCOPYFILE2_PROGRESS_ROUTINE is not supported\n");
+    if (params)
+    {
+        progress.routine = params->pProgressRoutine;
+        progress.context = params->pvCallbackContext;
+        progress.cancel = params->pfCancel;
+    }
 
     if (!source || !dest)
     {
@@ -547,6 +657,7 @@ static BOOL copy_file( const WCHAR *source, const WCHAR *dest, COPYFILE2_EXTENDE
     {
         WARN("Unable to open source %s\n", debugstr_w(source));
         HeapFree( GetProcessHeap(), 0, buffer );
+        report_copy_error( &progress, COPYFILE2_PHASE_PREPARE_SOURCE );
         return FALSE;
     }
 
@@ -576,36 +687,59 @@ static BOOL copy_file( const WCHAR *source, const WCHAR *dest, COPYFILE2_EXTENDE
         }
     }
 
-    if ((h2 = CreateFileW( dest, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+    h2 = INVALID_HANDLE_VALUE;
+    if (progress.routine)  /* it may use the handle for more than writing */
+        h2 = CreateFileW( dest, GENERIC_READ | GENERIC_WRITE | DELETE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                          (flags & COPY_FILE_FAIL_IF_EXISTS) ? CREATE_NEW : CREATE_ALWAYS, info.FileAttributes, h1 );
+    if (h2 == INVALID_HANDLE_VALUE &&
+        (h2 = CreateFileW( dest, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                            (flags & COPY_FILE_FAIL_IF_EXISTS) ? CREATE_NEW : CREATE_ALWAYS,
                            info.FileAttributes, h1 )) == INVALID_HANDLE_VALUE)
     {
         WARN("Unable to open dest %s\n", debugstr_w(dest));
         HeapFree( GetProcessHeap(), 0, buffer );
         CloseHandle( h1 );
+        report_copy_error( &progress, COPYFILE2_PHASE_PREPARE_DEST );
         return FALSE;
     }
+
+    progress.source = h1;
+    progress.dest = h2;
+    GetFileSizeEx( h1, (LARGE_INTEGER *)&progress.size );
+    if (!report_copy_progress( &progress, COPYFILE2_CALLBACK_STREAM_STARTED, 0 )) goto done;
 
     while (ReadFile( h1, buffer, buffer_size, &count, NULL ) && count)
     {
         char *p = buffer;
+        DWORD chunk_size = count;
+
+        if (!report_copy_progress( &progress, COPYFILE2_CALLBACK_CHUNK_STARTED, chunk_size )) goto done;
         while (count != 0)
         {
             DWORD res;
-            if (!WriteFile( h2, p, count, &res, NULL ) || !res) goto done;
+            if (!WriteFile( h2, p, count, &res, NULL ) || !res)
+            {
+                report_copy_error( &progress, COPYFILE2_PHASE_WRITE_DESTINATION );
+                goto done;
+            }
             p += res;
             count -= res;
         }
+        progress.done.QuadPart += chunk_size;
+        if (!report_copy_progress( &progress, COPYFILE2_CALLBACK_CHUNK_FINISHED, chunk_size )) goto done;
+        progress.chunk.QuadPart++;
     }
-    ret = TRUE;
+    ret = report_copy_progress( &progress, COPYFILE2_CALLBACK_STREAM_FINISHED, 0 );
 done:
+    error = GetLastError();
     /* Maintain the timestamp of source file to destination file and read-only attribute */
     info.FileAttributes &= FILE_ATTRIBUTE_READONLY;
     NtSetInformationFile( h2, &io, &info, sizeof(info), FileBasicInformation );
     HeapFree( GetProcessHeap(), 0, buffer );
     CloseHandle( h1 );
     CloseHandle( h2 );
-    if (ret) SetLastError( 0 );
+    if (progress.remove) DeleteFileW( dest );
+    SetLastError( ret ? 0 : error );
     return ret;
 }
 
@@ -628,14 +762,12 @@ BOOL WINAPI CopyFileExW( const WCHAR *source, const WCHAR *dest, LPPROGRESS_ROUT
 
     if (progress)
         FIXME("LPPROGRESS_ROUTINE is not supported\n");
-    if (cancel_ptr)
-        FIXME("cancel_ptr is not supported\n");
 
     params.dwSize = sizeof(params);
     params.dwCopyFlags = flags;
     params.pProgressRoutine = NULL;
     params.pvCallbackContext = NULL;
-    params.pfCancel = NULL;
+    params.pfCancel = cancel_ptr;
 
     return copy_file( source, dest, &params );
 }

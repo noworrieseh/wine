@@ -1181,6 +1181,94 @@ static void test_CopyFile2(void)
     DeleteFileW(dest);
 }
 
+struct copy_progress_test
+{
+    COPYFILE2_MESSAGE_TYPE types[16];
+    unsigned int count;
+    COPYFILE2_MESSAGE_TYPE at;       /* answer this message with action */
+    COPYFILE2_MESSAGE_ACTION action;
+    ULONGLONG transferred;
+};
+
+static COPYFILE2_MESSAGE_ACTION CALLBACK copy_progress(const COPYFILE2_MESSAGE *msg, void *context)
+{
+    struct copy_progress_test *test = context;
+    LARGE_INTEGER size;
+
+    if (test->count < ARRAY_SIZE(test->types)) test->types[test->count++] = msg->Type;
+    switch (msg->Type)
+    {
+    case COPYFILE2_CALLBACK_STREAM_STARTED:
+        ok(msg->Info.StreamStarted.uliTotalFileSize.QuadPart == 5, "got size %I64u\n",
+                msg->Info.StreamStarted.uliTotalFileSize.QuadPart);
+        ok(GetFileSizeEx(msg->Info.StreamStarted.hSourceFile, &size) && size.QuadPart == 5, "wrong source\n");
+        ok(GetFileSizeEx(msg->Info.StreamStarted.hDestinationFile, &size), "wrong destination\n");
+        break;
+    case COPYFILE2_CALLBACK_CHUNK_FINISHED:
+        ok(GetFileSizeEx(msg->Info.ChunkFinished.hDestinationFile, &size), "wrong destination\n");
+        test->transferred = msg->Info.ChunkFinished.uliTotalBytesTransferred.QuadPart;
+        break;
+    default:
+        break;
+    }
+    return msg->Type == test->at ? test->action : COPYFILE2_PROGRESS_CONTINUE;
+}
+
+static void test_CopyFile2_progress(void)
+{
+    WCHAR source[MAX_PATH], dest[MAX_PATH], path[MAX_PATH];
+    COPYFILE2_EXTENDED_PARAMETERS params = {sizeof(params)};
+    struct copy_progress_test test;
+    BOOL cancel;
+    HANDLE file;
+    DWORD len;
+    HRESULT hr;
+
+    if (!pCopyFile2) return;
+
+    GetTempPathW(MAX_PATH, path);
+    GetTempFileNameW(path, L"pfx", 0, source);
+    GetTempFileNameW(path, L"pfx", 0, dest);
+    file = CreateFileW(source, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, 0);
+    WriteFile(file, "hello", 5, &len, NULL);
+    CloseHandle(file);
+    params.pProgressRoutine = copy_progress;
+    params.pvCallbackContext = &test;
+
+    memset(&test, 0, sizeof(test));
+    hr = pCopyFile2(source, dest, &params);
+    ok(hr == S_OK, "got %#lx\n", hr);
+    ok(test.count == 4, "got %u calls\n", test.count);
+    ok(test.types[0] == COPYFILE2_CALLBACK_STREAM_STARTED, "got %u\n", test.types[0]);
+    ok(test.types[1] == COPYFILE2_CALLBACK_CHUNK_STARTED, "got %u\n", test.types[1]);
+    ok(test.types[2] == COPYFILE2_CALLBACK_CHUNK_FINISHED, "got %u\n", test.types[2]);
+    ok(test.types[3] == COPYFILE2_CALLBACK_STREAM_FINISHED, "got %u\n", test.types[3]);
+    ok(test.transferred == 5, "got %I64u\n", test.transferred);
+
+    memset(&test, 0, sizeof(test));
+    test.at = COPYFILE2_CALLBACK_STREAM_STARTED;
+    test.action = COPYFILE2_PROGRESS_QUIET;
+    hr = pCopyFile2(source, dest, &params);
+    ok(hr == S_OK, "got %#lx\n", hr);
+    ok(test.count == 1, "got %u calls\n", test.count);
+
+    memset(&test, 0, sizeof(test));
+    test.at = COPYFILE2_CALLBACK_CHUNK_FINISHED;
+    test.action = COPYFILE2_PROGRESS_CANCEL;
+    hr = pCopyFile2(source, dest, &params);
+    ok(hr == HRESULT_FROM_WIN32(ERROR_REQUEST_ABORTED), "got %#lx\n", hr);
+    ok(GetFileAttributesW(dest) == INVALID_FILE_ATTRIBUTES, "canceled copy exists\n");
+
+    params.pProgressRoutine = NULL;
+    cancel = TRUE;
+    params.pfCancel = &cancel;
+    hr = pCopyFile2(source, dest, &params);
+    ok(hr == HRESULT_FROM_WIN32(ERROR_REQUEST_ABORTED), "got %#lx\n", hr);
+
+    DeleteFileW(source);
+    DeleteFileW(dest);
+}
+
 static DWORD WINAPI copy_progress_cb(LARGE_INTEGER total_size, LARGE_INTEGER total_transferred,
                                      LARGE_INTEGER stream_size, LARGE_INTEGER stream_transferred,
                                      DWORD stream, DWORD reason, HANDLE source, HANDLE dest, LPVOID userdata)
@@ -7037,6 +7125,7 @@ START_TEST(file)
     test_CopyFileA();
     test_CopyFileW();
     test_CopyFile2();
+    test_CopyFile2_progress();
     test_CopyFileEx();
     test_CreateFile();
     test_CreateFileA();
