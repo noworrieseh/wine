@@ -8,6 +8,7 @@ EXTRADLLFLAGS = -nodefaultlibs -nostartfiles
 SOURCES = \
 	console.c \
 	debug.c \
+	delayload.c \
 	file.c \
 	kernelbase.rc \
 	loader.c \
