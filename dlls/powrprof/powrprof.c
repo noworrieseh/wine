@@ -359,6 +359,8 @@ DWORD WINAPI PowerSettingUnregisterNotification(HPOWERNOTIFY handle)
 DWORD WINAPI PowerReadACValueIndex(HKEY key, const GUID *scheme, const GUID *subgroup, const GUID *setting, DWORD *index)
 {
    FIXME("(%p,%s,%s,%s,%p) stub!\n", key, debugstr_guid(scheme), debugstr_guid(subgroup), debugstr_guid(setting), index);
+   if (!index) return ERROR_INVALID_PARAMETER;
+   *index = 0;
    return ERROR_SUCCESS;
 }
 

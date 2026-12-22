@@ -39,6 +39,8 @@ DWORD WINAPI RmGetList(DWORD dwSessionHandle, UINT *pnProcInfoNeeded, UINT *pnPr
         *pnProcInfoNeeded = 0;
     if (pnProcInfo)
         *pnProcInfo = 0;
+    if (lpdwRebootReasons)
+        *lpdwRebootReasons = 0; /* RmRebootReasonNone */
     return ERROR_SUCCESS;
 }
 
