@@ -1455,10 +1455,42 @@ void attach_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_
     release_object( old_input );
 }
 
+/* check if a queue is one of the ends of a list of attachments */
+static bool is_queue_attached( const struct list *attachments, const struct msg_queue *queue )
+{
+    struct attachment *attach;
+
+    LIST_FOR_EACH_ENTRY( attach, attachments, struct attachment, entry )
+        if (attach->queue_from == queue || attach->queue_to == queue) return true;
+    return false;
+}
+
+/* move the attachments that link a queue to others, directly or not, to another list */
+static void move_queue_attachments( struct list *dst, struct list *src, struct msg_queue *queue )
+{
+    struct attachment *attach, *next;
+    bool found;
+
+    do
+    {
+        found = false;
+        LIST_FOR_EACH_ENTRY_SAFE( attach, next, src, struct attachment, entry )
+        {
+            if (attach->queue_from != queue && attach->queue_to != queue &&
+                !is_queue_attached( dst, attach->queue_from ) &&
+                !is_queue_attached( dst, attach->queue_to )) continue;
+            list_remove( &attach->entry );
+            list_add_tail( dst, &attach->entry );
+            found = true;
+        }
+    } while (found);
+}
+
 /* detach two thread input data structures */
 void detach_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_to, struct desktop *desktop )
 {
     struct thread_input *old_input = queue_from->input, *new_input;
+    struct list attachments = LIST_INIT( attachments );
     struct attachment *attach, *next;
     int count = 0;
 
@@ -1475,10 +1507,23 @@ void detach_thread_input( struct msg_queue *queue_from, struct msg_queue *queue_
         if (!count) set_error( STATUS_INVALID_PARAMETER );
         if (!count || count > 1) return;
     }
-    /* TODO: detaching a thread may create two separate thread input graphs */
 
-    if (!(new_input = create_thread_input( desktop ))) return;
+    /* the queues that are still attached to queue_from have to stay with it */
+    move_queue_attachments( &attachments, &old_input->attachments, queue_from );
+    if ((queue_to && is_queue_attached( &attachments, queue_to )) ||
+        !(new_input = create_thread_input( desktop )))
+    {
+        list_move_tail( &old_input->attachments, &attachments );
+        return;
+    }
+
+    list_move_tail( &new_input->attachments, &attachments );
     assign_thread_input( queue_from, new_input );
+    LIST_FOR_EACH_ENTRY( attach, &new_input->attachments, struct attachment, entry )
+    {
+        assign_thread_input( attach->queue_from, new_input );
+        assign_thread_input( attach->queue_to, new_input );
+    }
     release_object( new_input );
 }
 

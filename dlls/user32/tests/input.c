@@ -5126,6 +5126,45 @@ static void test_AttachThreadInput(void)
     ok_ret( 1, CloseHandle( thread3 ) );
 
 
+    /* a thread that is attached to two others stays attached to one when it is detached from the other */
+
+    memset( &args2, 0, sizeof(args2) );
+    args2.start_event = CreateEventW( NULL, 0, 0, NULL );
+    thread2 = CreateThread( NULL, 0, test_AttachThreadInput_thread, &args2, 0, &tid2 );
+    ok_ptr( thread2, !=, NULL );
+    ok_ret( 0, WaitForSingleObject( args2.start_event, 5000 ) );
+    ok_ret( 1, CloseHandle( args2.start_event ) );
+
+    memset( &args1, 0, sizeof(args1) );
+    args1.start_event = CreateEventW( NULL, 0, 0, NULL );
+    args1.attach_from = GetCurrentThreadId();
+    args1.attach_to = tid2;
+    thread1 = CreateThread( NULL, 0, test_AttachThreadInput_thread, &args1, 0, &tid1 );
+    ok_ptr( thread1, !=, NULL );
+    ok_ret( 0, WaitForSingleObject( args1.start_event, 5000 ) );
+    ok_ret( 1, CloseHandle( args1.start_event ) );
+
+    ok_ret( 1, AttachThreadInput( GetCurrentThreadId(), tid1, FALSE ) );
+    ok_ret( 1, AttachThreadInput( tid1, tid2, FALSE ) );
+    ok_ret( 1, AttachThreadInput( tid1, tid2, TRUE ) );
+    ok_ret( 1, AttachThreadInput( tid1, GetCurrentThreadId(), TRUE ) );
+    ok_ret( 1, AttachThreadInput( tid1, GetCurrentThreadId(), FALSE ) );
+
+    ok_ret( 1, PostMessageA( args1.hwnd, WM_QUIT, 0, 0 ) );
+    ok_ret( 0, WaitForSingleObject( thread1, 5000 ) );
+    ok_ret( 1, CloseHandle( thread1 ) );
+
+    /* nothing is left of the attachments of thread1 */
+    ok_ret( 1, AttachThreadInput( GetCurrentThreadId(), tid2, TRUE ) );
+    SetFocus( args2.hwnd );
+    ok_ptr( GetFocus(), ==, args2.hwnd );
+    ok_ret( 1, AttachThreadInput( GetCurrentThreadId(), tid2, FALSE ) );
+
+    ok_ret( 1, PostMessageA( args2.hwnd, WM_QUIT, 0, 0 ) );
+    ok_ret( 0, WaitForSingleObject( thread2, 5000 ) );
+    ok_ret( 1, CloseHandle( thread2 ) );
+
+
     DestroyWindow( hwnd );
     DestroyWindow( hwnd2 );
     UnregisterClassA( cls.lpszClassName, cls.hInstance );
