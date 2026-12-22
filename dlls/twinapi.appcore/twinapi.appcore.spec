@@ -1,3 +1,17 @@
+# Windows 10 exports these by ordinal only
+1 stdcall -noname CoreRegisterApplicationService(ptr ptr)
+2 stdcall -noname CoreQueryApplicationService(long ptr ptr ptr)
+3 stdcall -noname CoreIsApplicationServiceSupported(long ptr)
+4 stdcall -noname CoreUnregisterApplicationService(ptr)
+5 stdcall -noname CoreUnregisterAllApplicationServices()
+6 stdcall -noname CoreRegisterWindowService(ptr ptr ptr)
+7 stdcall -noname CoreQueryWindowService(ptr ptr ptr ptr)
+8 stdcall -noname CoreIsWindowServiceSupported(ptr ptr)
+9 stdcall -noname CoreUnregisterWindowService(ptr ptr)
+10 stdcall -noname CoreUnregisterAllWindowServices(ptr)
+11 stdcall -noname CoreEnumWindowServices(ptr ptr ptr)
+12 stdcall -noname IsImmersiveWindow(ptr)
+
 @ stub ValidateSystemShutdown
 @ stub BiActivateWorkItemForUser
 @ stub BiChangeApplicationStateForPackageName
