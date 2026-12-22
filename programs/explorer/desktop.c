@@ -1200,6 +1200,19 @@ static void set_shell_window( HWND hwnd )
     SetShellWindow( hwnd );
 }
 
+static void start_program( WCHAR *cmdline, const WCHAR *desktop )
+{
+    STARTUPINFOW si = {.cb = sizeof(si), .lpDesktop = (WCHAR *)desktop};
+    PROCESS_INFORMATION pi;
+
+    TRACE( "starting %s on desktop %s\n", debugstr_w(cmdline), debugstr_w(desktop) );
+    if (CreateProcessW( NULL, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi ))
+    {
+        CloseHandle( pi.hThread );
+        CloseHandle( pi.hProcess );
+    }
+}
+
 /* main desktop management function */
 void manage_desktop( WCHAR *arg )
 {
@@ -1208,6 +1221,8 @@ void manage_desktop( WCHAR *arg )
     MSG msg;
     HWND hwnd;
     unsigned int width, height;
+    WCHAR event_name[MAX_PATH];
+    HANDLE event;
     WCHAR *cmdline = NULL, *driver = NULL;
     WCHAR *p = arg;
     const WCHAR *name = NULL;
@@ -1244,6 +1259,19 @@ void manage_desktop( WCHAR *arg )
     else if ((name = get_default_desktop_name()))
     {
         if (!get_default_desktop_size( name, &width, &height )) width = height = 0;
+    }
+
+    if (name && width && height)
+    {
+        /* when the desktop is already managed only start the program there: setting up the desktop
+         * again would reset the display settings and the work area of the running one */
+        swprintf( event_name, ARRAY_SIZE(event_name), L"__wine_desktop_%s", name );
+        if (cmdline && (event = OpenEventW( SYNCHRONIZE, FALSE, event_name )))
+        {
+            CloseHandle( event );
+            start_program( cmdline, name );
+            ExitProcess( 0 );
+        }
     }
 
     enable_shell = name ? get_default_enable_shell( name ) : FALSE;
@@ -1297,6 +1325,8 @@ void manage_desktop( WCHAR *arg )
         ClipCursor( NULL );
         initialize_display_settings( width, height );
         initialize_appbar();
+        /* never closed, exists as long as this process */
+        if (name && width && height) CreateEventW( NULL, TRUE, TRUE, event_name );
 
         initialize_systray( using_root, enable_shell, show_systray, no_tray_items );
         if (!using_root && enable_launchers) initialize_launchers( hwnd );
@@ -1309,20 +1339,7 @@ void manage_desktop( WCHAR *arg )
     }
 
     /* if we have a command line, execute it */
-    if (cmdline)
-    {
-        STARTUPINFOW si;
-        PROCESS_INFORMATION pi;
-
-        memset( &si, 0, sizeof(si) );
-        si.cb = sizeof(si);
-        TRACE( "starting %s\n", debugstr_w(cmdline) );
-        if (CreateProcessW( NULL, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi ))
-        {
-            CloseHandle( pi.hThread );
-            CloseHandle( pi.hProcess );
-        }
-    }
+    if (cmdline) start_program( cmdline, NULL );
 
     desktopshellbrowserwindow_init();
     shellwindows_init();
