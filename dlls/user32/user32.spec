@@ -341,7 +341,7 @@
 @ stdcall CreateWindowExW(long wstr wstr long long long long long long long long ptr)
 # @ stub CreateWindowInBand
 # @ stub CreateWindowInBandEx
-# @ stub CreateWindowIndirect
+@ stdcall CreateWindowIndirect(ptr)
 @ stdcall CreateWindowStationA(str long long ptr)
 @ stdcall CreateWindowStationW(wstr long long ptr)
 # @ stub CsrBroadcastSystemMessageExW

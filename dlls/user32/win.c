@@ -464,6 +464,43 @@ HWND WINAPI DECLSPEC_HOTPATCH CreateWindowExW( DWORD exStyle, LPCWSTR className,
 }
 
 
+/* undocumented; the shell uses it for the chart in the progress window of file operations */
+struct create_window_params
+{
+    DWORD        size;
+    const WCHAR *class_name;
+    const WCHAR *window_name;
+    DWORD        style;
+    DWORD        ex_style;
+    int          x;
+    int          y;
+    int          width;
+    int          height;
+    HWND         parent;
+    HMENU        menu;
+    HINSTANCE    instance;
+    void        *param;
+    DWORD        unknown[2];
+};
+
+/***********************************************************************
+ *		CreateWindowIndirect (USER32.@)
+ */
+HWND WINAPI CreateWindowIndirect( const struct create_window_params *params )
+{
+    TRACE( "%p size %lu unknown %#lx %#lx\n", params, params->size, params->unknown[0], params->unknown[1] );
+
+    if (params->size < sizeof(*params))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+    return CreateWindowExW( params->ex_style, params->class_name, params->window_name, params->style,
+                            params->x, params->y, params->width, params->height,
+                            params->parent, params->menu, params->instance, params->param );
+}
+
+
 /***********************************************************************
  *		CloseWindow (USER32.@)
  */
