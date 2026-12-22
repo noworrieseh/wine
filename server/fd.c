@@ -2768,6 +2768,17 @@ static void set_fd_eof( struct fd *fd, file_pos_t eof )
     else grow_file( fd->unix_fd, eof );
 }
 
+/* the space of a file is only allocated when it is written, but a smaller size also truncates the file */
+static void set_fd_allocation( struct fd *fd, file_pos_t size )
+{
+    struct stat st;
+
+    if (!fd->inode) set_error( STATUS_OBJECT_TYPE_MISMATCH );
+    else if (fd->unix_fd == -1) set_error( fd->no_fd_status );
+    else if (fstat( fd->unix_fd, &st ) == -1) file_set_error();
+    else if (size < st.st_size) set_fd_eof( fd, size );
+}
+
 /* default set_file_info() routine */
 void default_fd_set_file_info( struct fd *fd, struct async *async, unsigned int info_class )
 {
@@ -2807,6 +2818,20 @@ void default_fd_set_file_info( struct fd *fd, struct async *async, unsigned int 
             }
 
             set_fd_eof( fd, info->EndOfFile.QuadPart );
+            break;
+        }
+
+    case FileAllocationInformation:
+        {
+            const FILE_ALLOCATION_INFORMATION *info = get_req_data();
+
+            if (get_req_data_size() < sizeof(*info))
+            {
+                set_error( STATUS_INVALID_PARAMETER_3 );
+                return;
+            }
+
+            set_fd_allocation( fd, info->AllocationSize.QuadPart );
             break;
         }
 
