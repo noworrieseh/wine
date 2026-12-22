@@ -5196,6 +5196,11 @@ static BOOL show_window( HWND hwnd, INT cmd )
         goto done;
     }
 
+    /* outside of a virtual desktop the host window manager chooses the next active window */
+    if ((cmd == SW_MINIMIZE || cmd == SW_FORCEMINIMIZE) && (new_style & WS_MINIMIZE) &&
+        hwnd == NtUserGetForegroundWindow() && is_virtual_desktop())
+        activate_other_window( hwnd );
+
     if (!(win = get_win_ptr( hwnd )) || win == WND_OTHER_PROCESS) goto done;
 
     if (win->flags & WIN_NEED_SIZE)
