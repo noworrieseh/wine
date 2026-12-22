@@ -4,8 +4,8 @@
 @ stub SamChangePasswordUser2
 @ stub SamChangePasswordUser3
 @ stub SamChangePasswordUser
-@ stub SamCloseHandle
-@ stub SamConnect
+# @ stub SamCloseHandle
+# @ stub SamConnect
 @ stub SamConnectWithCreds
 @ stub SamCreateAliasInDomain
 @ stub SamCreateGroupInDomain
@@ -13,12 +13,12 @@
 @ stub SamCreateUserInDomain
 @ stub SamDeleteAlias
 @ stub SamDeleteGroup
-@ stub SamDeleteUser
+# @ stub SamDeleteUser
 @ stub SamEnumerateAliasesInDomain
 @ stub SamEnumerateDomainsInSamServer
 @ stub SamEnumerateGroupsInDomain
 @ stub SamEnumerateUsersInDomain
-@ stub SamFreeMemory
+# @ stub SamFreeMemory
 @ stub SamGetAliasMembership
 @ stub SamGetCompatibilityMode
 @ stub SamGetDisplayEnumerationIndex
@@ -29,20 +29,20 @@
 @ stub SamLookupIdsInDomain
 @ stub SamLookupNamesInDomain
 @ stub SamOpenAlias
-@ stub SamOpenDomain
+# @ stub SamOpenDomain
 @ stub SamOpenGroup
-@ stub SamOpenUser
+# @ stub SamOpenUser
 @ stub SamQueryDisplayInformation
 @ stub SamQueryInformationAlias
 @ stub SamQueryInformationDomain
 @ stub SamQueryInformationGroup
-@ stub SamQueryInformationUser
+# @ stub SamQueryInformationUser
 @ stub SamQuerySecurityObject
 @ stub SamRemoveMemberFromAlias
 @ stub SamRemoveMemberFromForeignDomain
 @ stub SamRemoveMemberFromGroup
 @ stub SamRemoveMultipleMembersFromAlias
-@ stub SamRidToSid
+# @ stub SamRidToSid
 @ stub SamSetInformationAlias
 @ stub SamSetInformationDomain
 @ stub SamSetInformationGroup

@@ -23,7 +23,7 @@
 @ stub LocalShareGetInfo
 @ stub LocalShareGetInfoEx
 @ stub LocalShareSetInfo
-@ stub NetConnectionEnum
+# @ stub NetConnectionEnum
 @ stub NetFileClose
 @ stdcall NetFileEnum(wstr wstr wstr long ptr long ptr ptr ptr) netapi32.NetFileEnum
 @ stub NetFileGetInfo
@@ -52,7 +52,7 @@
 @ stdcall NetShareEnum(wstr long ptr long ptr ptr ptr) netapi32.NetShareEnum
 @ stub NetShareEnumSticky
 @ stdcall NetShareGetInfo(wstr wstr long ptr) netapi32.NetShareGetInfo
-@ stub NetShareSetInfo
+# @ stub NetShareSetInfo
 @ stub NetpsNameCanonicalize
 @ stub NetpsNameCompare
 @ stub NetpsNameValidate

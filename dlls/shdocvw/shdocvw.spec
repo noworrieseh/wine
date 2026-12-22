@@ -28,7 +28,7 @@
 138 stub -noname URLSubLoadString
 139 stub -noname OpenPidlOrderStream
 140 stub -noname DragDrop
-141 stub -noname IEInvalidateImageList
+# 141 stub -noname IEInvalidateImageList
 142 stub -noname IEMapPIDLToSystemImageListIndex
 143 stub -noname ILIsWeb
 145 stub -noname IEGetAttributesOf
@@ -42,7 +42,7 @@
 153 stub -noname IsURLChild
 158 stdcall -noname SHRestricted2A(long str long)
 159 stdcall -noname SHRestricted2W(long wstr long)
-160 stub -noname SHIsRestricted2W
+# 160 stub -noname SHIsRestricted2W
 161 stub @ # CSearchAssistantOC::OnDraw
 162 stub -noname CDDEAuto_Navigate
 163 stub SHAddSubscribeFavorite
@@ -99,7 +99,7 @@
 225 stub -noname PrepareURLForDisplayUTF8W
 226 stub -noname IEIsLinkSafe
 227 stub -noname SHUseClassicToolbarGlyphs
-228 stub -noname SafeOpenPromptForShellExec
+# 228 stub -noname SafeOpenPromptForShellExec
 229 stub -noname SafeOpenPromptForPackager
 
 @ stdcall -private DllCanUnloadNow()

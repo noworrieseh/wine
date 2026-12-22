@@ -1,5 +1,5 @@
-@ stub EfsUtilGetCurrentKey
-@ stub EdpAllowFileAccessForProcess
+# @ stub EfsUtilGetCurrentKey
+# @ stub EdpAllowFileAccessForProcess
 @ stub EdpConsumerCredentialCreate
 @ stub EdpConsumerCredentialQuery
 @ stub EdpContainerizeFile
@@ -25,19 +25,19 @@
 @ stub EdpQueryDplEnforcedPolicyOwnerIds
 @ stub EdpQueryRevokedPolicyOwnerIds
 @ stub EdpRmsClearKeys
-@ stub EdpSetCredServiceInfo
-@ stub EdpUnprotectFile
-@ stub EdpWriteLogSiteLearningEvents
+# @ stub EdpSetCredServiceInfo
+# @ stub EdpUnprotectFile
+# @ stub EdpWriteLogSiteLearningEvents
 @ stub EfsClientCloseFileRaw
 @ stub EfsClientCopyFileRaw
-@ stub EfsClientDecryptFile
+# @ stub EfsClientDecryptFile
 @ stub EfsClientDuplicateEncryptionInfo
 @ stub EfsClientEncryptFileEx
 @ stub EfsClientFileEncryptionStatus
-@ stub EfsClientFreeKeyInfo
+# @ stub EfsClientFreeKeyInfo
 @ stub EfsClientFreeProtectorList
 @ stub EfsClientGetEncryptedFileVersion
-@ stub EfsClientGetKeyInfo
+# @ stub EfsClientGetKeyInfo
 @ stub EfsClientOpenFileRaw
 @ stub EfsClientQueryProtectors
 @ stub EfsClientReadFileRaw

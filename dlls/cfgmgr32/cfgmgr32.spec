@@ -253,7 +253,7 @@
 @ stdcall DevCloseObjectQuery(ptr)
 @ stdcall DevCreateObjectQuery(long long long ptr long ptr ptr ptr ptr)
 @ stdcall DevCreateObjectQueryEx(long long long ptr long ptr long ptr ptr ptr ptr)
-@ stub DevCreateObjectQueryFromId
+# @ stub DevCreateObjectQueryFromId
 @ stub DevCreateObjectQueryFromIdEx
 @ stub DevCreateObjectQueryFromIds
 @ stub DevCreateObjectQueryFromIdsEx
@@ -264,7 +264,7 @@
 @ stdcall DevGetObjectPropertiesEx(long ptr long long ptr long ptr ptr ptr)
 @ stdcall DevGetObjects(long long long ptr long ptr ptr ptr)
 @ stdcall DevGetObjectsEx(long long long ptr long ptr long ptr ptr ptr)
-@ stub DevSetObjectProperties
+# @ stub DevSetObjectProperties
 @ stub SwDeviceClose
 @ stub SwDeviceCreate
 @ stub SwDeviceGetLifetime

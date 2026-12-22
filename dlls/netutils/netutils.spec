@@ -16,7 +16,7 @@
 @ stub NetpwListTraverse
 @ stub NetpwNameCanonicalize
 @ stub NetpwNameCompare
-@ stub NetpwNameValidate
+# @ stub NetpwNameValidate
 @ stub NetpwPathCanonicalize
 @ stub NetpwPathCompare
 @ stub NetpwPathType

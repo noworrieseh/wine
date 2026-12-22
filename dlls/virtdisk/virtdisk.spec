@@ -1,5 +1,5 @@
 @ stub AddVirtualDiskParent
-@ stub AttachVirtualDisk
+# @ stub AttachVirtualDisk
 @ stub BreakMirrorVirtualDisk
 @ stub CompactVirtualDisk
 @ stub CreateVirtualDisk
@@ -12,7 +12,7 @@
 @ stub GetVirtualDiskInformation
 @ stub GetVirtualDiskMetadata
 @ stub GetVirtualDiskOperationProgress
-@ stub GetVirtualDiskPhysicalPath
+# @ stub GetVirtualDiskPhysicalPath
 @ stub MergeVirtualDisk
 @ stub MirrorVirtualDisk
 @ stdcall OpenVirtualDisk(ptr wstr long long ptr ptr)
