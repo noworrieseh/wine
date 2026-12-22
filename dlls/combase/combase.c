@@ -2976,6 +2976,7 @@ HRESULT WINAPI DECLSPEC_HOTPATCH CoInitializeEx(void *reserved, DWORD model)
 {
     struct tlsdata *tlsdata;
     struct init_spy *cursor;
+    IInitializeSpy *spy;
     HRESULT hr;
 
     TRACE("%p, %#lx\n", reserved, model);
@@ -2989,10 +2990,16 @@ HRESULT WINAPI DECLSPEC_HOTPATCH CoInitializeEx(void *reserved, DWORD model)
     if (InterlockedExchangeAdd(&com_lockcount, 1) == 0)
         TRACE("Initializing the COM libraries\n");
 
+    /* a spy may revoke itself while it is called, keep a reference */
     lock_init_spies(tlsdata);
     LIST_FOR_EACH_ENTRY(cursor, &tlsdata->spies, struct init_spy, entry)
     {
-        if (cursor->spy) IInitializeSpy_PreInitialize(cursor->spy, model, tlsdata->inits);
+        if ((spy = cursor->spy))
+        {
+            IInitializeSpy_AddRef(spy);
+            IInitializeSpy_PreInitialize(spy, model, tlsdata->inits);
+            IInitializeSpy_Release(spy);
+        }
     }
     unlock_init_spies(tlsdata);
 
@@ -3001,7 +3008,12 @@ HRESULT WINAPI DECLSPEC_HOTPATCH CoInitializeEx(void *reserved, DWORD model)
     lock_init_spies(tlsdata);
     LIST_FOR_EACH_ENTRY(cursor, &tlsdata->spies, struct init_spy, entry)
     {
-        if (cursor->spy) hr = IInitializeSpy_PostInitialize(cursor->spy, hr, model, tlsdata->inits);
+        if ((spy = cursor->spy))
+        {
+            IInitializeSpy_AddRef(spy);
+            hr = IInitializeSpy_PostInitialize(spy, hr, model, tlsdata->inits);
+            IInitializeSpy_Release(spy);
+        }
     }
     unlock_init_spies(tlsdata);
 
@@ -3015,6 +3027,7 @@ void WINAPI DECLSPEC_HOTPATCH CoUninitialize(void)
 {
     struct tlsdata *tlsdata;
     struct init_spy *cursor, *next;
+    IInitializeSpy *spy;
     LONG lockcount;
 
     TRACE("\n");
@@ -3025,7 +3038,12 @@ void WINAPI DECLSPEC_HOTPATCH CoUninitialize(void)
     lock_init_spies(tlsdata);
     LIST_FOR_EACH_ENTRY_SAFE(cursor, next, &tlsdata->spies, struct init_spy, entry)
     {
-        if (cursor->spy) IInitializeSpy_PreUninitialize(cursor->spy, tlsdata->inits);
+        if ((spy = cursor->spy))
+        {
+            IInitializeSpy_AddRef(spy);
+            IInitializeSpy_PreUninitialize(spy, tlsdata->inits);
+            IInitializeSpy_Release(spy);
+        }
     }
     unlock_init_spies(tlsdata);
 
@@ -3037,7 +3055,12 @@ void WINAPI DECLSPEC_HOTPATCH CoUninitialize(void)
         lock_init_spies(tlsdata);
         LIST_FOR_EACH_ENTRY_SAFE(cursor, next, &tlsdata->spies, struct init_spy, entry)
         {
-            if (cursor->spy) IInitializeSpy_PostUninitialize(cursor->spy, tlsdata->inits);
+            if ((spy = cursor->spy))
+            {
+                IInitializeSpy_AddRef(spy);
+                IInitializeSpy_PostUninitialize(spy, tlsdata->inits);
+                IInitializeSpy_Release(spy);
+            }
         }
         unlock_init_spies(tlsdata);
 
@@ -3068,7 +3091,12 @@ void WINAPI DECLSPEC_HOTPATCH CoUninitialize(void)
     lock_init_spies(tlsdata);
     LIST_FOR_EACH_ENTRY(cursor, &tlsdata->spies, struct init_spy, entry)
     {
-        if (cursor->spy) IInitializeSpy_PostUninitialize(cursor->spy, tlsdata->inits);
+        if ((spy = cursor->spy))
+        {
+            IInitializeSpy_AddRef(spy);
+            IInitializeSpy_PostUninitialize(spy, tlsdata->inits);
+            IInitializeSpy_Release(spy);
+        }
     }
     unlock_init_spies(tlsdata);
 }

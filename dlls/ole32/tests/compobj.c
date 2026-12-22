@@ -3783,14 +3783,16 @@ static HRESULT WINAPI testinitialize_QI(IInitializeSpy *iface, REFIID riid, void
     return E_NOINTERFACE;
 }
 
+static LONG testinitialize_refs;
+
 static ULONG WINAPI testinitialize_AddRef(IInitializeSpy *iface)
 {
-    return 2;
+    return InterlockedIncrement(&testinitialize_refs);
 }
 
 static ULONG WINAPI testinitialize_Release(IInitializeSpy *iface)
 {
-    return 1;
+    return InterlockedDecrement(&testinitialize_refs);
 }
 
 static DWORD expected_coinit_flags;
@@ -3825,6 +3827,9 @@ static HRESULT WINAPI testinitialize_PreUninitialize(IInitializeSpy *iface, DWOR
 
         hr = CoRevokeInitializeSpy(init_cookies[2]);
         ok(hr == S_OK, "got 0x%08lx\n", hr);
+
+        /* the caller still holds a reference */
+        ok(testinitialize_refs > 0, "got refcount %ld\n", testinitialize_refs);
 
         revoke_spies_on_uninit = FALSE;
     }
