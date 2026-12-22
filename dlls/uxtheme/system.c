@@ -1461,3 +1461,83 @@ HTHEME WINAPI OpenNcThemeData(HWND hwnd, LPCWSTR classlist)
 {
     return OpenThemeData(hwnd, classlist);
 }
+
+struct immersive_color_preference
+{
+    COLORREF start;
+    COLORREF accent;
+};
+
+static const struct immersive_color_preference default_color_preference = { 0xffd77800, 0xffd77800 };
+
+/**********************************************************************
+ *      GetIsImmersiveColorUsingHighContrast               (UXTHEME.106)
+ */
+BOOL WINAPI GetIsImmersiveColorUsingHighContrast(int cache_mode)
+{
+    HIGHCONTRASTW hc = { sizeof(hc) };
+
+    TRACE("%d\n", cache_mode);
+    return SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(hc), &hc, 0) && (hc.dwFlags & HCF_HIGHCONTRASTON);
+}
+
+/**********************************************************************
+ *      GetDefaultColorPreference                          (UXTHEME.119)
+ */
+HRESULT WINAPI GetDefaultColorPreference(struct immersive_color_preference *preference)
+{
+    TRACE("%p\n", preference);
+    *preference = default_color_preference;
+    return S_OK;
+}
+
+/**********************************************************************
+ *      GetUserColorPreference                             (UXTHEME.120)
+ */
+HRESULT WINAPI GetUserColorPreference(struct immersive_color_preference *preference, BOOLEAN refresh)
+{
+    TRACE("%p %d\n", preference, refresh);
+    *preference = default_color_preference;
+    return S_OK;
+}
+
+/**********************************************************************
+ *      GetColorFromPreference                             (UXTHEME.121)
+ */
+COLORREF WINAPI GetColorFromPreference(const struct immersive_color_preference *preference, UINT color_type,
+                                       BOOLEAN ignore_high_contrast, int cache_mode)
+{
+    FIXME("%p %#x %d %d: semi-stub\n", preference, color_type, ignore_high_contrast, cache_mode);
+    return GetImmersiveColorFromColorSetEx(0, color_type, ignore_high_contrast, cache_mode);
+}
+
+/**********************************************************************
+ *      SetUserColorPreference                             (UXTHEME.122)
+ */
+HRESULT WINAPI SetUserColorPreference(const struct immersive_color_preference *preference, BOOLEAN force)
+{
+    FIXME("%p %d: stub\n", preference, force);
+    return S_OK;
+}
+
+/**********************************************************************
+ *      DrawTextWithGlow                                   (UXTHEME.126)
+ */
+int WINAPI DrawTextWithGlow(HDC hdc, const WCHAR *text, UINT length, RECT *rect, DWORD flags, COLORREF color,
+                            COLORREF glow_color, UINT glow_radius, UINT glow_intensity, BOOL premultiply,
+                            DTT_CALLBACK_PROC callback, LPARAM param)
+{
+    COLORREF old_color;
+    int mode, ret;
+
+    TRACE("%p %s %s %#lx %#lx, glow %#lx %u %u ignored\n", hdc, debugstr_wn(text, length), wine_dbgstr_rect(rect),
+          flags, color, glow_color, glow_radius, glow_intensity);
+
+    old_color = SetTextColor(hdc, color);
+    mode = SetBkMode(hdc, TRANSPARENT);
+    if (callback) ret = callback(hdc, (WCHAR *)text, length, rect, flags, param);
+    else ret = DrawTextW(hdc, text, length, rect, flags);
+    SetBkMode(hdc, mode);
+    SetTextColor(hdc, old_color);
+    return ret;
+}
