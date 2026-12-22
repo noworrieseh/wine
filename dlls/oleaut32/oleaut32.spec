@@ -417,3 +417,15 @@
 @ stdcall -private DllGetClassObject(ptr ptr ptr)
 @ stdcall -private DllRegisterServer()
 @ stdcall -private DllUnregisterServer()
+@ stdcall -arch=win64 BSTR_UserSize64(ptr long ptr) BSTR_UserSize
+@ stdcall -arch=win64 BSTR_UserMarshal64(ptr ptr ptr) BSTR_UserMarshal
+@ stdcall -arch=win64 BSTR_UserUnmarshal64(ptr ptr ptr) BSTR_UserUnmarshal
+@ stdcall -arch=win64 BSTR_UserFree64(ptr ptr) BSTR_UserFree
+@ stdcall -arch=win64 VARIANT_UserSize64(ptr long ptr) VARIANT_UserSize
+@ stdcall -arch=win64 VARIANT_UserMarshal64(ptr ptr ptr) VARIANT_UserMarshal
+@ stdcall -arch=win64 VARIANT_UserUnmarshal64(ptr ptr ptr) VARIANT_UserUnmarshal
+@ stdcall -arch=win64 VARIANT_UserFree64(ptr ptr) VARIANT_UserFree
+@ stdcall -arch=win64 LPSAFEARRAY_UserSize64(ptr long ptr) LPSAFEARRAY_UserSize
+@ stdcall -arch=win64 LPSAFEARRAY_UserMarshal64(ptr ptr ptr) LPSAFEARRAY_UserMarshal
+@ stdcall -arch=win64 LPSAFEARRAY_UserUnmarshal64(ptr ptr ptr) LPSAFEARRAY_UserUnmarshal
+@ stdcall -arch=win64 LPSAFEARRAY_UserFree64(ptr ptr) LPSAFEARRAY_UserFree
