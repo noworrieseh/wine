@@ -637,6 +637,7 @@ void WINAPI SwitchToThisWindow( HWND hwnd, BOOL alt_tab )
 {
     if (IsIconic( hwnd )) NtUserShowWindow( hwnd, SW_RESTORE );
     else BringWindowToTop( hwnd );
+    NtUserSetForegroundWindow( hwnd );
 }
 
 
