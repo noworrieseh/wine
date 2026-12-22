@@ -27,6 +27,7 @@
 #include "windef.h"
 #include "winbase.h"
 #include "winreg.h"
+#include "lmcons.h"
 #include "winternl.h"
 #include "sddl.h"
 #include "advapi32_misc.h"
@@ -130,61 +131,46 @@ static void* ADVAPI_GetDomainName(unsigned sz, unsigned ofs)
     return ptr;
 }
 
+/* the caller frees the buffer and the string separately with LsaFreeMemory() */
+static UNICODE_STRING *alloc_user_string(const WCHAR *str)
+{
+    UNICODE_STRING *ret;
+
+    if (!(ret = malloc(sizeof(*ret)))) return NULL;
+    if (!(ret->Buffer = wcsdup(str)))
+    {
+        free(ret);
+        return NULL;
+    }
+    ret->Length = wcslen(str) * sizeof(WCHAR);
+    ret->MaximumLength = ret->Length + sizeof(WCHAR);
+    return ret;
+}
+
 /******************************************************************************
  * LsaGetUserName [ADVAPI32.@]
  *
  */
 NTSTATUS WINAPI LsaGetUserName(PUNICODE_STRING *user_name, PUNICODE_STRING *domain_name)
 {
+    WCHAR name[UNLEN + 1], computer[MAX_COMPUTERNAME_LENGTH + 1];
     UNICODE_STRING *user;
-    DWORD user_size;
+    DWORD size;
 
-    user_size = 0;
-    if (GetUserNameW(NULL, &user_size) || GetLastError() != ERROR_INSUFFICIENT_BUFFER)
-       return STATUS_UNSUCCESSFUL;
+    size = ARRAY_SIZE(name);
+    if (!GetUserNameW(name, &size)) return STATUS_UNSUCCESSFUL;
+    size = ARRAY_SIZE(computer);
+    if (domain_name && !GetComputerNameW(computer, &size)) return STATUS_UNSUCCESSFUL;
 
-    user = malloc(sizeof(*user) + user_size * sizeof(WCHAR));
-    if (!user) return STATUS_NO_MEMORY;
-
-    user->Buffer = (WCHAR *)(user + 1);
-    user->MaximumLength = user_size * sizeof(WCHAR);
-    user->Length = user->MaximumLength - sizeof(WCHAR);
-    if (!GetUserNameW(user->Buffer, &user_size))
+    if (!(user = alloc_user_string(name))) return STATUS_NO_MEMORY;
+    if (domain_name && !(*domain_name = alloc_user_string(computer)))
     {
+        free(user->Buffer);
         free(user);
-        return STATUS_UNSUCCESSFUL;
-    }
-
-    if (domain_name)
-    {
-        UNICODE_STRING *domain;
-        WCHAR computer[MAX_COMPUTERNAME_LENGTH + 1];
-        DWORD domain_size;
-
-        domain_size = ARRAY_SIZE(computer);
-        if (!GetComputerNameW(computer, &domain_size))
-        {
-            free(user);
-            return STATUS_UNSUCCESSFUL;
-        }
-
-        domain = malloc(sizeof(*domain) + (domain_size + 1) * sizeof(WCHAR));
-        if (!domain)
-        {
-            free(user);
-            return STATUS_NO_MEMORY;
-        }
-
-        domain->Buffer = (WCHAR *)(domain + 1);
-        domain->Length = domain_size * sizeof(WCHAR);
-        domain->MaximumLength = domain->Length + sizeof(WCHAR);
-        wcscpy(domain->Buffer, computer);
-
-        *domain_name = domain;
+        return STATUS_NO_MEMORY;
     }
 
     *user_name = user;
-
     return STATUS_SUCCESS;
 }
 
