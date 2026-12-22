@@ -428,6 +428,7 @@
 # @ stub LogonUserExW
 @ stdcall LogonUserW(wstr wstr wstr long long ptr)
 @ stdcall LookupAccountNameA(str str ptr ptr ptr ptr ptr)
+@ stdcall LookupAccountNameLocalW(wstr ptr ptr ptr ptr ptr)
 @ stdcall LookupAccountNameW(wstr wstr ptr ptr ptr ptr ptr)
 @ stdcall LookupAccountSidA(str ptr ptr ptr ptr ptr ptr)
 @ stdcall LookupAccountSidLocalA(ptr ptr ptr ptr ptr ptr)

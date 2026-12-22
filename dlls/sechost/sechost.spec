@@ -123,7 +123,7 @@
 @ stub LocalRpcBindingCreateWithSecurity
 @ stub LocalRpcBindingSetAuthInfoEx
 @ stub LookupAccountNameLocalA
-@ stub LookupAccountNameLocalW
+@ stdcall LookupAccountNameLocalW(wstr ptr ptr ptr ptr ptr) advapi32.LookupAccountNameLocalW
 @ stdcall LookupAccountSidLocalA(ptr ptr ptr ptr ptr ptr) advapi32.LookupAccountSidLocalA
 @ stdcall LookupAccountSidLocalW(ptr ptr ptr ptr ptr ptr) advapi32.LookupAccountSidLocalW
 @ stdcall LsaAddAccountRights(ptr ptr ptr long) advapi32.LsaAddAccountRights
@@ -137,12 +137,12 @@
 @ stub LsaICLookupNamesWithCreds
 @ stub LsaICLookupSids
 @ stub LsaICLookupSidsWithCreds
-@ stub LsaLookupClose
-@ stub LsaLookupFreeMemory
-@ stub LsaLookupGetDomainInfo
+# @ stub LsaLookupClose
+# @ stub LsaLookupFreeMemory
+# @ stub LsaLookupGetDomainInfo
 @ stub LsaLookupManageSidNameMapping
 @ stdcall LsaLookupNames2(ptr long long ptr ptr ptr) advapi32.LsaLookupNames2
-@ stub LsaLookupOpenLocalPolicy
+# @ stub LsaLookupOpenLocalPolicy
 @ stdcall LsaLookupSids(ptr long ptr ptr ptr) advapi32.LsaLookupSids
 @ stub LsaLookupSids2
 @ stub LsaLookupTranslateNames

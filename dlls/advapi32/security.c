@@ -3243,3 +3243,12 @@ BOOL WINAPI AddConditionalAce(PACL acl, DWORD ace_revision, DWORD ace_flags, UCH
            access_mask, sid, debugstr_w(condition), length);
     return FALSE;
 }
+
+/******************************************************************************
+ * LookupAccountNameLocalW [ADVAPI32.@]
+ */
+BOOL WINAPI LookupAccountNameLocalW( const WCHAR *name, PSID sid, DWORD *sid_size, WCHAR *domain,
+                                     DWORD *domain_len, SID_NAME_USE *use )
+{
+    return LookupAccountNameW( NULL, name, sid, sid_size, domain, domain_len, use );
+}
