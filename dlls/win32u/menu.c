@@ -1609,6 +1609,35 @@ INT WINAPI NtUserMenuItemFromPoint( HWND hwnd, HMENU handle, int x, int y )
     return pos;
 }
 
+static void init_sys_menu_popup( HMENU hmenu, DWORD style, DWORD class_style );
+
+/* Menus belong to a process, so return a default system menu of our own in the state that the
+ * menu of the window would have. Changes that the other process made to its menu are not seen. */
+static HMENU get_other_process_sys_menu( HWND hwnd )
+{
+    static HMENU sys_menu;
+    DWORD style = get_window_long( hwnd, GWL_STYLE );
+    HMENU menu = ReadPointerAcquire( (void **)&sys_menu ), prev;
+
+    if (!(style & WS_SYSMENU)) return 0;
+    if (!menu || !is_menu( menu ))
+    {
+        HMENU new_menu = copy_sys_popup( FALSE );
+
+        if (!new_menu) return 0;
+        prev = InterlockedCompareExchangePointer( (void **)&sys_menu, new_menu, menu );
+        if (prev != menu)
+        {
+            NtUserDestroyMenu( new_menu );
+            new_menu = prev;
+        }
+        menu = new_menu;
+    }
+    NtUserEnableMenuItem( menu, SC_CLOSE, MF_ENABLED );
+    init_sys_menu_popup( menu, style, get_class_long( hwnd, GCL_STYLE, FALSE ));
+    return menu;
+}
+
 /**********************************************************************
  *           NtUserGetSystemMenu    (win32u.@)
  */
@@ -1620,8 +1649,8 @@ HMENU WINAPI NtUserGetSystemMenu( HWND hwnd, BOOL revert )
     if (win == WND_DESKTOP || !win) return 0;
     if (win == WND_OTHER_PROCESS)
     {
-        if (is_window( hwnd )) FIXME( "not supported on other process window %p\n", hwnd );
-        return 0;
+        if (revert || !is_window( hwnd )) return 0;
+        return get_other_process_sys_menu( hwnd );
     }
 
     if (win->hSysMenu && revert)
