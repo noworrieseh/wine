@@ -1541,3 +1541,42 @@ int WINAPI DrawTextWithGlow(HDC hdc, const WCHAR *text, UINT length, RECT *rect,
     SetTextColor(hdc, old_color);
     return ret;
 }
+
+/***********************************************************************
+ *      GetThemeTimingFunction                          (UXTHEME.@)
+ */
+HRESULT WINAPI GetThemeTimingFunction(HTHEME theme, int id, void *function, DWORD size, DWORD *size_out)
+{
+    FIXME("%p %d %p %lu %p: stub\n", theme, id, function, size, size_out);
+    return HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
+}
+
+/***********************************************************************
+ *      BeginPanningFeedback                            (UXTHEME.@)
+ *
+ * The feedback moves a touched window when it is panned past its end. It
+ * is only cosmetic, and FALSE tells the caller that there is none.
+ */
+BOOL WINAPI BeginPanningFeedback(HWND hwnd)
+{
+    TRACE("%p\n", hwnd);
+    return FALSE;
+}
+
+/***********************************************************************
+ *      UpdatePanningFeedback                           (UXTHEME.@)
+ */
+BOOL WINAPI UpdatePanningFeedback(HWND hwnd, LONG x, LONG y, BOOL inertia)
+{
+    TRACE("%p %ld %ld %d\n", hwnd, x, y, inertia);
+    return FALSE;
+}
+
+/***********************************************************************
+ *      EndPanningFeedback                              (UXTHEME.@)
+ */
+BOOL WINAPI EndPanningFeedback(HWND hwnd, BOOL animate_back)
+{
+    TRACE("%p %d\n", hwnd, animate_back);
+    return FALSE;
+}

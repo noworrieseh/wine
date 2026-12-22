@@ -139,3 +139,7 @@
 131 stdcall -noname GetBufferedPaintBitsEx(ptr ptr ptr ptr)
 @ stdcall GetThemeAnimationProperty(ptr long long long ptr long ptr)
 @ stdcall GetThemeAnimationTransform(ptr long long long ptr long ptr)
+@ stdcall BeginPanningFeedback(ptr)
+@ stdcall EndPanningFeedback(ptr long)
+@ stdcall GetThemeTimingFunction(ptr long ptr long ptr)
+@ stdcall UpdatePanningFeedback(ptr long long long)
