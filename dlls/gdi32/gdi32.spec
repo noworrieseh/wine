@@ -481,6 +481,7 @@
 @ stdcall LineTo(long long long)
 @ stub LoadImageColorMatcherA
 @ stub LoadImageColorMatcherW
+@ extern LpkEditControl
 @ stdcall MaskBlt(long long long long long long long long long long long long)
 @ stdcall MirrorRgn(long long)
 @ stdcall ModifyWorldTransform(long ptr long)

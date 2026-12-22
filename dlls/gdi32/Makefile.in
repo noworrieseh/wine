@@ -24,6 +24,7 @@ SOURCES = \
 	uniscribe/indic.c \
 	uniscribe/indicsyllable.c \
 	uniscribe/linebreak.c \
+	uniscribe/lpk.c \
 	uniscribe/mirror.c \
 	uniscribe/opentype.c \
 	uniscribe/shape.c \
