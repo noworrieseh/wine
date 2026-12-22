@@ -5847,6 +5847,9 @@ static BOOL_ENTRY( AUDIODESC_ON, FALSE, AUDIODESC_KEY, "On" );
 static TWIPS_ENTRY( BORDER, -15, METRICS_KEY, "BorderWidth" );
 static TWIPS_ENTRY( CAPTIONHEIGHT, -270, METRICS_KEY, "CaptionHeight" );
 static TWIPS_ENTRY( CAPTIONWIDTH, -270, METRICS_KEY, "CaptionWidth" );
+/* Wine only: width of the buttons in title bars. As in Windows 10, they can be wider than CaptionWidth,
+ * which also determines the minimum width of windows. */
+static TWIPS_ENTRY( CAPTIONBUTTONWIDTH, 0, METRICS_KEY, "CaptionButtonWidth" );
 static TWIPS_ENTRY( ICONHORIZONTALSPACING, -1125, METRICS_KEY, "IconSpacing" );
 static TWIPS_ENTRY( ICONVERTICALSPACING, -1125, METRICS_KEY, "IconVerticalSpacing" );
 static TWIPS_ENTRY( MENUHEIGHT, -270, METRICS_KEY, "MenuHeight" );
@@ -7194,6 +7197,7 @@ int get_system_metrics( int index )
     case SM_CYMIN:
         return get_system_metrics( SM_CYCAPTION ) + 2 * get_system_metrics( SM_CYFRAME );
     case SM_CXSIZE:
+        if (get_entry( &entry_CAPTIONBUTTONWIDTH, 0, &ret ) && ret > 0) return ret;
         get_entry( &entry_CAPTIONWIDTH, 0, &ret );
         return max( ret, 8 );
     case SM_CYSIZE:
@@ -7400,6 +7404,7 @@ static int get_system_metrics_for_dpi( int index, unsigned int dpi )
         NtUserSystemParametersInfoForDpi( SPI_GETNONCLIENTMETRICS, 0, &ncm, 0, dpi );
         return ncm.iMenuHeight + 1;
     case SM_CXSIZE:
+        if (get_entry_dpi( &entry_CAPTIONBUTTONWIDTH, 0, &ret, dpi ) && ret > 0) return ret;
         get_entry_dpi( &entry_CAPTIONWIDTH, 0, &ret, dpi );
         return max( ret, 8 );
     case SM_CYSIZE:

@@ -400,7 +400,9 @@ static const unsigned int message_pointer_flags[] =
     /* 0x2e0 - 0x2ff */
     0,
     /* 0x300 - 0x31f */
-    SET(WM_ASKCBFORMATNAME)
+    SET(WM_ASKCBFORMATNAME),
+    /* 0x320 - 0x33f */
+    SET(WM_GETTITLEBARINFOEX)
 };
 
 /* check whether a given message type includes pointers */
@@ -645,6 +647,9 @@ static BOOL unpack_message( HWND hwnd, UINT message, WPARAM *wparam, LPARAM *lpa
         break;
     case WM_GETMINMAXINFO:
         minsize = sizeof(MINMAXINFO);
+        break;
+    case WM_GETTITLEBARINFOEX:
+        minsize = sizeof(TITLEBARINFOEX);
         break;
     case WM_DRAWITEM:
     {
@@ -1034,6 +1039,9 @@ static size_t pack_message( HWND hwnd, UINT message, WPARAM wparam, LPARAM lpara
     case WM_GETMINMAXINFO:
         push_data( data, (MINMAXINFO *)lparam, sizeof(MINMAXINFO) );
         return sizeof(MINMAXINFO);
+    case WM_GETTITLEBARINFOEX:
+        push_data( data, (TITLEBARINFOEX *)lparam, sizeof(TITLEBARINFOEX) );
+        return sizeof(TITLEBARINFOEX);
     case WM_DRAWITEM:
     {
         DRAWITEMSTRUCT *dis = (DRAWITEMSTRUCT *)lparam;
@@ -1380,6 +1388,9 @@ static void pack_reply( HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
     case WM_GETMINMAXINFO:
         push_data( data, (MINMAXINFO *)lparam, sizeof(MINMAXINFO) );
         break;
+    case WM_GETTITLEBARINFOEX:
+        push_data( data, (TITLEBARINFOEX *)lparam, sizeof(TITLEBARINFOEX) );
+        break;
     case WM_MEASUREITEM:
     {
         MEASUREITEMSTRUCT *mis = (MEASUREITEMSTRUCT *)lparam;
@@ -1519,6 +1530,9 @@ static void unpack_reply( HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
         break;
     case WM_GETMINMAXINFO:
         memcpy( (MINMAXINFO *)lparam, buffer, min( sizeof(MINMAXINFO), size ));
+        break;
+    case WM_GETTITLEBARINFOEX:
+        memcpy( (TITLEBARINFOEX *)lparam, buffer, min( sizeof(TITLEBARINFOEX), size ));
         break;
     case WM_MEASUREITEM:
         if (size >= sizeof(ps->mis))
@@ -1716,6 +1730,9 @@ size_t user_message_size( HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam,
         break;
     case WM_GETMINMAXINFO:
         size = sizeof(MINMAXINFO);
+        break;
+    case WM_GETTITLEBARINFOEX:
+        size = sizeof(TITLEBARINFOEX);
         break;
     case WM_DRAWITEM:
         size = sizeof(DRAWITEMSTRUCT);
@@ -2028,6 +2045,9 @@ static void copy_user_result( void *buffer, size_t size, LRESULT result, UINT me
         break;
     case WM_GETMINMAXINFO:
         copy_size = sizeof(MINMAXINFO);
+        break;
+    case WM_GETTITLEBARINFOEX:
+        copy_size = sizeof(TITLEBARINFOEX);
         break;
     case WM_MEASUREITEM:
         copy_size = sizeof(MEASUREITEMSTRUCT);

@@ -256,6 +256,12 @@ void MSSTYLES_CloseThemeFile(PTHEME_FILE tf)
     }
 }
 
+/* Whether the active theme is one of Windows Vista or later */
+BOOL MSSTYLES_IsCompiledTheme(void)
+{
+    return tfActiveTheme && tfActiveTheme->compiled;
+}
+
 /***********************************************************************
  *      MSSTYLES_SetActiveTheme
  *
@@ -1549,11 +1555,7 @@ PTHEME_PROPERTY MSSTYLES_FindProperty(PTHEME_CLASS tc, int iPartId, int iStateId
     else if(iPartId != 0)
         iPartId = 0;
     else
-    {
-        TRACE("%s::%s: property %d (type %d) not found\n", debugstr_w(tc->szAppName), debugstr_w(tc->szClassName),
-              iPropertyId, iPropertyPrimitive);
         return NULL;
-    }
 
     if((tp = MSSTYLES_FindProperty(tc, iPartId, iStateId, iPropertyPrimitive, iPropertyId)))
         return tp;

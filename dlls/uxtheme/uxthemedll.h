@@ -106,9 +106,12 @@ extern HRESULT UXTHEME_SetActiveTheme(PTHEME_FILE tf);
 extern void UXTHEME_UninitSystem(void);
 
 extern struct user_api_hook user_api;
+BOOL WINAPI GetIsImmersiveColorUsingHighContrast(int cache_mode);
 LRESULT WINAPI UXTHEME_DefDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, BOOL unicode);
+LRESULT WINAPI UXTHEME_DefWindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, BOOL unicode);
 void WINAPI UXTHEME_NonClientButtonDraw(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE type,
-                                        RECT rect, BOOL down, BOOL grayed);
+                                        RECT rect, BOOL down, BOOL grayed, BOOL active);
+BOOL WINAPI UXTHEME_WindowFrameDraw(HWND hwnd, HDC hdc, HICON icon, const struct WINDOW_FRAME *frame);
 void WINAPI UXTHEME_ScrollBarDraw(HWND hwnd, HDC dc, INT bar, enum SCROLL_HITTEST hit_test,
                                   const struct SCROLL_TRACKING_INFO *tracking_info,
                                   BOOL draw_arrows, BOOL draw_interior, RECT *rect, UINT enable_flags,

@@ -1097,53 +1097,53 @@ void get_sys_popup_pos( HWND hwnd, RECT *rect )
     }
 }
 
-/* Draw a window frame inside the given rectangle, and update the rectangle. */
-static void draw_nc_frame( HDC  hdc, RECT  *rect, BOOL  active, DWORD style, DWORD ex_style )
+/* Get the two parts of the border: the outer one goes from the given rectangle to 'edge', the other one from
+ * there to 'inside'. */
+static void get_nc_frame_rects( const RECT *rect, RECT *edge, RECT *inside, DWORD style, DWORD ex_style )
 {
-    INT width, height;
+    *edge = *rect;
+    if (style & WS_THICKFRAME)
+        InflateRect( edge, get_system_metrics( SM_CXDLGFRAME ) - get_system_metrics( SM_CXFRAME ),
+                     get_system_metrics( SM_CYDLGFRAME ) - get_system_metrics( SM_CYFRAME ));
+
+    *inside = *edge;
+    /* This should give a value of 1 that should also work for a border */
+    if ((style & (WS_BORDER|WS_DLGFRAME)) || (ex_style & WS_EX_DLGMODALFRAME))
+        InflateRect( inside, get_system_metrics( SM_CXEDGE ) - get_system_metrics( SM_CXDLGFRAME ),
+                     get_system_metrics( SM_CYEDGE ) - get_system_metrics( SM_CYDLGFRAME ));
+}
+
+/* Fill the space between two rectangles */
+static void fill_nc_border( HDC hdc, const RECT *rect, const RECT *inside, int color )
+{
+    int width = inside->left - rect->left, height = inside->top - rect->top;
+
+    NtGdiSelectBrush( hdc, get_sys_color_brush( color ));
+    NtGdiPatBlt( hdc, rect->left, rect->top, rect->right - rect->left, height, PATCOPY );
+    NtGdiPatBlt( hdc, rect->left, rect->top, width, rect->bottom - rect->top, PATCOPY );
+    NtGdiPatBlt( hdc, rect->left, rect->bottom - 1, rect->right - rect->left, -height, PATCOPY );
+    NtGdiPatBlt( hdc, rect->right - 1, rect->top, -width, rect->bottom - rect->top, PATCOPY );
+}
+
+/* Draw a window frame inside the given rectangle */
+static void draw_nc_frame( HDC hdc, const RECT *rect, BOOL active, DWORD style, DWORD ex_style )
+{
+    RECT edge, inside;
+    int color;
+
+    get_nc_frame_rects( rect, &edge, &inside, style, ex_style );
 
     if (style & WS_THICKFRAME)
-    {
-        width  = get_system_metrics( SM_CXFRAME ) - get_system_metrics( SM_CXDLGFRAME );
-        height = get_system_metrics( SM_CYFRAME ) - get_system_metrics( SM_CYDLGFRAME );
-
-        NtGdiSelectBrush( hdc, get_sys_color_brush( active ? COLOR_ACTIVEBORDER :
-                                                    COLOR_INACTIVEBORDER ));
-        /* Draw frame */
-        NtGdiPatBlt( hdc, rect->left, rect->top, rect->right - rect->left, height, PATCOPY );
-        NtGdiPatBlt( hdc, rect->left, rect->top, width, rect->bottom - rect->top, PATCOPY );
-        NtGdiPatBlt( hdc, rect->left, rect->bottom - 1, rect->right - rect->left, -height, PATCOPY );
-        NtGdiPatBlt( hdc, rect->right - 1, rect->top, -width, rect->bottom - rect->top, PATCOPY );
-
-        InflateRect( rect, -width, -height );
-    }
+        fill_nc_border( hdc, rect, &edge, active ? COLOR_ACTIVEBORDER : COLOR_INACTIVEBORDER );
 
     /* Now the other bit of the frame */
     if ((style & (WS_BORDER|WS_DLGFRAME)) || (ex_style & WS_EX_DLGMODALFRAME))
     {
-        DWORD color;
-
-        width  = get_system_metrics( SM_CXDLGFRAME ) - get_system_metrics( SM_CXEDGE );
-        height = get_system_metrics( SM_CYDLGFRAME ) - get_system_metrics( SM_CYEDGE );
-        /* This should give a value of 1 that should also work for a border */
-
         if (ex_style & (WS_EX_DLGMODALFRAME | WS_EX_CLIENTEDGE)) color = COLOR_3DFACE;
         else if (ex_style & WS_EX_STATICEDGE) color = COLOR_WINDOWFRAME;
         else if (style & (WS_DLGFRAME|WS_THICKFRAME)) color = COLOR_3DFACE;
         else color = COLOR_WINDOWFRAME;
-        NtGdiSelectBrush( hdc, get_sys_color_brush( color ));
-
-        /* Draw frame */
-        NtGdiPatBlt( hdc, rect->left, rect->top,
-                     rect->right - rect->left, height, PATCOPY );
-        NtGdiPatBlt( hdc, rect->left, rect->top,
-                     width, rect->bottom - rect->top, PATCOPY );
-        NtGdiPatBlt( hdc, rect->left, rect->bottom - 1,
-                     rect->right - rect->left, -height, PATCOPY );
-        NtGdiPatBlt( hdc, rect->right - 1, rect->top,
-                     -width, rect->bottom - rect->top, PATCOPY );
-
-        InflateRect( rect, -width, -height );
+        fill_nc_border( hdc, &edge, &inside, color );
     }
 }
 
@@ -1219,6 +1219,16 @@ static void draw_caption_bar( HDC hdc, const RECT *rect, DWORD style, BOOL activ
     }
 }
 
+/* Get the position of the system icon */
+static void get_nc_icon_rect( HWND hwnd, RECT *rect, DWORD style, DWORD ex_style )
+{
+    get_inside_rect( hwnd, COORDS_WINDOW, rect, style, ex_style );
+    rect->left += 2;
+    rect->top += (get_system_metrics( SM_CYCAPTION ) - get_system_metrics( SM_CYSMICON )) / 2;
+    rect->right = rect->left + get_system_metrics( SM_CXSMICON );
+    rect->bottom = rect->top + get_system_metrics( SM_CYSMICON );
+}
+
 /* Draw the system icon */
 BOOL draw_nc_sys_button( HWND hwnd, HDC hdc, BOOL down )
 {
@@ -1227,16 +1237,10 @@ BOOL draw_nc_sys_button( HWND hwnd, HDC hdc, BOOL down )
     if (icon)
     {
         RECT rect;
-        POINT pt;
-        DWORD style = get_window_long( hwnd, GWL_STYLE );
-        DWORD ex_style = get_window_long( hwnd, GWL_EXSTYLE );
 
-        get_inside_rect( hwnd, COORDS_WINDOW, &rect, style, ex_style );
-        pt.x = rect.left + 2;
-        pt.y = rect.top + (get_system_metrics( SM_CYCAPTION ) - get_system_metrics( SM_CYSMICON )) / 2;
-        NtUserDrawIconEx( hdc, pt.x, pt.y, icon,
-                          get_system_metrics( SM_CXSMICON ),
-                          get_system_metrics( SM_CYSMICON ), 0, 0, DI_NORMAL );
+        get_nc_icon_rect( hwnd, &rect, get_window_long( hwnd, GWL_STYLE ), get_window_long( hwnd, GWL_EXSTYLE ));
+        NtUserDrawIconEx( hdc, rect.left, rect.top, icon, rect.right - rect.left,
+                          rect.bottom - rect.top, 0, 0, DI_NORMAL );
     }
 
     return icon != 0;
@@ -1388,9 +1392,16 @@ static BOOL draw_frame_caption( HDC dc, RECT *r, UINT flags )
 void draw_menu_button( HWND hwnd, HDC dc, RECT *r, enum NONCLIENT_BUTTON_TYPE type, BOOL down, BOOL grayed )
 {
     struct draw_non_client_button_params params;
+    WND *win = get_win_ptr( hwnd );
     void *ret_ptr;
     ULONG ret_len;
 
+    params.active = FALSE;
+    if (win && win != WND_OTHER_PROCESS && win != WND_DESKTOP)
+    {
+        params.active = !!(win->flags & WIN_NCACTIVATED);
+        release_win_ptr( win );
+    }
     params.hwnd = hwnd;
     params.hdc = dc;
     params.type = type;
@@ -1471,6 +1482,45 @@ BOOL draw_frame_menu( HDC dc, RECT *r, UINT flags )
     return retval;
 }
 
+/* Get the position of a button in the title bar: HTCLOSE, HTMAXBUTTON or HTMINBUTTON. This is the only place
+ * that knows it; others ask with WM_GETTITLEBARINFOEX. Returns FALSE when the window doesn't have the button. */
+static BOOL get_title_button_rect( HWND hwnd, int button, enum coords_relative relative,
+                                   DWORD style, DWORD ex_style, RECT *rect )
+{
+    int width, pos = button == HTCLOSE ? 0 : button == HTMAXBUTTON ? 1 : 2;
+
+    if ((style & (WS_CAPTION | WS_SYSMENU)) != (WS_CAPTION | WS_SYSMENU)) return FALSE;
+    /* both buttons are there when the window has one of the styles, and none of them in a tool window */
+    if (pos && (!(style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX)) || (ex_style & WS_EX_TOOLWINDOW))) return FALSE;
+
+    get_inside_rect( hwnd, relative, rect, style, ex_style );
+    /* the window coordinates of such a window are mirrored, but not those of the screen */
+    if (relative == COORDS_SCREEN && (ex_style & WS_EX_LAYOUTRTL)) rect->right = rect->left;
+    else ex_style &= ~WS_EX_LAYOUTRTL;
+
+    if (ex_style & WS_EX_TOOLWINDOW)
+    {
+        /* Windows does not use SM_CXSMSIZE and SM_CYSMSIZE
+         * it uses 11x11 for  the close button in tool window */
+        int size = map_user_dpi( 11, get_dpi_for_window( hwnd ) );
+        int caption_height = get_system_metrics( SM_CYSMCAPTION );
+
+        rect->top += (caption_height - 1 - size) / 2;
+        rect->bottom = rect->top + size;
+        if (ex_style & WS_EX_LAYOUTRTL) rect->left += (caption_height + 1 + size) / 2 - size;
+        else rect->left = rect->right - (caption_height + 1 + size) / 2;
+        rect->right = rect->left + size;
+        return TRUE;
+    }
+
+    width = get_system_metrics( SM_CXSIZE );
+    if (ex_style & WS_EX_LAYOUTRTL) rect->left += pos * width;
+    else rect->left = rect->right - (pos + 1) * width;
+    rect->right = rect->left + width;
+    rect->bottom = rect->top + get_system_metrics( SM_CYSIZE );
+    return TRUE;
+}
+
 static void draw_close_button( HWND hwnd, HDC hdc, BOOL down, BOOL grayed )
 {
     RECT rect;
@@ -1478,28 +1528,12 @@ static void draw_close_button( HWND hwnd, HDC hdc, BOOL down, BOOL grayed )
     DWORD ex_style = get_window_long( hwnd, GWL_EXSTYLE );
     UINT flags = DFCS_CAPTIONCLOSE;
 
-    get_inside_rect( hwnd, COORDS_WINDOW, &rect, style, ex_style );
+    if (!get_title_button_rect( hwnd, HTCLOSE, COORDS_WINDOW, style, ex_style, &rect )) return;
 
-    /* A tool window has a smaller Close button */
-    if (ex_style & WS_EX_TOOLWINDOW)
+    if (!(ex_style & WS_EX_TOOLWINDOW))
     {
-        /* Windows does not use SM_CXSMSIZE and SM_CYSMSIZE
-         * it uses 11x11 for  the close button in tool window */
-        int bmp_height = map_user_dpi( 11, get_dpi_for_window( hwnd ) );
-        int bmp_width = bmp_height;
-        int caption_height = get_system_metrics( SM_CYSMCAPTION );
-
-        rect.top = rect.top + (caption_height - 1 - bmp_height) / 2;
-        rect.left = rect.right - (caption_height + 1 + bmp_width) / 2;
-        rect.bottom = rect.top + bmp_height;
-        rect.right = rect.left + bmp_width;
-    }
-    else
-    {
-        rect.left = rect.right - get_system_metrics( SM_CXSIZE );
-        rect.bottom = rect.top + get_system_metrics( SM_CYSIZE ) - 2;
-        rect.top += 2;
-        rect.right -= 2;
+        draw_menu_button( hwnd, hdc, &rect, WINDOW_CLOSE_BUTTON, down, grayed );
+        return;
     }
 
     if (down) flags |= DFCS_PUSHED;
@@ -1510,50 +1544,30 @@ static void draw_close_button( HWND hwnd, HDC hdc, BOOL down, BOOL grayed )
 static void draw_max_button( HWND hwnd, HDC hdc, BOOL down, BOOL grayed )
 {
     RECT rect;
-    UINT flags;
     DWORD style = get_window_long( hwnd, GWL_STYLE );
     DWORD ex_style = get_window_long( hwnd, GWL_EXSTYLE );
 
-    /* never draw maximize box when window has WS_EX_TOOLWINDOW style */
-    if (ex_style & WS_EX_TOOLWINDOW) return;
-
-    flags = (style & WS_MAXIMIZE) ? DFCS_CAPTIONRESTORE : DFCS_CAPTIONMAX;
-
-    get_inside_rect( hwnd, COORDS_WINDOW, &rect, style, ex_style );
-    if (style & WS_SYSMENU) rect.right -= get_system_metrics( SM_CXSIZE );
-    rect.left = rect.right - get_system_metrics( SM_CXSIZE );
-    rect.bottom = rect.top + get_system_metrics( SM_CYSIZE ) - 2;
-    rect.top += 2;
-    rect.right -= 2;
-    if (down) flags |= DFCS_PUSHED;
-    if (grayed) flags |= DFCS_INACTIVE;
-    draw_frame_caption( hdc, &rect, flags );
+    if (!get_title_button_rect( hwnd, HTMAXBUTTON, COORDS_WINDOW, style, ex_style, &rect )) return;
+    draw_menu_button( hwnd, hdc, &rect, (style & WS_MAXIMIZE) ? WINDOW_RESTORE_BUTTON : WINDOW_MAX_BUTTON,
+                      down, grayed );
 }
 
 static void draw_min_button( HWND hwnd, HDC hdc, BOOL down, BOOL grayed )
 {
     RECT rect;
-    UINT flags;
     DWORD style = get_window_long( hwnd, GWL_STYLE );
     DWORD ex_style = get_window_long( hwnd, GWL_EXSTYLE );
 
-    /* never draw minimize box when window has WS_EX_TOOLWINDOW style */
-    if (ex_style & WS_EX_TOOLWINDOW) return;
+    if (!get_title_button_rect( hwnd, HTMINBUTTON, COORDS_WINDOW, style, ex_style, &rect )) return;
+    draw_menu_button( hwnd, hdc, &rect, (style & WS_MINIMIZE) ? WINDOW_RESTORE_BUTTON : WINDOW_MIN_BUTTON,
+                      down, grayed );
+}
 
-    flags = (style & WS_MINIMIZE) ? DFCS_CAPTIONRESTORE : DFCS_CAPTIONMIN;
-
-    get_inside_rect( hwnd, COORDS_WINDOW, &rect, style, ex_style );
-    if (style & WS_SYSMENU)
-        rect.right -= get_system_metrics( SM_CXSIZE );
-    if (style & (WS_MAXIMIZEBOX|WS_MINIMIZEBOX))
-        rect.right -= get_system_metrics( SM_CXSIZE ) - 2;
-    rect.left = rect.right - get_system_metrics( SM_CXSIZE );
-    rect.bottom = rect.top + get_system_metrics( SM_CYSIZE ) - 2;
-    rect.top += 2;
-    rect.right -= 2;
-    if (down) flags |= DFCS_PUSHED;
-    if (grayed) flags |= DFCS_INACTIVE;
-    draw_frame_caption( hdc, &rect, flags );
+/* The close button is gray when SC_CLOSE is disabled or not in the system menu */
+static BOOL is_close_disabled( HWND hwnd )
+{
+    UINT state = get_menu_state( NtUserGetSystemMenu( hwnd, FALSE ), SC_CLOSE, MF_BYCOMMAND );
+    return (state & (MF_DISABLED | MF_GRAYED)) || state == 0xFFFFFFFF;
 }
 
 static void draw_nc_caption( HDC hdc, RECT *rect, HWND hwnd, DWORD  style,
@@ -1562,7 +1576,6 @@ static void draw_nc_caption( HDC hdc, RECT *rect, HWND hwnd, DWORD  style,
     RECT  r = *rect;
     WCHAR buffer[256];
     HPEN prev_pen;
-    HMENU sys_menu;
     BOOL gradient = FALSE;
     UINT pen_color = COLOR_3DFACE;
     int len;
@@ -1586,25 +1599,17 @@ static void draw_nc_caption( HDC hdc, RECT *rect, HWND hwnd, DWORD  style,
 
     if (style & WS_SYSMENU)
     {
-        UINT state;
+        RECT button;
 
-        /* Go get the sysmenu */
-        sys_menu = NtUserGetSystemMenu( hwnd, FALSE );
-        state = get_menu_state( sys_menu, SC_CLOSE, MF_BYCOMMAND );
+        draw_close_button( hwnd, hdc, FALSE, is_close_disabled( hwnd ));
+        draw_max_button( hwnd, hdc, FALSE, !(style & WS_MAXIMIZEBOX) );
+        draw_min_button( hwnd, hdc, FALSE, !(style & WS_MINIMIZEBOX) );
 
-        /* Draw a grayed close button if disabled or if SC_CLOSE is not there */
-        draw_close_button( hwnd, hdc, FALSE,
-                           (state & (MF_DISABLED | MF_GRAYED)) || (state == 0xFFFFFFFF) );
-        r.right -= get_system_metrics( SM_CYCAPTION ) - 1;
-
-        if ((style & WS_MAXIMIZEBOX) || (style & WS_MINIMIZEBOX))
-        {
-            draw_max_button( hwnd, hdc, FALSE, !(style & WS_MAXIMIZEBOX) );
-            r.right -= get_system_metrics( SM_CXSIZE ) + 1;
-
-            draw_min_button( hwnd, hdc, FALSE, !(style & WS_MINIMIZEBOX) );
-            r.right -= get_system_metrics( SM_CXSIZE ) + 1;
-        }
+        /* the title ends at the first button */
+        if (ex_style & WS_EX_TOOLWINDOW) r.right -= get_system_metrics( SM_CYCAPTION );
+        else if (get_title_button_rect( hwnd, HTMINBUTTON, COORDS_WINDOW, style, ex_style, &button ) ||
+                 get_title_button_rect( hwnd, HTCLOSE, COORDS_WINDOW, style, ex_style, &button ))
+            r.right = button.left;
     }
 
     len = get_window_text( hwnd, buffer, ARRAY_SIZE( buffer ));
@@ -1722,12 +1727,58 @@ BOOL WINAPI NtUserDrawCaptionTemp( HWND hwnd, HDC hdc, const RECT *rect, HFONT f
     return FALSE;
 }
 
+/* Let the theme draw the frame and the title bar. Returns FALSE when there is no theme, then we do it. */
+static BOOL draw_themed_frame( HWND hwnd, HDC hdc, const RECT *border, const RECT *clip,
+                               DWORD style, DWORD ex_style, BOOL active )
+{
+    struct draw_window_frame_params params = { .hwnd = hwnd, .hdc = hdc };
+    struct WINDOW_FRAME *frame = &params.frame;
+    BOOL has_caption = (style & WS_CAPTION) == WS_CAPTION, *ret_ptr;
+    ULONG ret_len;
+
+    /* the borders of controls are not part of it */
+    if ((style & WS_CHILD) && !has_caption) return FALSE;
+
+    frame->style = style;
+    frame->ex_style = ex_style;
+    frame->active = active;
+    get_window_rect_rel( hwnd, COORDS_WINDOW, &frame->window, get_thread_dpi() );
+    frame->border = *border;
+    get_nc_frame_rects( border, &frame->edge, &frame->inside, style, ex_style );
+
+    if (has_caption)
+    {
+        RECT rect = frame->inside, visible;
+
+        rect.bottom = rect.top + get_system_metrics( (ex_style & WS_EX_TOOLWINDOW) ? SM_CYSMCAPTION : SM_CYCAPTION );
+        if (intersect_rect( &visible, &rect, clip ))
+        {
+            frame->caption = rect;
+            get_title_button_rect( hwnd, HTCLOSE, COORDS_WINDOW, style, ex_style, &frame->close );
+            get_title_button_rect( hwnd, HTMAXBUTTON, COORDS_WINDOW, style, ex_style, &frame->max );
+            get_title_button_rect( hwnd, HTMINBUTTON, COORDS_WINDOW, style, ex_style, &frame->min );
+            if ((style & WS_SYSMENU) && !(ex_style & WS_EX_TOOLWINDOW) &&
+                (params.icon = get_nc_icon_for_window( hwnd )))
+                get_nc_icon_rect( hwnd, &frame->icon, style, ex_style );
+        }
+    }
+
+    if (KeUserModeCallback( NtUserDrawWindowFrame, &params, sizeof(params), (void **)&ret_ptr, &ret_len ) ||
+        ret_len != sizeof(*ret_ptr) || !*ret_ptr)
+        return FALSE;
+
+    /* the small button of a tool window has no part in the theme code, we also draw it when it is pressed */
+    if ((ex_style & WS_EX_TOOLWINDOW) && !IsRectEmpty( &frame->close ))
+        draw_close_button( hwnd, hdc, FALSE, is_close_disabled( hwnd ));
+    return TRUE;
+}
+
 /* Paint the non-client area for windows */
 static void nc_paint( HWND hwnd, HRGN clip )
 {
     HDC hdc;
-    RECT rfuzz, rect, clip_rect;
-    BOOL active;
+    RECT rfuzz, rect, clip_rect, edge;
+    BOOL active, themed;
     WND *win;
     DWORD style, ex_style;
     WORD flags;
@@ -1774,7 +1825,9 @@ static void nc_paint( HWND hwnd, HRGN clip )
     else if (has_big_frame( style, ex_style ))
         draw_rect_edge( hdc, &rect, EDGE_RAISED, BF_RECT | BF_ADJUST, 1 );
 
-    draw_nc_frame( hdc, &rect, active, style, ex_style );
+    if (!(themed = draw_themed_frame( hwnd, hdc, &rect, &clip_rect, style, ex_style, active )))
+        draw_nc_frame( hdc, &rect, active, style, ex_style );
+    get_nc_frame_rects( &rect, &edge, &rect, style, ex_style );
 
     if ((style & WS_CAPTION) == WS_CAPTION)
     {
@@ -1789,7 +1842,7 @@ static void nc_paint( HWND hwnd, HRGN clip )
             rect.top += get_system_metrics( SM_CYCAPTION );
         }
 
-        if (intersect_rect( &rfuzz, &r, &clip_rect ))
+        if (!themed && intersect_rect( &rfuzz, &r, &clip_rect ))
             draw_nc_caption( hdc, &r, hwnd, style, ex_style, active );
     }
 
@@ -2000,62 +2053,31 @@ LRESULT handle_nc_hit_test( HWND hwnd, POINT pt )
             rects.window.top += get_system_metrics( SM_CYCAPTION ) - 1;
         if (!PtInRect( &rects.window, pt ))
         {
-            BOOL min_or_max_box = (style & WS_SYSMENU) && (style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX));
-            if (ex_style & WS_EX_LAYOUTRTL)
+            static const int buttons[] = { HTCLOSE, HTMAXBUTTON, HTMINBUTTON };
+            BOOL rtl = !!(ex_style & WS_EX_LAYOUTRTL);
+            RECT rect;
+            int i;
+
+            /* Check system menu */
+            if ((style & WS_SYSMENU) && !(ex_style & WS_EX_TOOLWINDOW) && get_nc_icon_for_window( hwnd ))
             {
-                /* Check system menu */
-                if ((style & WS_SYSMENU) && !(ex_style & WS_EX_TOOLWINDOW) &&
-                    get_nc_icon_for_window( hwnd ))
-                {
-                    rects.window.right -= get_system_metrics( SM_CYCAPTION ) - 1;
-                    if (pt.x > rects.window.right) return HTSYSMENU;
-                }
-
-                /* Check close button */
-                if (style & WS_SYSMENU)
-                {
-                    rects.window.left += get_system_metrics( SM_CYCAPTION );
-                    if (pt.x < rects.window.left) return HTCLOSE;
-                }
-
-                if (min_or_max_box && !(ex_style & WS_EX_TOOLWINDOW))
-                {
-                    /* Check maximize box */
-                    rects.window.left += get_system_metrics( SM_CXSIZE );
-                    if (pt.x < rects.window.left) return HTMAXBUTTON;
-
-                    /* Check minimize box */
-                    rects.window.left += get_system_metrics( SM_CXSIZE );
-                    if (pt.x < rects.window.left) return HTMINBUTTON;
-                }
+                int size = get_system_metrics( SM_CYCAPTION ) - 1;
+                if (rtl ? pt.x > rects.window.right - size : pt.x < rects.window.left + size) return HTSYSMENU;
             }
-            else
+
+            /* the button of a tool window is smaller than the area where it can be clicked */
+            if ((ex_style & WS_EX_TOOLWINDOW) && (style & WS_SYSMENU))
             {
-                /* Check system menu */
-                if ((style & WS_SYSMENU) && !(ex_style & WS_EX_TOOLWINDOW) &&
-                    get_nc_icon_for_window( hwnd ))
-                {
-                    rects.window.left += get_system_metrics( SM_CYCAPTION ) - 1;
-                    if (pt.x < rects.window.left) return HTSYSMENU;
-                }
+                int size = get_system_metrics( SM_CYCAPTION );
+                if (rtl ? pt.x < rects.window.left + size : pt.x > rects.window.right - size) return HTCLOSE;
+                return HTCAPTION;
+            }
 
-                /* Check close button */
-                if (style & WS_SYSMENU)
-                {
-                    rects.window.right -= get_system_metrics( SM_CYCAPTION );
-                    if (pt.x > rects.window.right) return HTCLOSE;
-                }
-
-                if (min_or_max_box && !(ex_style & WS_EX_TOOLWINDOW))
-                {
-                    /* Check maximize box */
-                    rects.window.right -= get_system_metrics( SM_CXSIZE );
-                    if (pt.x > rects.window.right) return HTMAXBUTTON;
-
-                    /* Check minimize box */
-                    rects.window.right -= get_system_metrics( SM_CXSIZE );
-                    if (pt.x > rects.window.right) return HTMINBUTTON;
-                }
+            /* from the edge of the window inwards; the area around a button belongs to it */
+            for (i = 0; i < ARRAY_SIZE(buttons); i++)
+            {
+                if (!get_title_button_rect( hwnd, buttons[i], COORDS_SCREEN, style, ex_style, &rect )) continue;
+                if (rtl ? pt.x < rect.right : pt.x >= rect.left) return buttons[i];
             }
             return HTCAPTION;
         }
@@ -2096,6 +2118,24 @@ LRESULT handle_nc_hit_test( HWND hwnd, POINT pt )
     /* Has to return HTNOWHERE if nothing was found
        Could happen when a window has a customized non client area */
     return HTNOWHERE;
+}
+
+/* the state of the title bar and its buttons, and their positions on the screen */
+static LRESULT handle_get_title_bar_info( HWND hwnd, TITLEBARINFOEX *info )
+{
+    DWORD style = get_window_long( hwnd, GWL_STYLE ), ex_style = get_window_long( hwnd, GWL_EXSTYLE );
+    TITLEBARINFO base = { .cbSize = sizeof(base) };
+
+    if (!info || info->cbSize != sizeof(*info) || !NtUserGetTitleBarInfo( hwnd, &base )) return 0;
+
+    info->rcTitleBar = base.rcTitleBar;
+    memcpy( info->rgstate, base.rgstate, sizeof(info->rgstate) );
+    memset( info->rgrect, 0, sizeof(info->rgrect) );
+    info->rgrect[0] = base.rcTitleBar;
+    get_title_button_rect( hwnd, HTMINBUTTON, COORDS_SCREEN, style, ex_style, &info->rgrect[2] );
+    get_title_button_rect( hwnd, HTMAXBUTTON, COORDS_SCREEN, style, ex_style, &info->rgrect[3] );
+    get_title_button_rect( hwnd, HTCLOSE, COORDS_SCREEN, style, ex_style, &info->rgrect[5] );
+    return 1;
 }
 
 static void track_min_max_box( HWND hwnd, WORD wparam )
@@ -2692,6 +2732,10 @@ LRESULT default_window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, 
 
     case WM_GETICON:
         result = (LRESULT)get_window_icon( hwnd, wparam );
+        break;
+
+    case WM_GETTITLEBARINFOEX:
+        result = handle_get_title_bar_info( hwnd, (TITLEBARINFOEX *)lparam );
         break;
 
     case WM_SETCURSOR:

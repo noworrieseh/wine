@@ -31,6 +31,7 @@
 #include "uxtheme.h"
 #include "vssym32.h"
 
+#include "dwmapi.h"
 #include "uxthemedll.h"
 #include "msstyles.h"
 
@@ -63,7 +64,7 @@ struct user_api_hook user_api = {0};
 
 static BOOL CALLBACK UXTHEME_broadcast_msg_enumchild (HWND hWnd, LPARAM msg)
 {
-    PostMessageW(hWnd, msg, 0, 0);
+    PostMessageW(hWnd, msg, bThemeActive, 0);
     return TRUE;
 }
 
@@ -76,7 +77,7 @@ static BOOL CALLBACK UXTHEME_broadcast_msg (HWND hWnd, LPARAM msg)
     }
     else
     {
-	PostMessageW(hWnd, msg, 0, 0);
+	PostMessageW(hWnd, msg, bThemeActive, 0);
 	EnumChildWindows (hWnd, UXTHEME_broadcast_msg_enumchild, msg);
     }
     return TRUE;
@@ -560,11 +561,12 @@ BOOL WINAPI IsThemeActive(void)
 */
 BOOL WINAPI IsCompositionActive(void)
 {
-    FIXME(": stub\n");
+    BOOL enabled = FALSE;
 
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    TRACE("\n");
 
-    return FALSE;
+    DwmIsCompositionEnabled(&enabled);
+    return enabled;
 }
 
 /***********************************************************************
@@ -735,7 +737,8 @@ HRESULT WINAPI SetWindowTheme(HWND hwnd, LPCWSTR pszSubAppName,
     if(SUCCEEDED(hr))
         hr = UXTHEME_SetWindowProperty(hwnd, atSubIdList, pszSubIdList);
     if(SUCCEEDED(hr))
-        SendMessageW(hwnd, WM_THEMECHANGED, 0, 0);
+        /* native comctl32 only opens its theme again when wparam isn't zero */
+        SendMessageW(hwnd, WM_THEMECHANGED, bThemeActive, 0);
     return hr;
 }
 
@@ -1339,6 +1342,8 @@ BOOL WINAPI ThemeHooksInstall(void)
     hooks.pNonClientButtonDraw = UXTHEME_NonClientButtonDraw;
     hooks.pScrollBarDraw = UXTHEME_ScrollBarDraw;
     hooks.pScrollBarWndProc = UXTHEME_ScrollbarWndProc;
+    hooks.pDefWindowProc = UXTHEME_DefWindowProc;
+    hooks.pWindowFrameDraw = UXTHEME_WindowFrameDraw;
     return RegisterUserApiHook(&hooks, &user_api);
 }
 

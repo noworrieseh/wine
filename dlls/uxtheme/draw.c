@@ -1092,7 +1092,25 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
         return E_HANDLE;
 
     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_BGTYPE, &bgtype);
-    if (bgtype == BT_NONE) return S_OK;
+    if (bgtype == BT_NONE)
+    {
+        BOOL composited = FALSE;
+
+        /* On Windows the frame of the window is visible through this part, for example around the
+         * address bar of a folder window. Draw the color that the frame has here. */
+        if (iPartId && SUCCEEDED(GetThemeBool(hTheme, iPartId, iStateId, TMT_COMPOSITED, &composited)) && composited)
+        {
+            HWND hwnd = GetAncestor(WindowFromDC(hdc), GA_ROOT);
+            WINDOWINFO info = {.cbSize = sizeof(info)};
+
+            if (!hwnd || !GetWindowInfo(hwnd, &info)) info.dwWindowStatus = WS_ACTIVECAPTION;
+            rt = *pRect;
+            if (pOptions && (pOptions->dwFlags & DTBG_CLIPRECT)) IntersectRect(&rt, &rt, &pOptions->rcClip);
+            FillRect(hdc, &rt, GetSysColorBrush((info.dwWindowStatus & WS_ACTIVECAPTION) ? COLOR_ACTIVECAPTION :
+                                                COLOR_INACTIVECAPTION));
+        }
+        return S_OK;
+    }
 
     /* Ensure we have a DTBGOPTS structure available, simplifies some of the code */
     opts = pOptions;

@@ -3198,6 +3198,14 @@ typedef struct tagTITLEBARINFO {
     DWORD rgstate[CCHILDREN_TITLEBAR+1];
 } TITLEBARINFO, *PTITLEBARINFO, *LPTITLEBARINFO;
 
+/* used by WM_GETTITLEBARINFOEX */
+typedef struct tagTITLEBARINFOEX {
+    DWORD cbSize;
+    RECT  rcTitleBar;
+    DWORD rgstate[CCHILDREN_TITLEBAR+1];
+    RECT  rgrect[CCHILDREN_TITLEBAR+1];
+} TITLEBARINFOEX, *PTITLEBARINFOEX, *LPTITLEBARINFOEX;
+
 /* used by GetLastInputInfo */
 typedef struct tagLASTINPUTINFO {
     UINT cbSize;
@@ -4872,16 +4880,39 @@ enum NONCLIENT_BUTTON_TYPE
     MENU_MAX_BUTTON,                 /* Menu max button */
     MENU_RESTORE_BUTTON,             /* Menu restore button */
     MENU_HELP_BUTTON,                /* Menu help button */
+    WINDOW_CLOSE_BUTTON,             /* Title bar close button */
+    WINDOW_MIN_BUTTON,               /* Title bar min button */
+    WINDOW_MAX_BUTTON,               /* Title bar max button */
+    WINDOW_RESTORE_BUTTON,           /* Title bar restore button */
+};
+
+/* The parts of a window frame, relative to the window. A part that the window doesn't have is empty. */
+struct WINDOW_FRAME
+{
+    DWORD style;
+    DWORD ex_style;
+    BOOL active;
+    RECT window;                     /* The whole window */
+    RECT border;                     /* Outside of the border, */
+    RECT edge;                       /* of its inner part, */
+    RECT inside;                     /* and what is left inside of it */
+    RECT caption;                    /* Title bar */
+    RECT icon;
+    RECT close;                      /* Buttons */
+    RECT max;
+    RECT min;
 };
 
 struct user_api_hook
 {
     LRESULT (WINAPI *pDefDlgProc)(HWND, UINT, WPARAM, LPARAM, BOOL);
-    void (WINAPI *pNonClientButtonDraw)(HWND, HDC, enum NONCLIENT_BUTTON_TYPE, RECT, BOOL, BOOL);
+    void (WINAPI *pNonClientButtonDraw)(HWND, HDC, enum NONCLIENT_BUTTON_TYPE, RECT, BOOL, BOOL, BOOL);
     void (WINAPI *pScrollBarDraw)(HWND, HDC, INT, enum SCROLL_HITTEST,
                                   const struct SCROLL_TRACKING_INFO *, BOOL, BOOL, RECT *, UINT,
                                   INT, INT, INT, BOOL);
     LRESULT (WINAPI *pScrollBarWndProc)(HWND, UINT, WPARAM, LPARAM, BOOL);
+    LRESULT (WINAPI *pDefWindowProc)(HWND, UINT, WPARAM, LPARAM, BOOL);
+    BOOL (WINAPI *pWindowFrameDraw)(HWND, HDC, HICON, const struct WINDOW_FRAME *);
 };
 
 WINUSERAPI BOOL WINAPI RegisterUserApiHook(const struct user_api_hook *new_hook, struct user_api_hook *old_hook);

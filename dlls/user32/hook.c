@@ -76,6 +76,8 @@ static struct user_api_hook original_user_api =
     USER_NonClientButtonDraw,
     USER_ScrollBarDraw,
     USER_ScrollBarProc,
+    USER_DefWindowProc,
+    USER_WindowFrameDraw,
 };
 static struct user_api_hook hooked_user_api;
 struct user_api_hook *user_api = &original_user_api;

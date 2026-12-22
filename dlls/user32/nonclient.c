@@ -132,8 +132,22 @@ static void user_draw_mdi_button( HDC hdc, enum NONCLIENT_BUTTON_TYPE type, RECT
     DrawFrameControl( hdc, &rect, DFC_CAPTION, flags );
 }
 
+static void user_draw_title_button( HDC hdc, enum NONCLIENT_BUTTON_TYPE type, RECT rect, BOOL down, BOOL grayed )
+{
+    UINT flags;
+
+    if (type == WINDOW_CLOSE_BUTTON) flags = DFCS_CAPTIONCLOSE;
+    else if (type == WINDOW_MIN_BUTTON) flags = DFCS_CAPTIONMIN;
+    else if (type == WINDOW_MAX_BUTTON) flags = DFCS_CAPTIONMAX;
+    else flags = DFCS_CAPTIONRESTORE;
+
+    if (down) flags |= DFCS_PUSHED;
+    if (grayed) flags |= DFCS_INACTIVE;
+    DrawFrameControl( hdc, &rect, DFC_CAPTION, flags );
+}
+
 void WINAPI USER_NonClientButtonDraw( HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE type,
-                                      RECT rect, BOOL down, BOOL grayed )
+                                      RECT rect, BOOL down, BOOL grayed, BOOL active )
 {
     switch (type)
     {
@@ -144,5 +158,22 @@ void WINAPI USER_NonClientButtonDraw( HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_
     case MENU_HELP_BUTTON:
         user_draw_mdi_button( hdc, type, rect, down, grayed );
         return;
+    case WINDOW_CLOSE_BUTTON:
+    case WINDOW_MIN_BUTTON:
+    case WINDOW_MAX_BUTTON:
+    case WINDOW_RESTORE_BUTTON:
+        /* the buttons have a distance of 2 pixels, but not the minimize and maximize buttons */
+        rect.top += 2;
+        rect.bottom -= 2;
+        if (type == WINDOW_MIN_BUTTON) rect.left += 2;
+        else rect.right -= 2;
+        user_draw_title_button( hdc, type, rect, down, grayed );
+        return;
     }
+}
+
+/* without a theme win32u draws the frame */
+BOOL WINAPI USER_WindowFrameDraw( HWND hwnd, HDC hdc, HICON icon, const struct WINDOW_FRAME *frame )
+{
+    return FALSE;
 }

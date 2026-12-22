@@ -46,7 +46,7 @@ static NTSTATUS WINAPI User32DrawNonClientButton( void *args, ULONG size )
 {
     const struct draw_non_client_button_params *params = args;
     user_api->pNonClientButtonDraw( params->hwnd, params->hdc, params->type, params->rect,
-                                    params->down, params->grayed );
+                                    params->down, params->grayed, params->active );
     return STATUS_SUCCESS;
 }
 
@@ -70,6 +70,13 @@ static NTSTATUS WINAPI User32DrawText( void *args, ULONG size )
     result.rect = params->rect;
     result.height = DrawTextW( params->hdc, params->str, size / sizeof(WCHAR), &result.rect, params->flags );
     return NtCallbackReturn( &result, sizeof(result), STATUS_SUCCESS );
+}
+
+static NTSTATUS WINAPI User32DrawWindowFrame( void *args, ULONG size )
+{
+    const struct draw_window_frame_params *params = args;
+    BOOL ret = user_api->pWindowFrameDraw( params->hwnd, params->hdc, params->icon, &params->frame );
+    return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
 }
 
 static NTSTATUS WINAPI User32ImmProcessKey( void *args, ULONG size )

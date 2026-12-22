@@ -925,6 +925,7 @@ static size_t packed_result_32to64( UINT message, WPARAM wparam, const void *par
     case WM_GETTEXT:
     case WM_ASKCBFORMATNAME:
     case WM_GETMINMAXINFO:
+    case WM_GETTITLEBARINFOEX:
     case WM_STYLECHANGING:
     case SBM_SETSCROLLINFO:
     case SBM_GETSCROLLINFO:
@@ -1214,6 +1215,7 @@ static NTSTATUS WINAPI wow64_NtUserDrawNonClientButton( void *arg, ULONG size )
         RECT rect;
         BOOL down;
         BOOL grayed;
+        BOOL active;
     } params32;
 
     params32.hwnd = HandleToUlong( params->hwnd );
@@ -1222,7 +1224,26 @@ static NTSTATUS WINAPI wow64_NtUserDrawNonClientButton( void *arg, ULONG size )
     params32.rect = params->rect;
     params32.down = params->down;
     params32.grayed = params->grayed;
+    params32.active = params->active;
     return dispatch_callback( NtUserDrawNonClientButton, &params32, sizeof(params32) );
+}
+
+static NTSTATUS WINAPI wow64_NtUserDrawWindowFrame( void *arg, ULONG size )
+{
+    struct draw_window_frame_params *params = arg;
+    struct
+    {
+        ULONG hwnd;
+        ULONG hdc;
+        ULONG icon;
+        struct WINDOW_FRAME frame;
+    } params32;
+
+    params32.hwnd = HandleToUlong( params->hwnd );
+    params32.hdc = HandleToUlong( params->hdc );
+    params32.icon = HandleToUlong( params->icon );
+    params32.frame = params->frame;
+    return dispatch_callback( NtUserDrawWindowFrame, &params32, sizeof(params32) );
 }
 
 static NTSTATUS WINAPI wow64_NtUserDrawScrollBar( void *arg, ULONG size )

@@ -81,6 +81,7 @@ struct user_entry
     USER32_CALLBACK_ENTRY(DrawNonClientButton) \
     USER32_CALLBACK_ENTRY(DrawScrollBar) \
     USER32_CALLBACK_ENTRY(DrawText) \
+    USER32_CALLBACK_ENTRY(DrawWindowFrame) \
     USER32_CALLBACK_ENTRY(FreeCachedClipboardData) \
     USER32_CALLBACK_ENTRY(ImmProcessKey) \
     USER32_CALLBACK_ENTRY(ImmTranslateMessage) \
@@ -588,6 +589,16 @@ struct draw_non_client_button_params
     RECT rect;
     BOOL down;
     BOOL grayed;
+    BOOL active;
+};
+
+/* NtUserDrawWindowFrame params, returns a BOOL */
+struct draw_window_frame_params
+{
+    HWND hwnd;
+    HDC hdc;
+    HICON icon;
+    struct WINDOW_FRAME frame;
 };
 
 /* NtUserDrawScrollBar params */

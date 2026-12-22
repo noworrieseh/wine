@@ -101,9 +101,29 @@ HRESULT WINAPI DwmInvalidateIconicBitmaps(HWND hwnd)
  */
 HRESULT WINAPI DwmSetWindowAttribute(HWND hwnd, DWORD attributenum, LPCVOID attribute, DWORD size)
 {
+    /* read by uxtheme, which draws the title bar */
+    static const WCHAR dark_mode_propW[] = L"__wine_dwm_dark_mode";
     static BOOL once;
+    BOOL enable;
 
-    if (!once++) FIXME("(%p, %lx, %p, %lx) stub\n", hwnd, attributenum, attribute, size);
+    TRACE("(%p, %lx, %p, %lx)\n", hwnd, attributenum, attribute, size);
+
+    switch (attributenum)
+    {
+    case DWMWA_USE_IMMERSIVE_DARK_MODE:
+        if (!attribute || size < sizeof(enable)) return E_INVALIDARG;
+        if (!IsWindow(hwnd)) return E_HANDLE;
+        enable = !!*(const BOOL *)attribute;
+        if (enable == !!GetPropW(hwnd, dark_mode_propW)) break;
+        if (enable) SetPropW(hwnd, dark_mode_propW, ULongToHandle(1));
+        else RemovePropW(hwnd, dark_mode_propW);
+        RedrawWindow(hwnd, NULL, 0, RDW_INVALIDATE | RDW_FRAME);
+        break;
+
+    default:
+        if (!once++) FIXME("(%p, %lx, %p, %lx) stub\n", hwnd, attributenum, attribute, size);
+        break;
+    }
 
     return S_OK;
 }
@@ -216,6 +236,29 @@ HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attribute, PVOID pv_attrib
             hr = HRESULT_FROM_WIN32(GetLastError());
 
         SetThreadDpiAwarenessContext(context);
+        break;
+    }
+    case DWMWA_CAPTION_BUTTON_BOUNDS:
+    {
+        TITLEBARINFOEX info = {.cbSize = sizeof(info)};
+        RECT *rect = (RECT *)pv_attribute, window;
+
+        if (!rect)
+            return E_INVALIDARG;
+        if (size < sizeof(*rect))
+            return E_NOT_SUFFICIENT_BUFFER;
+
+        /* relative to the window, from its top */
+        SetRectEmpty(rect);
+        if (SendMessageW(hwnd, WM_GETTITLEBARINFOEX, 0, (LPARAM)&info) && !IsRectEmpty(&info.rgrect[5]) &&
+            GetWindowRect(hwnd, &window))
+        {
+            UnionRect(rect, &info.rgrect[2], &info.rgrect[3]);
+            UnionRect(rect, rect, &info.rgrect[5]);
+            OffsetRect(rect, -window.left, -window.top);
+            rect->top = 0;
+        }
+        hr = S_OK;
         break;
     }
     default:

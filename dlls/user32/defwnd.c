@@ -79,12 +79,7 @@ static void default_ime_compositionA( HWND hwnd, WPARAM wparam, LPARAM lparam )
     HeapFree( GetProcessHeap(), 0, buf );
 }
 
-/***********************************************************************
- *              DefWindowProcA (USER32.@)
- *
- * See DefWindowProcW.
- */
-LRESULT WINAPI DefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
+static LRESULT def_window_proc_A( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam )
 {
     LRESULT result = 0;
     HWND full_handle;
@@ -137,16 +132,7 @@ LRESULT WINAPI DefWindowProcA( HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam
 }
 
 
-/***********************************************************************
- *              DefWindowProcW (USER32.@) Calls default window message handler
- *
- * Calls default window procedure for messages not processed
- *  by application.
- *
- *  RETURNS
- *     Return value is dependent upon the message.
-*/
-LRESULT WINAPI DefWindowProcW(
+static LRESULT def_window_proc_W(
     HWND hwnd,      /* [in] window procedure receiving message */
     UINT msg,       /* [in] message identifier */
     WPARAM wParam,  /* [in] first message parameter */
@@ -197,4 +183,35 @@ LRESULT WINAPI DefWindowProcW(
     }
     SPY_ExitMessage( SPY_RESULT_DEFWND, hwnd, msg, result, wParam, lParam );
     return result;
+}
+
+
+LRESULT WINAPI USER_DefWindowProc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, BOOL unicode )
+{
+    if (unicode) return def_window_proc_W( hwnd, msg, wparam, lparam );
+    return def_window_proc_A( hwnd, msg, wparam, lparam );
+}
+
+/***********************************************************************
+ *              DefWindowProcA (USER32.@)
+ *
+ * See DefWindowProcW.
+ */
+LRESULT WINAPI DefWindowProcA( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
+{
+    return user_api->pDefWindowProc( hwnd, msg, wparam, lparam, FALSE );
+}
+
+/***********************************************************************
+ *              DefWindowProcW (USER32.@) Calls default window message handler
+ *
+ * Calls default window procedure for messages not processed
+ *  by application.
+ *
+ *  RETURNS
+ *     Return value is dependent upon the message.
+*/
+LRESULT WINAPI DefWindowProcW( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam )
+{
+    return user_api->pDefWindowProc( hwnd, msg, wparam, lparam, TRUE );
 }
