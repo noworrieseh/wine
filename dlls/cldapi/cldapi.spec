@@ -1,4 +1,4 @@
-@ stub CfAbortOperation
+# @ stub CfAbortOperation
 @ stub CfCloseAppPolicy
 @ stub CfCloseHandle
 @ stub CfConnectSyncRoot
@@ -10,42 +10,42 @@
 @ stub CfEnumAppPolicy
 @ stub CfExecute
 @ stub CfGetCorrelationVector
-@ stub CfGetLastSyncStatus
+@ stdcall CfGetLastSyncStatus(long ptr)
 @ stdcall CfGetPlaceholderInfo(ptr long ptr long ptr)
 @ stub CfGetPlaceholderRangeInfo
 @ stub CfGetPlaceholderRangeInfoForHydration
-@ stub CfGetPlaceholderStateFromAttributeTag
+@ stdcall CfGetPlaceholderStateFromAttributeTag(long long)
 @ stub CfGetPlaceholderStateFromFileInfo
-@ stub CfGetPlaceholderStateFromFindData
+@ stdcall CfGetPlaceholderStateFromFindData(ptr)
 @ stdcall CfGetPlatformInfo(ptr)
-@ stub CfGetSyncRootInfoByHandle
-@ stub CfGetSyncRootInfoByPath
+@ stdcall CfGetSyncRootInfoByHandle(ptr long ptr long ptr)
+@ stdcall CfGetSyncRootInfoByPath(wstr long ptr long ptr)
 @ stub CfGetTransferKey
 @ stub CfGetWin32HandleFromProtectedHandle
-@ stub CfHydratePlaceholder
+@ stdcall CfHydratePlaceholder(long int64 int64 long ptr)
 @ stub CfHydratePlaceholderWithAttributionPrivate
-@ stub CfLockProperties
+# @ stub CfLockProperties
 @ stub CfOpenAppPolicy
 @ stub CfOpenFileWithOplock
-@ stub CfOpenProgressEvent
-@ stub CfQueryProgress
+@ stdcall CfOpenProgressEvent(ptr)
+# @ stub CfQueryProgress
 @ stub CfQuerySyncProviderStatus
 @ stub CfReferenceProtectedHandle
-@ stub CfRegisterSyncRoot
+# @ stub CfRegisterSyncRoot
 @ stub CfReleaseProtectedHandle
 @ stub CfReleaseTransferKey
 @ stub CfReportProviderProgress
 @ stub CfReportProviderProgress2
 @ stub CfReportSyncStatus
-@ stub CfRetrieveProperties
+# @ stub CfRetrieveProperties
 @ stub CfRevertPlaceholder
 @ stub CfSetAppPolicy
 @ stub CfSetCorrelationVector
 @ stub CfSetInSyncState
-@ stub CfSetPinState
-@ stub CfStoreProperties
+# @ stub CfSetPinState
+# @ stub CfStoreProperties
 @ stub CfTestToggleSyncMsgThreadWaitEvent
-@ stub CfUnlockProperties
-@ stub CfUnregisterSyncRoot
+# @ stub CfUnlockProperties
+# @ stub CfUnregisterSyncRoot
 @ stub CfUpdatePlaceholder
 @ stub CfUpdateSyncProviderStatus
