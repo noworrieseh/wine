@@ -1531,6 +1531,7 @@ enable_twain
 enable_twain_32
 enable_twaindsm
 enable_twinapi_appcore
+enable_twinui_pcshell
 enable_typelib
 enable_tzres
 enable_ucrtbase
@@ -22853,6 +22854,7 @@ wine_fn_config_makefile dlls/twain_32/tests enable_tests
 wine_fn_config_makefile dlls/twaindsm enable_twaindsm
 wine_fn_config_makefile dlls/twinapi.appcore enable_twinapi_appcore
 wine_fn_config_makefile dlls/twinapi.appcore/tests enable_tests
+wine_fn_config_makefile dlls/twinui.pcshell enable_twinui_pcshell
 wine_fn_config_makefile dlls/typelib.dll16 enable_typelib
 wine_fn_config_makefile dlls/tzres enable_tzres
 wine_fn_config_makefile dlls/ucrtbase enable_ucrtbase

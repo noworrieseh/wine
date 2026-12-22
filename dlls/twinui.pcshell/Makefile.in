@@ -1,0 +1,7 @@
+MODULE    = twinui.pcshell.dll
+IMPORTS   = uuid shell32 shlwapi comctl32 ole32 user32 gdi32 advapi32
+
+SOURCES = \
+	classes.idl \
+	main.c \
+	menu.c
