@@ -2914,3 +2914,49 @@ BOOL WINAPI GdiGetDevmodeForPage( HANDLE h, DWORD page, DEVMODEW **cur, DEVMODEW
             return FALSE;
     }
 }
+
+
+/* undocumented, only some of the fields are known */
+struct dpi_information
+{
+    UINT unknown0[2];
+    UINT scale;             /* current scale of the monitor in percent */
+    UINT default_scale;
+    UINT unknown1[2];
+    SIZE unknown2;          /* physical size? */
+    SIZE resolution;
+    SIZE raw_dpi;
+    UINT unknown3[10];
+};
+
+/***********************************************************************
+ *           GetCurrentDpiInfo    (GDI32.@)
+ */
+BOOL WINAPI GetCurrentDpiInfo( HMONITOR monitor, struct dpi_information *info )
+{
+    MONITORINFO mi = {.cbSize = sizeof(mi)};
+    UINT dpi_x, dpi_y, raw_x, raw_y;
+
+    TRACE( "%p %p\n", monitor, info );
+
+    if (!monitor)
+    {
+        RECT rect = {0, 0, 1, 1};
+        monitor = NtUserMonitorFromRect( &rect, MONITOR_DEFAULTTOPRIMARY );
+    }
+    if (!NtUserGetMonitorInfo( monitor, &mi )) return FALSE;
+    if (!NtUserGetDpiForMonitor( monitor, MDT_EFFECTIVE_DPI, &dpi_x, &dpi_y )) return FALSE;
+    if (!NtUserGetDpiForMonitor( monitor, MDT_RAW_DPI, &raw_x, &raw_y ))
+    {
+        raw_x = dpi_x;
+        raw_y = dpi_y;
+    }
+
+    memset( info, 0, offsetof( struct dpi_information, unknown3 ));
+    info->scale = info->default_scale = MulDiv( dpi_x, 100, USER_DEFAULT_SCREEN_DPI );
+    info->resolution.cx = mi.rcMonitor.right - mi.rcMonitor.left;
+    info->resolution.cy = mi.rcMonitor.bottom - mi.rcMonitor.top;
+    info->raw_dpi.cx = raw_x;
+    info->raw_dpi.cy = raw_y;
+    return TRUE;
+}
