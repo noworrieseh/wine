@@ -3755,6 +3755,12 @@ static UINT get_glyph_index_linked( struct gdi_font **font, UINT glyph )
     return 0;
 }
 
+/* characters that only set the direction of text; Windows doesn't show them, even when the font has a glyph */
+static BOOL is_direction_mark( UINT ch )
+{
+    return ch == 0x200e || ch == 0x200f || (ch >= 0x202a && ch <= 0x202e);
+}
+
 static DWORD get_glyph_outline( struct gdi_font *font, UINT glyph, UINT format,
                                 GLYPHMETRICS *gm_ret, ABC *abc_ret, DWORD buflen, void *buf,
                                 const MAT2 *mat )
@@ -3774,6 +3780,14 @@ static DWORD get_glyph_outline( struct gdi_font *font, UINT glyph, UINT format,
         /* TODO: Window also turns off tategaki for glyphs passed in by index
             if their unicode code points fall outside of the range that is
             rotated. */
+    }
+    else if (is_direction_mark( glyph ))
+    {
+        memset( &gm, 0, sizeof(gm) );
+        memset( &abc, 0, sizeof(abc) );
+        gm.gmBlackBoxX = gm.gmBlackBoxY = 1;
+        ret = format == GGO_METRICS ? 1 : 0;
+        goto done;
     }
     else
     {
