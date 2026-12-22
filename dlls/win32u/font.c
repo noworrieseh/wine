@@ -54,6 +54,7 @@ struct font_physdev
 {
     struct gdi_physdev dev;
     struct gdi_font   *font;
+    UINT               width_format; /* GGO format whose metrics give the character widths */
 };
 
 static inline struct font_physdev *get_font_dev( PHYSDEV dev )
@@ -3768,8 +3769,8 @@ static DWORD get_glyph_outline( struct gdi_font *font, UINT glyph, UINT format,
     GLYPHMETRICS gm;
     ABC abc;
     DWORD ret = 1;
-    UINT index = glyph;
-    BOOL tategaki = (*get_gdi_font_name( font ) == '@');
+    UINT index = glyph, cache_index;
+    BOOL tategaki = (*get_gdi_font_name( font ) == '@'), use_cache;
 
     if (format & GGO_GLYPH_INDEX)
     {
@@ -3802,14 +3803,16 @@ static DWORD get_glyph_outline( struct gdi_font *font, UINT glyph, UINT format,
 
     if (mat && !memcmp( mat, &identity, sizeof(*mat) )) mat = NULL;
 
-    if (format == GGO_METRICS && !mat && get_gdi_font_glyph_metrics( font, index, &gm, &abc ))
+    /* the metrics of monochrome glyphs are cached behind those of the outlines */
+    use_cache = !mat && (format == GGO_METRICS || (format == GGO_BITMAP && !gm_ret && !buf));
+    cache_index = format == GGO_BITMAP ? index + 0x10000 : index;
+    if (use_cache && get_gdi_font_glyph_metrics( font, cache_index, &gm, &abc ))
         goto done;
 
     ret = font_funcs->get_glyph_outline( font, index, format, &gm, &abc, buflen, buf, mat, tategaki );
     if (ret == GDI_ERROR) return ret;
 
-    if (format == GGO_METRICS && !mat)
-        set_gdi_font_glyph_metrics( font, index, &gm, &abc );
+    if (use_cache) set_gdi_font_glyph_metrics( font, cache_index, &gm, &abc );
 
 done:
     if (gm_ret) *gm_ret = gm;
@@ -3907,7 +3910,7 @@ static BOOL font_GetCharWidth( PHYSDEV dev, UINT first, UINT count, const WCHAR 
     for (i = 0; i < count; i++)
     {
         c = chars ? chars[i] : i + first;
-        if (get_glyph_outline( physdev->font, c, GGO_METRICS, NULL, &abc, 0, NULL, NULL ) == GDI_ERROR)
+        if (get_glyph_outline( physdev->font, c, physdev->width_format, NULL, &abc, 0, NULL, NULL ) == GDI_ERROR)
             buffer[i] = 0;
         else
             buffer[i] = abc.abcA + abc.abcB + abc.abcC;
@@ -4266,7 +4269,7 @@ static BOOL font_GetTextExtentExPoint( PHYSDEV dev, const WCHAR *str, INT count,
     pthread_mutex_lock( &font_lock );
     for (i = pos = 0; i < count; i++)
     {
-        get_glyph_outline( physdev->font, str[i], GGO_METRICS, NULL, &abc, 0, NULL, NULL );
+        get_glyph_outline( physdev->font, str[i], physdev->width_format, NULL, &abc, 0, NULL, NULL );
         pos += abc.abcA + abc.abcB + abc.abcC;
         dxs[i] = pos;
     }
@@ -4295,7 +4298,7 @@ static BOOL font_GetTextExtentExPointI( PHYSDEV dev, const WORD *indices, INT co
     pthread_mutex_lock( &font_lock );
     for (i = pos = 0; i < count; i++)
     {
-        get_glyph_outline( physdev->font, indices[i], GGO_METRICS | GGO_GLYPH_INDEX,
+        get_glyph_outline( physdev->font, indices[i], physdev->width_format | GGO_GLYPH_INDEX,
                            NULL, &abc, 0, NULL, NULL );
         pos += abc.abcA + abc.abcB + abc.abcC;
         dxs[i] = pos;
@@ -4541,6 +4544,7 @@ static HFONT font_SelectFont( PHYSDEV dev, HFONT hfont, UINT *aa_flags )
     struct gdi_font *font = NULL, *prev = physdev->font;
     DC *dc = get_physdev_dc( dev );
 
+    physdev->width_format = GGO_METRICS;
     if (hfont)
     {
         LOGFONTW lf;
@@ -4610,6 +4614,12 @@ static HFONT font_SelectFont( PHYSDEV dev, HFONT hfont, UINT *aa_flags )
                     *aa_flags = font_smoothing;
             }
             *aa_flags = font_funcs->get_aa_flags( font, *aa_flags, antialias_fakes );
+
+            /* text without anti-aliasing is drawn with the embedded bitmaps of the font, if it has
+             * them, and their widths can be different from those of the outlines */
+            if (font->scalable && (!*aa_flags || *aa_flags == GGO_BITMAP) &&
+                NtGdiGetDeviceCaps( dc->hSelf, TECHNOLOGY ) == DT_RASDISPLAY)
+                physdev->width_format = GGO_BITMAP;
         }
         TRACE( "%p %s %d aa %x\n", hfont, debugstr_w(lf.lfFaceName), lf.lfHeight, *aa_flags );
         pthread_mutex_unlock( &font_lock );
