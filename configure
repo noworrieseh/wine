@@ -1506,6 +1506,7 @@ enable_stdole2_tlb
 enable_stdole32_tlb
 enable_sti
 enable_storage
+enable_storageusage
 enable_stress
 enable_strmdll
 enable_svrapi
@@ -22814,6 +22815,7 @@ wine_fn_config_makefile dlls/stdole32.tlb enable_stdole32_tlb
 wine_fn_config_makefile dlls/sti enable_sti
 wine_fn_config_makefile dlls/sti/tests enable_tests
 wine_fn_config_makefile dlls/storage.dll16 enable_storage
+wine_fn_config_makefile dlls/storageusage enable_storageusage
 wine_fn_config_makefile dlls/stress.dll16 enable_stress
 wine_fn_config_makefile dlls/strmdll enable_strmdll
 wine_fn_config_makefile dlls/svrapi enable_svrapi

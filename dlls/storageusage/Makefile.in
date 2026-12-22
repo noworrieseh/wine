@@ -1,0 +1,4 @@
+MODULE    = storageusage.dll
+
+SOURCES = \
+	main.c
