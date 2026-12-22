@@ -429,8 +429,19 @@ static unsigned int get_window_dpi( struct window *win )
 /* link a window at the right place in the siblings list */
 static int link_window( struct window *win, struct window *previous )
 {
+    struct window *shell = win->desktop->shell_window;
+    struct list *old_prev, *bottom = &win->parent->children;
     bool topmost = is_topmost( win );
-    struct list *old_prev;
+
+    /* the window of the shell with the desktop icons stays below all others, also when it is
+     * activated, and the bottom for the others is above it */
+    if (win == shell) previous = WINPTR_BOTTOM;
+    else if (shell && shell->is_linked && shell->parent == win->parent &&
+             (previous == WINPTR_BOTTOM || previous == shell))
+    {
+        previous = WINPTR_BOTTOM;
+        bottom = &shell->entry;
+    }
 
     if (previous == WINPTR_NOTOPMOST)
     {
@@ -444,7 +455,7 @@ static int link_window( struct window *win, struct window *previous )
 
     if (previous == WINPTR_BOTTOM)
     {
-        list_add_tail( &win->parent->children, &win->entry );
+        list_add_before( bottom, &win->entry );
         topmost = false;
     }
     else if (previous == WINPTR_TOPMOST)
