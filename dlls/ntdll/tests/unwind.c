@@ -2889,6 +2889,105 @@ static void test_virtual_unwind_arm64(void)
         call_virtual_unwind_arm64( code_mem, i, &tests[i] );
 }
 
+#ifdef __aarch64__
+/* blocks that were moved out of a function have entries chained to the function's one */
+static void test_chained_unwind_arm64(void)
+{
+    static const DWORD xdata[] =
+    {
+        8 | (1 << 20) | (1 << 21) | (1 << 27),  /* length, X, E, one code word */
+        0xe3e481e1,                             /* set_fp; save_fplr_x 16; end; nop */
+        0x200,                                  /* handler */
+        0x12345678,                             /* handler data */
+    };
+    static const DWORD func_offset = 1024, table_offset = 4096, xdata_offset = 8192;
+    static const struct { DWORD pc; int entry; } lookups[] =
+    {
+        { 1008, 0 }, { 1016, 0 }, { 1024, 1 }, { 1052, 1 }, { 1056, -1 }, { 3072, 2 }, { 3080, 2 },
+        { 3084, 3 }, { 3096, 3 }, { 3100, -1 },
+    };
+    static const DWORD pcs[] = { 1008, 1016, 1020, 3072, 3080 };
+    ARM64_RUNTIME_FUNCTION *table = (ARM64_RUNTIME_FUNCTION *)((char *)code_mem + table_offset);
+    ULONG_PTR base = (ULONG_PTR)code_mem, frame, ret_base;
+    ULONG64 fake_stack[32];
+    ARM64_NT_CONTEXT context;
+    PEXCEPTION_ROUTINE handler;
+    NTSTATUS status;
+    unsigned int i, full;
+    void *data;
+
+    if (!pRtlVirtualUnwind2)
+    {
+        win_skip( "RtlVirtualUnwind2 not supported\n" );
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(fake_stack); i++) fake_stack[i] = 0x1000 + i * 8;
+    memcpy( (char *)code_mem + xdata_offset, xdata, sizeof(xdata) );
+
+    for (full = 0; full < 2; full++)
+    {
+        winetest_push_context( full ? "full" : "packed" );
+        memset( table, 0, 4 * sizeof(*table) );
+        table[0].BeginAddress = 1008;
+        table[0].UnwindData = (table_offset + sizeof(*table)) | 3;
+        table[1].BeginAddress = func_offset;
+        if (full) table[1].UnwindData = xdata_offset;
+        else
+        {
+            table[1].Flag = 1;
+            table[1].FunctionLength = 8;
+            table[1].CR = 3;
+            table[1].FrameSize = 1;
+        }
+        table[2].BeginAddress = 3072;
+        table[2].UnwindData = table[0].UnwindData;
+        table[3].BeginAddress = 3084;
+        table[3].Flag = 1;
+        table[3].FunctionLength = 4;
+        table[3].CR = 3;
+        table[3].FrameSize = 1;
+
+        ok( pRtlAddFunctionTable( (RUNTIME_FUNCTION *)table, 4, base ), "RtlAddFunctionTable failed\n" );
+        for (i = 0; i < ARRAY_SIZE(lookups); i++)
+        {
+            void *func = pRtlLookupFunctionEntry( base + lookups[i].pc, &ret_base, NULL );
+            void *expect = lookups[i].entry == -1 ? NULL : table + lookups[i].entry;
+            ok( func == expect, "%lu: got %p, expected %p\n", lookups[i].pc, func, expect );
+        }
+        pRtlDeleteFunctionTable( (RUNTIME_FUNCTION *)table );
+
+        for (i = 0; i < ARRAY_SIZE(pcs); i++)
+        {
+            memset( &context, 0x55, sizeof(context) );
+            context.ContextFlags = CONTEXT_ARM64_FULL;
+            context.Sp = (ULONG_PTR)fake_stack;
+            context.Fp = (ULONG_PTR)&fake_stack[4];
+            context.Lr = ORIG_LR;
+            handler = NULL;
+            data = NULL;
+            status = pRtlVirtualUnwind2( UNW_FLAG_EHANDLER, base, base + pcs[i],
+                                         (RUNTIME_FUNCTION *)&table[pcs[i] < func_offset ? 0 : 2],
+                                         (CONTEXT *)&context, NULL, &data, &frame, NULL, NULL, NULL,
+                                         &handler, 0 );
+            ok( !status, "%lu: got %lx\n", pcs[i], status );
+            ok( context.Fp == fake_stack[4], "%lu: wrong fp %I64x\n", pcs[i], context.Fp );
+            ok( context.Lr == fake_stack[5], "%lu: wrong lr %I64x\n", pcs[i], context.Lr );
+            ok( context.Pc == fake_stack[5], "%lu: wrong pc %I64x\n", pcs[i], context.Pc );
+            ok( context.Sp == (ULONG_PTR)&fake_stack[6], "%lu: wrong sp %I64x / %p\n",
+                pcs[i], context.Sp, fake_stack );
+            if (full)
+            {
+                ok( (ULONG_PTR)handler == base + 0x200, "%lu: got handler %p\n", pcs[i], handler );
+                ok( data == (char *)code_mem + xdata_offset + 12, "%lu: got data %p\n", pcs[i], data );
+            }
+            else ok( !handler, "%lu: got handler %p\n", pcs[i], handler );
+        }
+        winetest_pop_context();
+    }
+}
+#endif  /* __aarch64__ */
+
 #undef UWOP_ALLOC_SMALL
 #undef UWOP_ALLOC_LARGE
 
@@ -4056,6 +4155,7 @@ START_TEST(unwind)
     test_virtual_unwind_arm();
 #elif defined(__aarch64__)
     test_virtual_unwind_arm64();
+    test_chained_unwind_arm64();
 #elif defined(__x86_64__)
     test_virtual_unwind_x86();
     test_virtual_unwind_arm64();

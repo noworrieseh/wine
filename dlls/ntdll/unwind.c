@@ -642,7 +642,7 @@ static void *unwind_packed_data( ULONG_PTR base, ULONG_PTR pc, ARM64_RUNTIME_FUN
     prologue_end = &prologue[ppos];
     epilogue_end = &epilogue[epos];
 
-    if (func->Flag == 1)
+    if (func->Flag == 1 && offset < func->FunctionLength)  /* a chained block is outside of the function */
     {
         if (offset < (prologue_end - prologue) || offset >= func->FunctionLength - (epilogue_end - epilogue))
         {
@@ -701,6 +701,9 @@ static void *unwind_full_data( ULONG_PTR base, ULONG_PTR pc, ARM64_RUNTIME_FUNCT
            info->FunctionLength, info->Version, info->ExceptionDataPresent, info->EpilogInHeader,
            epilogs, codes * 4 );
 
+    /* a chained block is outside of the function, it has no prolog or epilog */
+    if (offset >= info->FunctionLength) goto body;
+
     /* check for prolog */
     if (offset < codes * 4)
     {
@@ -741,6 +744,7 @@ static void *unwind_full_data( ULONG_PTR base, ULONG_PTR pc, ARM64_RUNTIME_FUNCT
         }
     }
 
+body:
     process_unwind_codes( data, end, context, ptrs, 0, final_pc_from_lr );
 
     /* get handler since we are inside the main code */
@@ -751,6 +755,22 @@ static void *unwind_full_data( ULONG_PTR base, ULONG_PTR pc, ARM64_RUNTIME_FUNCT
         return (char *)base + *handler_rva;
     }
     return NULL;
+}
+
+/* offset from the image base of the end of the function table entry at the given position */
+static ULONG_PTR get_function_end_arm64( ULONG_PTR base, const ARM64_RUNTIME_FUNCTION *func,
+                                         ULONG pos, ULONG count )
+{
+    switch (func[pos].Flag)
+    {
+    case 0:  /* full unwind data */
+        return func[pos].BeginAddress +
+            4 * ((IMAGE_ARM64_RUNTIME_FUNCTION_ENTRY_XDATA *)(base + func[pos].UnwindData))->FunctionLength;
+    case 3:  /* chained to its parent function's entry, the length isn't stored */
+        return pos + 1 < count ? func[pos + 1].BeginAddress : func[pos].BeginAddress + 4;
+    default:  /* packed unwind data */
+        return func[pos].BeginAddress + 4 * func[pos].FunctionLength;
+    }
 }
 
 static ARM64_RUNTIME_FUNCTION *find_function_info_arm64( ULONG_PTR pc, ULONG_PTR base,
@@ -766,9 +786,7 @@ static ARM64_RUNTIME_FUNCTION *find_function_info_arm64( ULONG_PTR pc, ULONG_PTR
 
         if (pc >= start)
         {
-            ULONG len = func[pos].Flag ? func[pos].FunctionLength :
-                ((IMAGE_ARM64_RUNTIME_FUNCTION_ENTRY_XDATA *)(base + func[pos].UnwindData))->FunctionLength;
-            if (pc < start + 4 * len) return func + pos;
+            if (pc < base + get_function_end_arm64( base, func, pos, count )) return func + pos;
             min = pos + 1;
         }
         else max = pos - 1;
@@ -815,6 +833,9 @@ NTSTATUS WINAPI RtlVirtualUnwind2( ULONG type, ULONG_PTR base, ULONG_PTR pc,
 
     __TRY
     {
+        /* blocks that the compiler moved out of a function are chained to its entry */
+        if (func->Flag == 3) func = (ARM64_RUNTIME_FUNCTION *)(base + (func->UnwindData & ~3));
+
         if (func->Flag)
             handler = unwind_packed_data( base, pc, func, context, ctx_ptr );
         else
@@ -969,10 +990,7 @@ BOOLEAN CDECL RtlAddFunctionTable( RUNTIME_FUNCTION *table, DWORD count, ULONG_P
 
     if (count)
     {
-        RUNTIME_FUNCTION *func = table + count - 1;
-        ULONG len = func->Flag ? func->FunctionLength :
-            ((IMAGE_ARM64_RUNTIME_FUNCTION_ENTRY_XDATA *)(base + func->UnwindData))->FunctionLength;
-        end += func->BeginAddress + 4 * len;
+        end += get_function_end_arm64( base, (ARM64_RUNTIME_FUNCTION *)table, count - 1, count );
     }
     return !RtlAddGrowableFunctionTable( &ret, table, count, 0, base, end );
 }
