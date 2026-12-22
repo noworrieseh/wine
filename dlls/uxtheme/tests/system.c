@@ -3085,6 +3085,85 @@ static void test_DrawThemeTextEx(void)
     DestroyWindow(hwnd);
 }
 
+struct color_preference
+{
+    COLORREF start, accent;
+};
+
+static void test_accent_colors(void)
+{
+    static const WCHAR key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent";
+    /* newer versions have other shades for all but grays */
+    static const struct
+    {
+        COLORREF accent;
+        COLORREF palette[8];
+        BOOL win10_only;
+    }
+    tests[] =
+    {
+#define C(rgb) RGB(0x##rgb >> 16, 0x##rgb >> 8 & 0xff, 0x##rgb & 0xff)
+        { C(808080), { C(808080), C(808080), C(808080), C(808080), C(7f7f7f), C(7f7f7f), C(7f7f7f), C(881798) } },
+        { C(707070), { C(7a7a7a), C(767676), C(737373), C(707070), C(6c6c6c), C(696969), C(656565), C(881798) } },
+        { C(c0c0c0), { C(eaeaea), C(d8d8d8), C(cccccc), C(bfbfbf), C(b2b2b2), C(a5a5a5), C(939393), C(881798) } },
+        { C(000030), { C(0000d6), C(0000b2), C(000099), C(00007f), C(000066), C(00004c), C(000028), C(881798) } },
+        { C(ff0000), { C(ff5656), C(ff3333), C(fe1919), C(ff0000), C(e50000), C(cc0000), C(a80000), C(881798) }, TRUE },
+        { C(123456), { C(256bb1), C(1e5993), C(1a4c7e), C(163f69), C(113354), C(0d263f), C(071421), C(881798) }, TRUE },
+#undef C
+    };
+    HRESULT (WINAPI *pGetUserColorPreference)(struct color_preference *, BOOL);
+    HRESULT (WINAPI *pSetUserColorPreference)(const struct color_preference *, BOOL);
+    HMODULE uxtheme = GetModuleHandleW(L"uxtheme.dll");
+    COLORREF palette[8], old_palette[8];
+    struct color_preference old, new;
+    unsigned int i, j, diff;
+    DWORD size, value;
+    BOOL win10 = TRUE, has_palette;
+    HRESULT hr;
+
+    pGetUserColorPreference = (void *)GetProcAddress(uxtheme, MAKEINTRESOURCEA(120));
+    pSetUserColorPreference = (void *)GetProcAddress(uxtheme, MAKEINTRESOURCEA(122));
+    size = sizeof(old_palette);
+    has_palette = !RegGetValueW(HKEY_CURRENT_USER, key, L"AccentPalette", RRF_RT_REG_BINARY, NULL, old_palette, &size);
+    if (!pGetUserColorPreference || !pSetUserColorPreference || FAILED(pGetUserColorPreference(&old, FALSE)))
+    {
+        win_skip("No accent colors.\n");
+        return;
+    }
+
+    /* the last one first, it tells the version */
+    for (i = ARRAY_SIZE(tests); i--;)
+    {
+        winetest_push_context("%06lx", tests[i].accent);
+        new.start = new.accent = 0xff000000 | tests[i].accent;
+        hr = pSetUserColorPreference(&new, TRUE);
+        ok(hr == S_OK, "Got hr %#lx.\n", hr);
+        size = sizeof(palette);
+        ok(!RegGetValueW(HKEY_CURRENT_USER, key, L"AccentPalette", RRF_RT_REG_BINARY, NULL, palette, &size) &&
+                size == sizeof(palette), "Got size %lu.\n", size);
+        for (j = diff = 0; j < ARRAY_SIZE(palette); j++)
+        {
+            diff = max(diff, abs(GetRValue(palette[j]) - GetRValue(tests[i].palette[j])));
+            diff = max(diff, abs(GetGValue(palette[j]) - GetGValue(tests[i].palette[j])));
+            diff = max(diff, abs(GetBValue(palette[j]) - GetBValue(tests[i].palette[j])));
+        }
+        if (i == ARRAY_SIZE(tests) - 1) win10 = diff <= 1;
+        ok(diff <= 1 || broken(tests[i].win10_only && !win10), "Got a difference of %u.\n", diff);
+        size = sizeof(value);
+        ok(!RegGetValueW(HKEY_CURRENT_USER, key, L"AccentColorMenu", RRF_RT_REG_DWORD, NULL, &value, &size) &&
+                value == new.accent, "Got %#lx.\n", value);
+        size = sizeof(value);
+        ok(!RegGetValueW(HKEY_CURRENT_USER, key, L"StartColorMenu", RRF_RT_REG_DWORD, NULL, &value, &size) &&
+                (value & 0xffffff) == (palette[4] & 0xffffff), "Got %#lx.\n", value);
+        winetest_pop_context();
+    }
+
+    hr = pSetUserColorPreference(&old, TRUE);
+    ok(hr == S_OK, "Got hr %#lx.\n", hr);
+    if (has_palette)
+        RegSetKeyValueW(HKEY_CURRENT_USER, key, L"AccentPalette", REG_BINARY, old_palette, sizeof(old_palette));
+}
+
 START_TEST(system)
 {
     ULONG_PTR ctx_cookie;
@@ -3127,4 +3206,5 @@ START_TEST(system)
 
     /* Test EnableTheming() in the end because it may disable theming */
     test_EnableTheming();
+    test_accent_colors();
 }

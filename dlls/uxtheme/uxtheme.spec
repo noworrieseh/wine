@@ -32,10 +32,10 @@
 34 stdcall -noname ThemeHooksInstall()
 35 stdcall -noname ThemeHooksRemove()
 36 stub -noname RefreshThemeForTS
-43 stub -noname ClassicGetSystemMetrics
-44 stub -noname ClassicSystemParametersInfoA
-45 stub -noname ClassicSystemParametersInfoW
-46 stub -noname ClassicAdjustWindowRectEx
+43 stdcall -noname ClassicGetSystemMetrics(long)
+44 stdcall -noname ClassicSystemParametersInfoA(long long ptr long)
+45 stdcall -noname ClassicSystemParametersInfoW(long long ptr long)
+46 stdcall -noname ClassicAdjustWindowRectEx(ptr long long long)
 47 stdcall DrawThemeBackgroundEx(ptr ptr long long ptr ptr)
 48 stub -noname GetThemeParseErrorInfo
 49 stdcall -noname OpenNcThemeData(ptr wstr)
@@ -43,6 +43,9 @@
 61 stdcall OpenThemeDataEx(ptr wstr long)
 62 stub -noname ServerClearStockObjects
 63 stub -noname MarkSelection
+65 stdcall -noname SetSystemVisualStyle(wstr wstr wstr long)
+69 stdcall -noname EnumThemeProperties(ptr)
+73 stdcall -noname IsThemeActiveByPolicy()
 86 stdcall -noname IsValidShakeWindow(ptr)
 95 stdcall GetImmersiveColorFromColorSetEx(long long long long)
 96 stdcall -noname GetImmersiveColorTypeFromName(wstr)

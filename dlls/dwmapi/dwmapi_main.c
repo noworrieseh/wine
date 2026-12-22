@@ -380,6 +380,9 @@ struct colorization_params
     BOOL opaque;
 };
 
+/* uxtheme, not in a header */
+HRESULT WINAPI GetDefaultColorPreference(COLORREF preference[2]);
+
 static const WCHAR dwm_key[] = L"Software\\Microsoft\\Windows\\DWM";
 
 /* where the user's colors are stored, in the order of the structure */
@@ -394,12 +397,19 @@ static const WCHAR * const colorization_values[] =
  */
 HRESULT WINAPI DwmpGetColorizationParameters(struct colorization_params *params)
 {
-    static const struct colorization_params defaults = { 0xc40078d7, 0xc40078d7, 8, 43, 49, 0, FALSE };
+    static const struct colorization_params defaults = { 0, 0, 8, 43, 49, 0, FALSE };
+    COLORREF default_colors[2]; /* for Start and the accent color */
     unsigned int i;
 
     TRACE("(%p)\n", params);
 
     *params = defaults;
+    if (RegGetValueW(HKEY_CURRENT_USER, dwm_key, L"ColorizationColor", RRF_RT_REG_DWORD, NULL, NULL, NULL) &&
+        SUCCEEDED(GetDefaultColorPreference(default_colors)))
+    {
+        params->color = params->afterglow = 0xc4000000 | GetRValue(default_colors[1]) << 16 |
+                                            GetGValue(default_colors[1]) << 8 | GetBValue(default_colors[1]);
+    }
     for (i = 0; i < ARRAY_SIZE(colorization_values); i++)
     {
         DWORD value, size = sizeof(value);

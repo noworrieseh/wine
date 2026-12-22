@@ -1,5 +1,6 @@
 MODULE    = dwmapi.dll
 IMPORTS   = user32 advapi32
+DELAYIMPORTS = uxtheme
 IMPORTLIB = dwmapi
 
 VER_FILEDESCRIPTION_STR = "Desktop Window Manager API"

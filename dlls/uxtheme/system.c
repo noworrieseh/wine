@@ -18,6 +18,7 @@
  * Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA 02110-1301, USA
  */
 
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 
@@ -977,6 +978,89 @@ HRESULT WINAPI ApplyTheme(HTHEMEFILE hThemeFile, char *unknown, HWND hWnd)
 }
 
 /**********************************************************************
+ *      ClassicGetSystemMetrics                            (UXTHEME.43)
+ *
+ * The Classic functions bypass the theme hooks of old Windows versions,
+ * which Wine doesn't have.
+ */
+int WINAPI ClassicGetSystemMetrics(int metric)
+{
+    return GetSystemMetrics(metric);
+}
+
+/**********************************************************************
+ *      ClassicSystemParametersInfoA                       (UXTHEME.44)
+ */
+BOOL WINAPI ClassicSystemParametersInfoA(UINT action, UINT param, void *value, UINT flags)
+{
+    return SystemParametersInfoA(action, param, value, flags);
+}
+
+/**********************************************************************
+ *      ClassicSystemParametersInfoW                       (UXTHEME.45)
+ */
+BOOL WINAPI ClassicSystemParametersInfoW(UINT action, UINT param, void *value, UINT flags)
+{
+    return SystemParametersInfoW(action, param, value, flags);
+}
+
+/**********************************************************************
+ *      ClassicAdjustWindowRectEx                          (UXTHEME.46)
+ */
+BOOL WINAPI ClassicAdjustWindowRectEx(RECT *rect, DWORD style, BOOL menu, DWORD ex_style)
+{
+    return AdjustWindowRectEx(rect, style, menu, ex_style);
+}
+
+/**********************************************************************
+ *      SetSystemVisualStyle                               (UXTHEME.65)
+ *
+ * Makes a theme file the active theme.
+ */
+HRESULT WINAPI SetSystemVisualStyle(const WCHAR *file, const WCHAR *color, const WCHAR *size, DWORD flags)
+{
+    WCHAR path[MAX_PATH];
+    HTHEMEFILE theme;
+    HRESULT hr;
+
+    TRACE("%s %s %s %#lx\n", debugstr_w(file), debugstr_w(color), debugstr_w(size), flags);
+
+    if (!file || !*file)
+    {
+        if (!bThemeActive) return S_OK;
+        return ApplyTheme(NULL, NULL, NULL);
+    }
+    if (!GetFullPathNameW(file, ARRAY_SIZE(path), path, NULL)) return HRESULT_FROM_WIN32(GetLastError());
+    /* Wine's theme has other color names, so the file alone tells if it is the active one */
+    if (bThemeActive && !wcsicmp(path, szCurrentTheme)) return S_OK;
+
+    hr = OpenThemeFile(path, color && *color ? color : NULL, size && *size ? size : NULL, &theme, 0);
+    if (hr == E_PROP_ID_UNSUPPORTED) hr = OpenThemeFile(path, NULL, NULL, &theme, 0);
+    if (FAILED(hr)) return hr;
+    hr = ApplyTheme(theme, NULL, NULL);
+    CloseThemeFile(theme);
+    return hr;
+}
+
+/**********************************************************************
+ *      EnumThemeProperties                                (UXTHEME.69)
+ */
+HRESULT WINAPI EnumThemeProperties(void *params)
+{
+    FIXME("%p: stub\n", params);
+    return E_NOTIMPL;
+}
+
+/**********************************************************************
+ *      IsThemeActiveByPolicy                              (UXTHEME.73)
+ */
+BOOL WINAPI IsThemeActiveByPolicy(void)
+{
+    TRACE("\n");
+    return FALSE;
+}
+
+/**********************************************************************
  *      GetThemeDefaults                                   (UXTHEME.7)
  *
  * Get the default color & size for a theme
@@ -1386,11 +1470,93 @@ BOOL is_dark_theme_wanted(HWND hwnd)
 /* a few of the more than 1200 color types */
 enum immersive_color_type
 {
+    IMCLR_SystemAccentLight3              = 1,
+    IMCLR_SystemAccent                    = 4,
+    IMCLR_SystemAccentDark3               = 7,
     IMCLR_ApplicationBackground           = 210,
     IMCLR_ApplicationBackgroundLightTheme = 211,
     IMCLR_ApplicationBackgroundDarkTheme  = 212,
     IMCLR_ControlTransparent              = 574,
 };
+
+static const WCHAR accent_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Accent";
+
+static double hue_to_channel(double low, double high, double hue)
+{
+    if (hue < 0) hue += 1;
+    if (hue >= 1) hue -= 1;
+    if (hue < 1.0 / 6) return low + (high - low) * hue * 6;
+    if (hue < 0.5) return high;
+    if (hue < 2.0 / 3) return low + (high - low) * (2.0 / 3 - hue) * 6;
+    return low;
+}
+
+/* Windows 10 changes the lightness in fixed steps, for grays the less the closer they are to the middle.
+ * This is measured: grays, reds, greens and dark colors are the same within 1. Lighter shades of blue and
+ * violet, and those of some mixed colors, are less or more saturated in Windows. */
+static void calculate_palette(COLORREF accent, COLORREF palette[ACCENT_PALETTE_SIZE])
+{
+    static const double steps[] = { 0.17, 0.1, 0.05, 0, -0.05, -0.1, -0.17 };
+    double r = GetRValue(accent) / 255.0, g = GetGValue(accent) / 255.0, b = GetBValue(accent) / 255.0;
+    double high = max(r, max(g, b)), low = min(r, min(g, b)), range = high - low, lightness = (high + low) / 2;
+    double hue = 0, saturation = 0, scale = 1;
+    unsigned int i;
+
+    if (range)
+    {
+        saturation = range / (lightness <= 0.5 ? high + low : 2 - high - low);
+        if (r == high) hue = (g - b) / range / 6;
+        else if (g == high) hue = (2 + (b - r) / range) / 6;
+        else hue = (4 + (r - g) / range) / 6;
+        if (hue < 0) hue += 1;
+    }
+    lightness = min(0.75, max(0.25, lightness));
+    if (!range) scale = 4 * fabs(lightness - 0.5);
+
+    for (i = 0; i < ARRAY_SIZE(steps); i++)
+    {
+        double l = lightness + steps[i] * scale, top, bottom;
+
+        top = l <= 0.5 ? l * (1 + saturation) : l + saturation - l * saturation;
+        bottom = 2 * l - top;
+        palette[i] = 0xff000000 | RGB((BYTE)(hue_to_channel(bottom, top, hue + 1.0 / 3) * 255),
+                                      (BYTE)(hue_to_channel(bottom, top, hue) * 255),
+                                      (BYTE)(hue_to_channel(bottom, top, hue - 1.0 / 3) * 255));
+    }
+    palette[ACCENT_PALETTE_SIZE - 1] = 0xff000000 | RGB(0x88, 0x17, 0x98); /* not a shade */
+}
+
+/* the user's accent color with its shades, from the lightest to the darkest */
+static void get_accent_palette(COLORREF palette[ACCENT_PALETTE_SIZE])
+{
+    /* the same as in windows.ui */
+    static const COLORREF defaults[ACCENT_PALETTE_SIZE] =
+    {
+        RGB(0xa6, 0xd8, 0xff), RGB(0x76, 0xb9, 0xed), RGB(0x42, 0x9c, 0xe3), DEFAULT_ACCENT_COLOR,
+        RGB(0x00, 0x5a, 0x9e), RGB(0x00, 0x42, 0x75), RGB(0x00, 0x26, 0x42), RGB(0x88, 0x17, 0x98),
+    };
+    DWORD size = ACCENT_PALETTE_SIZE * sizeof(*palette);
+
+    /* the last color can be missing */
+    memcpy(palette, defaults, sizeof(defaults));
+    if (RegGetValueW(HKEY_CURRENT_USER, accent_key, L"AccentPalette", RRF_RT_REG_BINARY, NULL, palette, &size) ||
+        size < (ACCENT_PALETTE_SIZE - 1) * sizeof(*palette))
+        memcpy(palette, defaults, sizeof(defaults));
+}
+
+static LONG set_accent_color(COLORREF color)
+{
+    COLORREF palette[ACCENT_PALETTE_SIZE], start;
+    LSTATUS status;
+
+    color |= 0xff000000;
+    calculate_palette(color, palette);
+    start = palette[ACCENT_BASE + 1] | 0xff000000;
+    status = RegSetKeyValueW(HKEY_CURRENT_USER, accent_key, L"AccentPalette", REG_BINARY, palette, sizeof(palette));
+    if (!status) status = RegSetKeyValueW(HKEY_CURRENT_USER, accent_key, L"AccentColorMenu", REG_DWORD, &color, sizeof(color));
+    if (!status) status = RegSetKeyValueW(HKEY_CURRENT_USER, accent_key, L"StartColorMenu", REG_DWORD, &start, sizeof(start));
+    return status;
+}
 
 /**********************************************************************
  *      GetImmersiveColorFromColorSetEx                    (UXTHEME.95)
@@ -1402,6 +1568,14 @@ enum immersive_color_type
 DWORD WINAPI GetImmersiveColorFromColorSetEx(UINT color_set, UINT color_type,
                                              BOOL ignore_high_contrast, UINT high_contrast_cache_mode)
 {
+    COLORREF accents[ACCENT_PALETTE_SIZE];
+
+    if (color_type >= IMCLR_SystemAccentLight3 && color_type <= IMCLR_SystemAccentDark3)
+    {
+        get_accent_palette(accents);
+        return 0xff000000 | accents[color_type - IMCLR_SystemAccentLight3];
+    }
+
     switch (color_type)
     {
     case IMCLR_ApplicationBackground:
@@ -1529,7 +1703,24 @@ struct immersive_color_preference
     COLORREF accent;
 };
 
-static const struct immersive_color_preference default_color_preference = { 0xffd77800, 0xffd77800 };
+/* dwmapi, not in a header */
+struct colorization_params
+{
+    DWORD color;
+    DWORD afterglow;
+    DWORD color_balance;
+    DWORD afterglow_balance;
+    DWORD blur_balance;
+    DWORD glass_attribute;
+    BOOL opaque;
+};
+HRESULT WINAPI DwmpGetColorizationParameters(struct colorization_params *params);
+HRESULT WINAPI DwmpSetColorizationParameters(const struct colorization_params *params, DWORD unknown);
+
+static const struct immersive_color_preference default_color_preference =
+{
+    0xff000000 | DEFAULT_ACCENT_COLOR, 0xff000000 | DEFAULT_ACCENT_COLOR
+};
 
 /**********************************************************************
  *      GetIsImmersiveColorUsingHighContrast               (UXTHEME.106)
@@ -1557,8 +1748,11 @@ HRESULT WINAPI GetDefaultColorPreference(struct immersive_color_preference *pref
  */
 HRESULT WINAPI GetUserColorPreference(struct immersive_color_preference *preference, BOOLEAN refresh)
 {
+    COLORREF accents[ACCENT_PALETTE_SIZE];
+
     TRACE("%p %d\n", preference, refresh);
-    *preference = default_color_preference;
+    get_accent_palette(accents);
+    preference->start = preference->accent = 0xff000000 | accents[ACCENT_BASE];
     return S_OK;
 }
 
@@ -1577,7 +1771,28 @@ COLORREF WINAPI GetColorFromPreference(const struct immersive_color_preference *
  */
 HRESULT WINAPI SetUserColorPreference(const struct immersive_color_preference *preference, BOOLEAN force)
 {
-    FIXME("%p %d: stub\n", preference, force);
+    static const WCHAR dwm_key[] = L"Software\\Microsoft\\Windows\\DWM";
+    COLORREF old[ACCENT_PALETTE_SIZE], color = preference->accent | 0xff000000;
+    struct colorization_params params;
+    LSTATUS status;
+
+    TRACE("%p %d\n", preference, force);
+
+    get_accent_palette(old);
+    if (!force && (old[ACCENT_BASE] | 0xff000000) == color) return S_OK;
+
+    if ((status = set_accent_color(color))) return HRESULT_FROM_WIN32(status);
+
+    /* the compositor's copy, for title bars and the line around windows */
+    RegSetKeyValueW(HKEY_CURRENT_USER, dwm_key, L"AccentColor", REG_DWORD, &color, sizeof(color));
+    if (SUCCEEDED(DwmpGetColorizationParameters(&params)))
+    {
+        params.color = params.afterglow = 0xc4000000 | GetRValue(color) << 16 | GetGValue(color) << 8 | GetBValue(color);
+        params.color_balance = 89;
+        DwmpSetColorizationParameters(&params, 0);
+    }
+
+    SendNotifyMessageW(HWND_BROADCAST, WM_SETTINGCHANGE, 0, (LPARAM)L"ImmersiveColorSet");
     return S_OK;
 }
 

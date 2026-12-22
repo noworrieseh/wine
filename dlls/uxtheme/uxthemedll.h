@@ -125,4 +125,9 @@ LRESULT WINAPI UXTHEME_ScrollbarWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 
 BOOL is_dark_theme_wanted(HWND hwnd);
 
+/* the user's accent color */
+#define ACCENT_PALETTE_SIZE  8 /* three lighter shades, the accent color, three darker shades, a contrasting color */
+#define ACCENT_BASE          3
+#define DEFAULT_ACCENT_COLOR RGB(0x00, 0x78, 0xd7) /* of Windows 10. dwmapi asks for it, too */
+
 #endif /* __WINE_UXTHEMEDLL_H */
