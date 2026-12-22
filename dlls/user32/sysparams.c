@@ -211,8 +211,13 @@ void SYSPARAMS_Init(void)
     }
 }
 
+/* undocumented message to the shell window */
+#define WM_SHELLNOTIFY               0x0034
+#define SHELLNOTIFY_WALLPAPERCHANGED 4
+
 static BOOL update_desktop_wallpaper(void)
 {
+    HWND shell;
     DWORD pid;
 
     if (GetWindowThreadProcessId( GetDesktopWindow(), &pid ) && pid == GetCurrentProcessId())
@@ -226,6 +231,13 @@ static BOOL update_desktop_wallpaper(void)
         }
     }
     else SendMessageW( GetDesktopWindow(), WM_SETTINGCHANGE, SPI_SETDESKWALLPAPER, 0 );
+
+    /* Windows also tells the shell window; the Windows 10 shell draws the wallpaper
+     * itself, and loads the picture only when it gets this message. While starting it
+     * sets the wallpaper from the shell window's own thread and then paints: don't queue
+     * the message, or it renders, and caches on disk, a desktop without the picture. */
+    if ((shell = GetShellWindow()))
+        SendNotifyMessageW( shell, WM_SHELLNOTIFY, SHELLNOTIFY_WALLPAPERCHANGED, 0 );
     return TRUE;
 }
 
