@@ -43,6 +43,7 @@ static UINT win_count;
 static UINT win_max;
 static struct window_info *windows;
 static DWORD desktop_pid;
+static DWORD shell_pid;
 
 /* store a new window; callback for EnumWindows */
 static BOOL CALLBACK enum_proc( HWND hwnd, LPARAM lp )
@@ -66,7 +67,11 @@ static int __cdecl cmp_window( const void *ptr1, const void *ptr2 )
 {
     const struct window_info *info1 = ptr1;
     const struct window_info *info2 = ptr2;
-    int ret = info1->pid - info2->pid;
+    int ret;
+
+    /* the shell comes last: when a program refuses, the user still needs it */
+    ret = (info1->pid == shell_pid) - (info2->pid == shell_pid);
+    if (!ret) ret = info1->pid - info2->pid;
     if (!ret) ret = info1->tid - info2->tid;
     return ret;
 }
@@ -79,6 +84,8 @@ static BOOL get_all_windows(void)
     windows = malloc( win_max * sizeof(windows[0]) );
     if (!windows) return FALSE;
     if (!EnumWindows( enum_proc, 0 )) return FALSE;
+    shell_pid = 0;
+    GetWindowThreadProcessId( GetShellWindow(), &shell_pid );
     /* sort windows by processes */
     qsort( windows, win_count, sizeof(windows[0]), cmp_window );
     return TRUE;
