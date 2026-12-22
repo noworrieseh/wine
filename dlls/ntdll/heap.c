@@ -2288,6 +2288,18 @@ ULONG WINAPI RtlCompactHeap( HANDLE handle, ULONG flags )
 
 
 /***********************************************************************
+ *           RtlFlushHeaps   (NTDLL.@)
+ *
+ * Return the memory cached by the process heaps; the shell does this when idle.
+ */
+NTSTATUS WINAPI RtlFlushHeaps(void)
+{
+    TRACE( "\n" );
+    return STATUS_SUCCESS;
+}
+
+
+/***********************************************************************
  *           RtlLockHeap   (NTDLL.@)
  *
  * Lock a Heap.

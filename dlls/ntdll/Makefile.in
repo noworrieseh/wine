@@ -37,6 +37,7 @@ SOURCES = \
 	rtlbitmap.c \
 	rtlstr.c \
 	sec.c \
+	shell.c \
 	signal_arm.c \
 	signal_arm64.c \
 	signal_arm64ec.c \

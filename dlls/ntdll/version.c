@@ -633,6 +633,24 @@ BOOLEAN WINAPI RtlGetNtProductType( LPDWORD type )
     return TRUE;
 }
 
+/***********************************************************************
+ *  RtlGetNtSystemRoot   (NTDLL.@)
+ */
+WCHAR * WINAPI RtlGetNtSystemRoot(void)
+{
+    return user_shared_data->NtSystemRoot;
+}
+
+/***********************************************************************
+ *  RtlIsMultiUsersInSessionSku   (NTDLL.@)
+ *
+ * Several users share one session on some Windows editions, such as Xbox or HoloLens.
+ */
+BOOLEAN WINAPI RtlIsMultiUsersInSessionSku(void)
+{
+    return FALSE;
+}
+
 static inline UCHAR version_update_condition(UCHAR *last_condition, UCHAR condition)
 {
     switch (*last_condition)
@@ -790,4 +808,28 @@ ULONGLONG WINAPI VerSetConditionMask( ULONGLONG condition_mask, DWORD type_mask,
     else if (type_mask & VER_MAJORVERSION) condition_mask |= condition << 1*3;
     else if (type_mask & VER_MINORVERSION) condition_mask |= condition << 0*3;
     return condition_mask;
+}
+
+
+/***********************************************************************
+ *  SbSelectProcedure   (NTDLL.@)
+ *
+ * Select the implementation of a function that matches the Windows version the program was
+ * made for. The callers do without the function when there is none.
+ */
+void * WINAPI SbSelectProcedure( ULONG magic, ULONG unknown, void *module_table, ULONG scenario )
+{
+    FIXME( "%#lx %lu %p %lu: stub\n", magic, unknown, module_table, scenario );
+    return NULL;
+}
+
+
+/***********************************************************************
+ *  ShipAssert   (NTDLL.@)
+ *
+ * Report a condition that a system module doesn't expect. The caller goes on afterwards.
+ */
+void WINAPI ShipAssert( ULONG location, ULONG data )
+{
+    WARN( "%#lx data %#lx\n", location, data );
 }

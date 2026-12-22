@@ -255,6 +255,128 @@ BOOL WINAPI WinSqmIsOptedIn(void)
     return FALSE;
 }
 
+/*********************************************************************
+ *                  WinSqmIsOptedInEx   (NTDLL.@)
+ */
+BOOLEAN WINAPI WinSqmIsOptedInEx(ULONG unknown)
+{
+    TRACE("(0x%lx): not opted in\n", unknown);
+    return FALSE;
+}
+
+/*********************************************************************
+ *                  WinSqmIsSessionDisabled   (NTDLL.@)
+ */
+BOOL WINAPI WinSqmIsSessionDisabled(HANDLE session)
+{
+    TRACE("(%p): disabled\n", session);
+    return TRUE;
+}
+
+/*********************************************************************
+ *                  WinSqmAddToStream   (NTDLL.@)
+ */
+void WINAPI WinSqmAddToStream(HANDLE session, ULONG datapoint_id, ULONG count, void *entries)
+{
+    TRACE("(%p, %lu, %lu, %p): ignored\n", session, datapoint_id, count, entries);
+}
+
+/*********************************************************************
+ *                  WinSqmAddToStreamEx   (NTDLL.@)
+ */
+void WINAPI WinSqmAddToStreamEx(HANDLE session, ULONG datapoint_id, ULONG count, void *entries, ULONG flags)
+{
+    TRACE("(%p, %lu, %lu, %p, 0x%lx): ignored\n", session, datapoint_id, count, entries, flags);
+}
+
+/*********************************************************************
+ *                  RtlQueryThreadPlaceholderCompatibilityMode   (NTDLL.@)
+ */
+CHAR WINAPI RtlQueryThreadPlaceholderCompatibilityMode(void)
+{
+    return NtCurrentTeb()->PlaceholderCompatibilityMode;
+}
+
+/*********************************************************************
+ *                  RtlSetThreadPlaceholderCompatibilityMode   (NTDLL.@)
+ *
+ * Returns the previous mode, or -1 for an invalid one.
+ */
+CHAR WINAPI RtlSetThreadPlaceholderCompatibilityMode( CHAR mode )
+{
+    CHAR prev = NtCurrentTeb()->PlaceholderCompatibilityMode;
+
+    TRACE( "(%d)\n", mode );
+
+    if (mode < 0 || mode > 2) return -1;  /* PHCM_APPLICATION_DEFAULT .. PHCM_EXPOSE_PLACEHOLDERS */
+    NtCurrentTeb()->PlaceholderCompatibilityMode = mode;
+    return prev;
+}
+
+/*********************************************************************
+ *                  RtlIsCloudFilesPlaceholder   (NTDLL.@)
+ */
+BOOLEAN WINAPI RtlIsCloudFilesPlaceholder( ULONG attributes, ULONG reparse_tag )
+{
+    return (attributes & FILE_ATTRIBUTE_REPARSE_POINT) &&
+           (reparse_tag & ~IO_REPARSE_TAG_CLOUD_MASK) == IO_REPARSE_TAG_CLOUD;
+}
+
+/*********************************************************************
+ *                  RtlIsPartialPlaceholder   (NTDLL.@)
+ *
+ * A placeholder whose data is not all on disk.
+ */
+BOOLEAN WINAPI RtlIsPartialPlaceholder( ULONG attributes, ULONG reparse_tag )
+{
+    static const ULONG not_local = FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_OPEN |
+                                   FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+
+    /* files in a cloud of the Unix side have the attribute, but no reparse tag */
+    if (attributes & FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS) return TRUE;
+    return RtlIsCloudFilesPlaceholder( attributes, reparse_tag ) && (attributes & not_local);
+}
+
+/*********************************************************************
+ *                  RtlQueryResourcePolicy   (NTDLL.@)
+ *
+ * Wine applies no resource management policies: report them all as zero.
+ */
+NTSTATUS WINAPI RtlQueryResourcePolicy( ULONG policy, ULONG flags, void *buffer, SIZE_T size )
+{
+    TRACE( "(%lu, %#lx, %p, %Iu)\n", policy, flags, buffer, size );
+
+    if (!buffer || flags) return STATUS_INVALID_PARAMETER;
+    if (!policy && size != sizeof(ULONG)) return STATUS_INVALID_PARAMETER;
+    memset( buffer, 0, size );
+    return STATUS_SUCCESS;
+}
+
+/*********************************************************************
+ *                  RtlQueryPackageClaims   (NTDLL.@)
+ *
+ * Wine processes never run inside an app package.
+ */
+NTSTATUS WINAPI RtlQueryPackageClaims(HANDLE token, WCHAR *full_name, SIZE_T *full_name_size,
+                                      WCHAR *app_id, SIZE_T *app_id_size, GUID *dynamic_id,
+                                      void *claims, ULONG64 *attributes)
+{
+    TRACE("(%p, %p, %p, %p, %p, %p, %p, %p): not packaged\n", token, full_name, full_name_size,
+          app_id, app_id_size, dynamic_id, claims, attributes);
+    return STATUS_NOT_FOUND;
+}
+
+/*********************************************************************
+ *                  RtlIsStateSeparationEnabled   (NTDLL.@)
+ *
+ * State separation is only used by Windows Core editions.
+ */
+BOOLEAN WINAPI RtlIsStateSeparationEnabled(void)
+{
+    TRACE("()\n");
+    return FALSE;
+}
+
 /******************************************************************************
  *                  WinSqmStartSession   (NTDLL.@)
  */
@@ -511,4 +633,65 @@ ULONG WINAPIV EtwTraceMessage( TRACEHANDLE handle, ULONG flags, LPGUID guid, /*U
     ret = EtwTraceMessageVa( handle, flags, guid, number, valist );
     va_end( valist );
     return ret;
+}
+
+/******************************************************************************
+ *                  RtlRunEncodeUnicodeString   (NTDLL.@)
+ *
+ * Obfuscates a string in place with a running XOR seeded by *seed.
+ */
+void WINAPI RtlRunEncodeUnicodeString( UCHAR *seed, UNICODE_STRING *str )
+{
+    UCHAR *ptr = (UCHAR *)str->Buffer;
+    USHORT i;
+
+    if (!*seed)
+    {
+        LARGE_INTEGER now;
+        NtQuerySystemTime( &now );
+        *seed = (UCHAR)(now.u.LowPart >> 8);
+        if (!*seed) *seed = 0xa5;
+    }
+    if (!str->Length) return;
+    ptr[0] ^= *seed ^ 0x43;
+    for (i = 1; i < str->Length; i++) ptr[i] ^= ptr[i - 1] ^ *seed;
+}
+
+/******************************************************************************
+ *                  RtlRunDecodeUnicodeString   (NTDLL.@)
+ */
+void WINAPI RtlRunDecodeUnicodeString( UCHAR seed, UNICODE_STRING *str )
+{
+    UCHAR *ptr = (UCHAR *)str->Buffer;
+    USHORT i;
+
+    if (!str->Length) return;
+    for (i = str->Length - 1; i > 0; i--) ptr[i] ^= ptr[i - 1] ^ seed;
+    ptr[0] ^= seed ^ 0x43;
+}
+
+/******************************************************************************
+ *                  RtlGetPersistedStateLocation   (NTDLL.@)
+ *
+ * Wine has no redirected state locations: the default path, with environment
+ * variables expanded, is the location.
+ */
+NTSTATUS WINAPI RtlGetPersistedStateLocation( const WCHAR *source, const WCHAR *custom, const WCHAR *def,
+                                              DWORD type, WCHAR *path, ULONG size, ULONG *needed )
+{
+    UNICODE_STRING src, dst;
+    ULONG len = 0;
+    NTSTATUS status;
+
+    TRACE( "%s, %s, %s, %lu, %p, %lu, %p\n", debugstr_w(source), debugstr_w(custom), debugstr_w(def),
+           type, path, size, needed );
+
+    if (!def) return STATUS_INVALID_PARAMETER;
+    RtlInitUnicodeString( &src, def );
+    dst.Buffer = path;
+    dst.Length = 0;
+    dst.MaximumLength = path ? min( size, 0x7fff ) * sizeof(WCHAR) : 0;
+    status = RtlExpandEnvironmentStrings_U( NULL, &src, &dst, &len );
+    if (needed) *needed = len / sizeof(WCHAR);
+    return status;
 }

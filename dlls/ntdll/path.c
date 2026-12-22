@@ -1061,3 +1061,23 @@ NTSTATUS WINAPI RtlSetCurrentDirectory_U(const UNICODE_STRING* dir)
     if (old_handle) NtClose( old_handle );
     return nts;
 }
+
+
+/***********************************************************************
+ *           RtlAreLongPathsEnabled (NTDLL.@)
+ */
+BOOLEAN WINAPI RtlAreLongPathsEnabled(void)
+{
+    return NtCurrentTeb()->Peb->IsLongPathAwareProcess;
+}
+
+
+/***********************************************************************
+ *           RtlIsNonEmptyDirectoryReparsePointAllowed (NTDLL.@)
+ *
+ * Whether directories with this reparse tag may contain files.
+ */
+BOOLEAN WINAPI RtlIsNonEmptyDirectoryReparsePointAllowed( ULONG tag )
+{
+    return !!(tag & 0x10000000);  /* IsReparseTagDirectory */
+}

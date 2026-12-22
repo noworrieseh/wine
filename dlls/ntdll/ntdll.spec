@@ -49,6 +49,7 @@
 @ stdcall DbgUiStopDebugging(long)
 @ stdcall DbgUiWaitStateChange(ptr ptr)
 @ stdcall DbgUserBreakPoint()
+@ stdcall EtwCheckCoverage(str)
 @ stdcall EtwEventActivityIdControl(long ptr)
 @ stdcall EtwEventEnabled(int64 ptr)
 @ stdcall EtwEventProviderEnabled(int64 long int64)
@@ -111,6 +112,7 @@
 @ stdcall LdrQueryProcessModuleInformation(ptr long ptr)
 @ stdcall LdrRegisterDllNotification(long ptr ptr ptr)
 @ stdcall LdrRemoveDllDirectory(ptr)
+@ stdcall LdrResSearchResource(ptr ptr long long ptr ptr ptr ptr)
 @ stdcall LdrResolveDelayLoadedAPI(ptr ptr ptr ptr ptr long)
 @ stub LdrSetAppCompatDllRedirectionCallback
 @ stdcall LdrSetDefaultDllDirectories(long)
@@ -175,6 +177,7 @@
 @ stdcall -syscall NtCommitTransaction(long long)
 # @ stub NtCompactKeys
 @ stdcall -syscall NtCompareObjects(ptr ptr)
+@ stdcall NtCompareSigningLevels(long long)
 @ stdcall -syscall NtCompareTokens(ptr ptr ptr)
 @ stdcall -syscall NtCompleteConnectPort(ptr)
 # @ stub NtCompressKey
@@ -244,6 +247,7 @@
 # @ stub NtFreeUserPhysicalPages
 @ stdcall -syscall=0x001e NtFreeVirtualMemory(long ptr ptr long)
 @ stdcall -syscall=0x0039 NtFsControlFile(long long ptr ptr ptr long ptr long ptr long)
+@ stdcall NtGetCachedSigningLevel(ptr ptr ptr ptr ptr ptr)
 @ stdcall -norelay -syscall NtGetContextThread(long ptr)
 @ stdcall -syscall NtGetCurrentProcessorNumber()
 # @ stub NtGetDevicePowerState
@@ -342,6 +346,7 @@
 # @ stub NtQueryPortInformationProcess
 # @ stub NtQueryQuotaInformationFile
 @ stdcall -syscall=0x0051 NtQuerySection(long long ptr long ptr)
+@ stdcall NtQuerySecurityAttributesToken(ptr ptr long ptr long ptr)
 @ stdcall -syscall NtQuerySecurityObject(long long ptr long ptr)
 @ stdcall -syscall NtQuerySemaphore (long long ptr long ptr)
 @ stdcall -syscall NtQuerySymbolicLinkObject(long ptr ptr)
@@ -392,6 +397,7 @@
 @ stdcall -syscall NtSecureConnectPort(ptr ptr ptr ptr ptr ptr ptr ptr ptr)
 # @ stub NtSetBootEntryOrder
 # @ stub NtSetBootOptions
+@ stdcall NtSetCachedSigningLevel(long long ptr long ptr)
 @ stdcall -syscall NtSetContextThread(long ptr)
 @ stdcall -syscall NtSetDebugFilterState(long long long)
 # @ stub NtSetDefaultHardErrorPort
@@ -534,6 +540,7 @@
 @ stub RtlApplyRXactNoFlush
 @ stdcall RtlAreAllAccessesGranted(long long)
 @ stdcall RtlAreAnyAccessesGranted(long long)
+@ stdcall RtlAreLongPathsEnabled()
 @ stdcall RtlAreBitsClear(ptr long long)
 @ stdcall RtlAreBitsSet(ptr long long)
 # @ stub RtlAssert2
@@ -725,6 +732,7 @@
 @ stdcall RtlFlsFree(long)
 @ stdcall RtlFlsGetValue(long ptr)
 @ stdcall RtlFlsSetValue(long ptr)
+@ stdcall RtlFlushHeaps()
 @ stub RtlFlushPropertySet
 # @ stub RtlFlushSecureMemoryCache
 @ stdcall RtlFormatCurrentUserKeyPath(ptr)
@@ -740,6 +748,8 @@
 @ stdcall RtlFreeThreadActivationContextStack()
 @ stdcall RtlFreeUnicodeString(ptr)
 @ stdcall RtlFreeUserStack(ptr)
+@ stdcall RtlGetAppContainerParent(ptr ptr)
+@ stdcall RtlGetAppContainerSidType(ptr ptr)
 @ stdcall RtlGetDeviceFamilyInfoEnum(ptr ptr ptr)
 @ stdcall RtlGUIDFromString(ptr ptr)
 @ stub RtlGenerate8dot3Name
@@ -776,8 +786,10 @@
 # @ stub RtlGetNextRange
 @ stdcall RtlGetNtGlobalFlags()
 @ stdcall RtlGetNtProductType(ptr)
+@ stdcall RtlGetNtSystemRoot()
 @ stdcall RtlGetNtVersionNumbers(ptr ptr ptr)
 @ stdcall RtlGetOwnerSecurityDescriptor(ptr ptr ptr)
+@ stdcall RtlGetPersistedStateLocation(wstr wstr wstr long ptr long ptr)
 @ stdcall RtlGetProductInfo(long long long long ptr)
 @ stdcall RtlGetProcessHeaps(long ptr)
 @ stdcall RtlGetProcessPreferredUILanguages(long ptr ptr ptr)
@@ -866,6 +878,7 @@
 @ stdcall RtlIpv6StringToAddressExW(wstr ptr ptr ptr)
 @ stdcall RtlIpv6StringToAddressW(wstr ptr ptr)
 @ stdcall RtlIsActivationContextActive(ptr)
+@ stdcall RtlIsCloudFilesPlaceholder(long long)
 @ stdcall RtlIsCriticalSectionLocked(ptr)
 @ stdcall RtlIsCriticalSectionLockedByThread(ptr)
 @ stdcall RtlIsCurrentProcess(long)
@@ -874,9 +887,13 @@
 @ stdcall -arch=x86_64 -norelay RtlIsEcCode(ptr)
 @ stdcall RtlIsGenericTableEmpty(ptr)
 # @ stub RtlIsGenericTableEmptyAvl
+@ stdcall RtlIsMultiUsersInSessionSku()
 @ stdcall RtlIsNameLegalDOS8Dot3(ptr ptr ptr)
+@ stdcall RtlIsNonEmptyDirectoryReparsePointAllowed(long)
 @ stdcall RtlIsNormalizedString(long wstr long ptr)
+@ stdcall RtlIsPartialPlaceholder(long long)
 @ stdcall RtlIsProcessorFeaturePresent(long)
+@ stdcall RtlIsStateSeparationEnabled()
 # @ stub RtlIsRangeAvailable
 @ stdcall RtlIsTextUnicode(ptr long ptr)
 # @ stub RtlIsThreadWithinLoaderCallout
@@ -925,7 +942,7 @@
 @ stdcall RtlNewSecurityObjectWithMultipleInheritance(ptr ptr ptr ptr long long long long ptr)
 @ stdcall RtlNormalizeProcessParams(ptr)
 @ stdcall RtlNormalizeString(long wstr long ptr ptr)
-# @ stub RtlNtPathNameToDosPathName
+@ stdcall RtlNtPathNameToDosPathName(long ptr ptr ptr)
 @ stdcall RtlNtStatusToDosError(long)
 @ stdcall RtlNtStatusToDosErrorNoTeb(long)
 @ stdcall RtlNumberGenericTableElements(ptr)
@@ -958,6 +975,7 @@
 @ stdcall RtlQueryInformationActivationContext(long long ptr long ptr long ptr)
 @ stdcall RtlQueryInformationActiveActivationContext(long ptr long ptr)
 @ stub RtlQueryInterfaceMemoryStream
+@ stdcall RtlQueryPackageClaims(ptr ptr ptr ptr ptr ptr ptr ptr)
 @ stdcall RtlQueryPackageIdentity(long ptr ptr ptr ptr ptr)
 @ stdcall RtlQueryPerformanceCounter(ptr)
 @ stdcall RtlQueryPerformanceFrequency(ptr)
@@ -971,8 +989,10 @@
 @ stub RtlQueryPropertySet
 @ stdcall RtlQueryRegistryValues(long ptr ptr ptr ptr)
 @ stdcall RtlQueryRegistryValuesEx(long ptr ptr ptr ptr) RtlQueryRegistryValues
+@ stdcall RtlQueryResourcePolicy(long long ptr long)
 @ stub RtlQuerySecurityObject
 @ stub RtlQueryTagHeap
+@ stdcall RtlQueryThreadPlaceholderCompatibilityMode()
 @ stdcall RtlQueryTimeZoneInformation(ptr)
 @ stdcall RtlQueryUnbiasedInterruptTime(ptr)
 @ stdcall RtlQueryWnfMetaNotification(int64 long ptr ptr long)
@@ -1003,14 +1023,15 @@
 @ stub RtlRemoteCall
 @ stdcall RtlRemoveVectoredContinueHandler(ptr)
 @ stdcall RtlRemoveVectoredExceptionHandler(ptr)
+@ stdcall RtlReportExceptionEx(ptr ptr long ptr)
 @ stdcall RtlResetNtUserPfn()
 @ stdcall RtlResetRtlTranslations(ptr)
 @ cdecl RtlRestoreContext(ptr ptr)
 @ stdcall RtlRestoreLastWin32Error(long) RtlSetLastWin32Error
 @ stdcall RtlRetrieveNtUserPfn(ptr ptr ptr)
 @ stub RtlRevertMemoryStream
-@ stub RtlRunDecodeUnicodeString
-@ stub RtlRunEncodeUnicodeString
+@ stdcall RtlRunDecodeUnicodeString(long ptr)
+@ stdcall RtlRunEncodeUnicodeString(ptr ptr)
 @ stdcall RtlRunOnceBeginInitialize(ptr long ptr)
 @ stdcall RtlRunOnceComplete(ptr long ptr)
 @ stdcall RtlRunOnceExecuteOnce(ptr ptr ptr ptr)
@@ -1029,6 +1050,7 @@
 @ stdcall RtlSetCurrentEnvironment(wstr ptr)
 @ stdcall RtlSetCurrentTransaction(ptr)
 @ stdcall RtlSetDaclSecurityDescriptor(ptr long ptr long)
+@ stdcall RtlSetEnvironmentVar(ptr ptr long ptr long)
 @ stdcall RtlSetEnvironmentVariable(ptr ptr ptr)
 @ stdcall RtlSetExtendedFeaturesMask(ptr int64)
 @ stdcall RtlSetGroupSecurityDescriptor(ptr ptr long)
@@ -1045,6 +1067,7 @@
 @ stub RtlSetPropertyClassId
 @ stub RtlSetPropertyNames
 @ stub RtlSetPropertySetClassId
+@ stdcall RtlSetProxiedProcessId(long)
 @ stdcall RtlSetSaclSecurityDescriptor(ptr long ptr long)
 @ stdcall RtlSetSearchPathMode(long)
 # @ stub RtlSetSecurityDescriptorRMControl
@@ -1052,6 +1075,7 @@
 # @ stub RtlSetSecurityObjectEx
 @ stdcall RtlSetThreadErrorMode(long ptr)
 # @ stub RtlSetThreadIsCritical
+@ stdcall RtlSetThreadPlaceholderCompatibilityMode(long)
 @ stdcall RtlSetThreadPreferredUILanguages(long ptr ptr)
 # @ stub RtlSetThreadPoolStartFunc
 @ stdcall RtlSetTimeZoneInformation(ptr)
@@ -1168,7 +1192,7 @@
 @ stdcall RtlZeroMemory(ptr long)
 @ stdcall RtlZombifyActivationContext(ptr)
 # @ stub RtlpApplyLengthFunction
-# @ stub RtlpEnsureBufferSize
+@ stdcall RtlpEnsureBufferSize(long ptr long)
 # @ stub RtlpNotOwnerCriticalSection
 @ stdcall RtlpNtCreateKey(ptr long ptr long ptr long ptr)
 @ stdcall RtlpNtEnumerateSubKey(ptr ptr long)
@@ -1183,6 +1207,8 @@
 @ stdcall RtlxOemStringToUnicodeSize(ptr) RtlOemStringToUnicodeSize
 @ stdcall RtlxUnicodeStringToAnsiSize(ptr) RtlUnicodeStringToAnsiSize
 @ stdcall RtlxUnicodeStringToOemSize(ptr) RtlUnicodeStringToOemSize
+@ stdcall SbSelectProcedure(long long ptr long)
+@ stdcall ShipAssert(long long)
 @ stdcall TpAllocCleanupGroup(ptr)
 @ stdcall TpAllocIoCompletion(ptr ptr ptr ptr ptr)
 @ stdcall TpAllocPool(ptr ptr)
@@ -1220,9 +1246,13 @@
 @ stdcall TpWaitForWait(ptr long)
 @ stdcall TpWaitForWork(ptr long)
 @ stdcall -ret64 VerSetConditionMask(int64 long long)
+@ stdcall WinSqmAddToStream(ptr long long ptr)
+@ stdcall WinSqmAddToStreamEx(ptr long long ptr long)
 @ stdcall WinSqmEndSession(long)
 @ stdcall WinSqmIncrementDWORD(long long long)
 @ stdcall WinSqmIsOptedIn()
+@ stdcall WinSqmIsOptedInEx(long)
+@ stdcall WinSqmIsSessionDisabled(ptr)
 @ stdcall WinSqmSetDWORD(ptr long long)
 @ stdcall WinSqmSetIfMaxDWORD(long long long)
 @ stdcall WinSqmStartSession(ptr long long)
@@ -1269,6 +1299,7 @@
 @ stdcall -private ZwCommitTransaction(long long) NtCommitTransaction
 # @ stub ZwCompactKeys
 @ stdcall -private ZwCompareObjects(ptr ptr) NtCompareObjects
+@ stdcall ZwCompareSigningLevels(long long) NtCompareSigningLevels
 @ stdcall -private ZwCompareTokens(ptr ptr ptr) NtCompareTokens
 @ stdcall -private ZwCompleteConnectPort(ptr) NtCompleteConnectPort
 # @ stub ZwCompressKey
@@ -1337,6 +1368,7 @@
 # @ stub ZwFreeUserPhysicalPages
 @ stdcall -private ZwFreeVirtualMemory(long ptr ptr long) NtFreeVirtualMemory
 @ stdcall -private ZwFsControlFile(long long ptr ptr ptr long ptr long ptr long) NtFsControlFile
+@ stdcall ZwGetCachedSigningLevel(ptr ptr ptr ptr ptr ptr) NtGetCachedSigningLevel
 @ stdcall -private -norelay ZwGetContextThread(long ptr) NtGetContextThread
 @ stdcall -private ZwGetCurrentProcessorNumber() NtGetCurrentProcessorNumber
 # @ stub ZwGetDevicePowerState
@@ -1434,6 +1466,7 @@
 # @ stub ZwQueryPortInformationProcess
 # @ stub ZwQueryQuotaInformationFile
 @ stdcall -private ZwQuerySection(long long ptr long ptr) NtQuerySection
+@ stdcall ZwQuerySecurityAttributesToken(ptr ptr long ptr long ptr) NtQuerySecurityAttributesToken
 @ stdcall -private ZwQuerySecurityObject(long long ptr long ptr) NtQuerySecurityObject
 @ stdcall -private ZwQuerySemaphore(long long ptr long ptr) NtQuerySemaphore
 @ stdcall -private ZwQuerySymbolicLinkObject(long ptr ptr) NtQuerySymbolicLinkObject
@@ -1484,6 +1517,7 @@
 @ stdcall -private ZwSecureConnectPort(ptr ptr ptr ptr ptr ptr ptr ptr ptr) NtSecureConnectPort
 # @ stub ZwSetBootEntryOrder
 # @ stub ZwSetBootOptions
+@ stdcall ZwSetCachedSigningLevel(long long ptr long ptr) NtSetCachedSigningLevel
 @ stdcall -private ZwSetContextThread(long ptr) NtSetContextThread
 @ stdcall -private ZwSetDebugFilterState(long long long) NtSetDebugFilterState
 # @ stub ZwSetDefaultHardErrorPort
