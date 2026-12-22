@@ -294,7 +294,6 @@ union sysparam_all_entry
 };
 
 UINT system_dpi;
-static RECT work_area;
 static DWORD process_layout = ~0u;
 
 static HDC display_dc;
@@ -1047,6 +1046,31 @@ static unsigned int format_date( WCHAR *bufferW, LONGLONG time )
     return asciiz_to_unicode( bufferW, buffer );
 }
 
+/* The work area set by the shell, with the monitor rectangle that it was set for. It is kept when the
+ * display devices are created again, in a volatile key. All coordinates are raw. */
+struct shell_work_area
+{
+    RECT monitor;
+    RECT work;
+};
+
+static BOOL read_shell_work_area( struct shell_work_area *area )
+{
+    char buffer[offsetof(KEY_VALUE_PARTIAL_INFORMATION, Data[sizeof(*area)])];
+    KEY_VALUE_PARTIAL_INFORMATION *value = (void *)buffer;
+
+    if (!video_key && !(video_key = reg_open_ascii_key( NULL, devicemap_video_keyA ))) return FALSE;
+    if (query_reg_ascii_value( video_key, "WorkArea", value, sizeof(buffer) ) != sizeof(*area)) return FALSE;
+    memcpy( area, value->Data, sizeof(*area) );
+    return TRUE;
+}
+
+static BOOL write_shell_work_area( const struct shell_work_area *area )
+{
+    static const WCHAR work_areaW[] = {'W','o','r','k','A','r','e','a',0};
+    return set_reg_value( video_key, work_areaW, REG_BINARY, area, sizeof(*area) );
+}
+
 struct device_manager_ctx
 {
     UINT gpu_count;
@@ -1059,6 +1083,9 @@ struct device_manager_ctx
     /* for the virtual desktop settings */
     BOOL is_primary;
     DEVMODEW primary;
+    /* set by the shell before the devices were created again */
+    BOOL has_work_area;
+    struct shell_work_area work_area;
 };
 
 static void link_device( const char *instance, const char *class )
@@ -1762,6 +1789,7 @@ static void add_gpu( const char *name, const struct pci_id *pci_id, const GUID *
     if (!ctx->mutex)
     {
         ctx->mutex = get_display_device_init_mutex();
+        ctx->has_work_area = read_shell_work_area( &ctx->work_area );
         prepare_devices();
     }
 
@@ -2028,7 +2056,10 @@ static void add_monitor( const struct gdi_monitor *gdi_monitor, void *param )
     monitor->source = source_acquire( source );
     monitor->id = source->monitor_count;
     monitor->output_id = ctx->monitor_count;
-    monitor->rc_work = gdi_monitor->rc_work;
+    if (ctx->has_work_area && EqualRect( &gdi_monitor->rc_monitor, &ctx->work_area.monitor ))
+        monitor->rc_work = ctx->work_area.work;
+    else
+        monitor->rc_work = gdi_monitor->rc_work;
     monitor->hdr_enabled = gdi_monitor->hdr_enabled;
 
     TRACE( "%u %s %s\n", monitor->id, wine_dbgstr_rect(&gdi_monitor->rc_monitor), wine_dbgstr_rect(&gdi_monitor->rc_work) );
@@ -2868,6 +2899,52 @@ static UINT update_display_devices( struct device_manager_ctx *ctx )
     return status;
 }
 
+/* Set the work area of the monitor that contains it, for all processes. display_lock must be held */
+static BOOL set_monitor_work_area( RECT rect, UINT dpi )
+{
+    struct monitor *monitor, *found = NULL;
+    struct shell_work_area area;
+    HKEY hkey, subkey;
+    HANDLE mutex;
+    BOOL ret = FALSE;
+
+    LIST_FOR_EACH_ENTRY( monitor, &monitors, struct monitor, entry )
+    {
+        RECT monitor_rect, intersect;
+
+        if (!is_monitor_active( monitor ) || monitor->is_clone) continue;
+        monitor_rect = monitor_get_rect( monitor, dpi, MDT_DEFAULT );
+        if (!intersect_rect( &intersect, &monitor_rect, &rect )) continue;
+        if (EqualRect( &intersect, &rect ) || !found) found = monitor;
+    }
+    if (!found) return FALSE;
+
+    area.monitor = map_monitor_rect_virt_to_raw( found, monitor_get_rect( found, dpi, MDT_DEFAULT ), dpi );
+    area.work = map_monitor_rect_virt_to_raw( found, rect, dpi );
+    if (EqualRect( &area.work, &found->rc_work )) return TRUE;
+    TRACE( "monitor %s work area %s -> %s\n", debugstr_a(found->path), wine_dbgstr_rect( &found->rc_work ),
+           wine_dbgstr_rect( &area.work ) );
+
+    mutex = get_display_device_init_mutex();
+    if ((hkey = reg_open_ascii_key( enum_key, found->path )))
+    {
+        if ((subkey = reg_create_ascii_key( hkey, wine_devpropkey_monitor_rcworkA, 0, NULL )))
+        {
+            ret = set_reg_value( subkey, NULL, 0xffff0000 | DEVPROP_TYPE_BINARY, &area.work, sizeof(area.work) );
+            NtClose( subkey );
+        }
+        NtClose( hkey );
+    }
+    /* this also changes the time of the key, which makes the other processes read the registry again */
+    if (ret && (ret = write_shell_work_area( &area )))
+    {
+        found->rc_work = area.work;
+        set_winstation_monitors( TRUE );
+    }
+    release_display_device_init_mutex( mutex );
+    return ret;
+}
+
 static void commit_display_devices( struct device_manager_ctx *ctx )
 {
     struct gpu_info *gpu, *next;
@@ -2883,6 +2960,7 @@ static void commit_display_devices( struct device_manager_ctx *ctx )
         add_gpu( gpu->name, &gpu->pci_id, &gpu->uuid, ctx );
     }
 
+    if (ctx->has_work_area) write_shell_work_area( &ctx->work_area );
     set_winstation_monitors( TRUE );
 }
 
@@ -5834,16 +5912,6 @@ static USERPREF_ENTRY( CLIENTAREAANIMATION,      4, 0x02 );
 static USERPREF_ENTRY( CLEARTYPE,                4, 0x10 );
 static USERPREF_ENTRY( SPEECHRECOGNITION,        4, 0x20 );
 
-/* System parameter indexes */
-enum spi_index
-{
-    SPI_SETWORKAREA_IDX,
-    SPI_INDEX_COUNT
-};
-
-/* indicators whether system parameter value is loaded */
-static char spi_loaded[SPI_INDEX_COUNT];
-
 static struct sysparam_rgb_entry system_colors[] =
 {
 #define RGB_ENTRY(name,val,reg) { { get_rgb_entry, set_rgb_entry, init_rgb_entry, COLORS_KEY, reg }, (val) }
@@ -6232,7 +6300,6 @@ BOOL WINAPI NtUserSystemParametersInfo( UINT action, UINT val, void *ptr, UINT w
         break
 
     BOOL ret = user_driver->pSystemParametersInfo( action, val, ptr, winini );
-    unsigned spi_idx = 0;
 
     if (!ret) switch (action)
     {
@@ -6473,40 +6540,30 @@ BOOL WINAPI NtUserSystemParametersInfo( UINT action, UINT val, void *ptr, UINT w
     case SPI_SETWORKAREA:
     {
         if (!ptr) return FALSE;
-        spi_idx = SPI_SETWORKAREA_IDX;
-        work_area = *(RECT*)ptr;
-        spi_loaded[spi_idx] = TRUE;
-        ret = TRUE;
+        if (!lock_display_devices( FALSE )) return FALSE;
+        ret = set_monitor_work_area( *(RECT *)ptr, get_thread_dpi() );
+        unlock_display_devices();
         break;
     }
     case SPI_GETWORKAREA:
     {
         MONITORINFO info = {.cbSize = sizeof(info)};
-        UINT dpi = get_thread_dpi();
+        struct monitor *monitor;
 
         if (!ptr) return FALSE;
+        if (!lock_display_devices( FALSE )) return FALSE;
 
-        spi_idx = SPI_SETWORKAREA_IDX;
-        if (!spi_loaded[spi_idx])
+        LIST_FOR_EACH_ENTRY( monitor, &monitors, struct monitor, entry )
         {
-            struct monitor *monitor;
-
-            if (!lock_display_devices( FALSE )) return FALSE;
-
-            LIST_FOR_EACH_ENTRY( monitor, &monitors, struct monitor, entry )
-            {
-                if (!is_monitor_primary( monitor )) continue;
-                monitor_get_info( monitor, &info, dpi );
-                work_area = info.rcWork;
-                break;
-            }
-
-            unlock_display_devices();
-            spi_loaded[spi_idx] = TRUE;
+            if (!is_monitor_primary( monitor )) continue;
+            monitor_get_info( monitor, &info, get_thread_dpi() );
+            break;
         }
-        *(RECT *)ptr = work_area;
+
+        unlock_display_devices();
+        *(RECT *)ptr = info.rcWork;
         ret = TRUE;
-        TRACE("work area %s\n", wine_dbgstr_rect( &work_area ));
+        TRACE("work area %s\n", wine_dbgstr_rect( &info.rcWork ));
         break;
     }
 
