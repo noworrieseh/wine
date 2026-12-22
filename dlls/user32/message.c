@@ -704,11 +704,136 @@ BOOL WINAPI PostThreadMessageA( DWORD thread, UINT msg, WPARAM wparam, LPARAM lp
 }
 
 
+/* A component such as DUser can take part in the message loops of a thread: it replaces the
+ * functions that retrieve messages and wait for them, and gets the original ones to call. */
+struct message_pump_hook
+{
+    DWORD size;
+    BOOL  (WINAPI *internal_get_message)( MSG *msg, HWND hwnd, UINT first, UINT last, UINT flags, BOOL get );
+    BOOL  (WINAPI *wait_message_ex)( UINT mask, DWORD timeout );
+    DWORD (WINAPI *get_queue_status)( UINT flags );
+    DWORD (WINAPI *msg_wait_for_multiple_objects_ex)( DWORD count, const HANDLE *handles, DWORD timeout,
+                                                      DWORD mask, DWORD flags );
+};
+typedef BOOL (CALLBACK *message_pump_hook_proc)( DWORD command, void *data );
+
+enum { PUMP_HOOK_INIT, PUMP_HOOK_UNINIT };  /* commands of the hook procedure */
+
+static SRWLOCK pump_hook_lock = SRWLOCK_INIT;
+static struct message_pump_hook pump_hook;
+static message_pump_hook_proc pump_hook_proc;
+static LONG pump_hook_count;                       /* registrations in the process */
+static DWORD pump_hook_tls = TLS_OUT_OF_INDEXES;   /* registrations of each thread */
+
+static const struct message_pump_hook *get_pump_hook(void)
+{
+    DWORD error;
+    BOOL hooked;
+
+    if (!pump_hook_count) return NULL;
+    error = GetLastError();
+    hooked = !!TlsGetValue( pump_hook_tls );
+    SetLastError( error );
+    return hooked ? &pump_hook : NULL;
+}
+
+static BOOL WINAPI internal_get_message( MSG *msg, HWND hwnd, UINT first, UINT last, UINT flags, BOOL get )
+{
+    if (get) return NtUserGetMessage( msg, hwnd, first, last );
+    return NtUserPeekMessage( msg, hwnd, first, last, flags );
+}
+
+static BOOL WINAPI wait_message_ex( UINT mask, DWORD timeout )
+{
+    return NtUserMsgWaitForMultipleObjectsEx( 0, NULL, timeout ? timeout : INFINITE, mask, 0 ) != WAIT_FAILED;
+}
+
+static DWORD WINAPI get_queue_status( UINT flags )
+{
+    return NtUserGetQueueStatus( flags );
+}
+
+static DWORD WINAPI msg_wait_for_multiple_objects_ex( DWORD count, const HANDLE *handles, DWORD timeout,
+                                                      DWORD mask, DWORD flags )
+{
+    return NtUserMsgWaitForMultipleObjectsEx( count, handles, timeout, mask, flags );
+}
+
+
+/***********************************************************************
+ *		RegisterMessagePumpHook  (USER32.@)
+ *
+ * Applies to the current thread. All threads of a process share one hook.
+ */
+BOOL WINAPI RegisterMessagePumpHook( message_pump_hook_proc proc )
+{
+    BOOL ret = FALSE;
+
+    TRACE( "%p\n", proc );
+
+    if (!proc)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+
+    AcquireSRWLockExclusive( &pump_hook_lock );
+    if (pump_hook_tls == TLS_OUT_OF_INDEXES) pump_hook_tls = TlsAlloc();
+    if (pump_hook_tls == TLS_OUT_OF_INDEXES) goto done;
+    if (!pump_hook_count)
+    {
+        struct message_pump_hook hook =
+        {
+            sizeof(hook), internal_get_message, wait_message_ex, get_queue_status, msg_wait_for_multiple_objects_ex
+        };
+
+        if (!proc( PUMP_HOOK_INIT, &hook )) goto done;
+        pump_hook = hook;
+        pump_hook_proc = proc;
+    }
+    else if (proc != pump_hook_proc)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        goto done;
+    }
+    TlsSetValue( pump_hook_tls, (void *)((ULONG_PTR)TlsGetValue( pump_hook_tls ) + 1) );
+    InterlockedIncrement( &pump_hook_count );
+    ret = TRUE;
+done:
+    ReleaseSRWLockExclusive( &pump_hook_lock );
+    return ret;
+}
+
+
+/***********************************************************************
+ *		UnregisterMessagePumpHook  (USER32.@)
+ */
+BOOL WINAPI UnregisterMessagePumpHook(void)
+{
+    ULONG_PTR count = 0;
+
+    TRACE( "\n" );
+
+    AcquireSRWLockExclusive( &pump_hook_lock );
+    if (pump_hook_count) count = (ULONG_PTR)TlsGetValue( pump_hook_tls );
+    if (count)
+    {
+        TlsSetValue( pump_hook_tls, (void *)(count - 1) );
+        if (!InterlockedDecrement( &pump_hook_count )) pump_hook_proc( PUMP_HOOK_UNINIT, NULL );
+    }
+    ReleaseSRWLockExclusive( &pump_hook_lock );
+    return !!count;
+}
+
+
 /***********************************************************************
  *		PeekMessageW  (USER32.@)
  */
 BOOL WINAPI DECLSPEC_HOTPATCH PeekMessageW( MSG *msg_out, HWND hwnd, UINT first, UINT last, UINT flags )
 {
+    const struct message_pump_hook *hook = get_pump_hook();
+
+    if (hook) return hook->internal_get_message( msg_out, hwnd, first, last, flags, FALSE );
     return NtUserPeekMessage( msg_out, hwnd, first, last, flags );
 }
 
@@ -730,6 +855,9 @@ BOOL WINAPI DECLSPEC_HOTPATCH PeekMessageA( MSG *msg, HWND hwnd, UINT first, UIN
  */
 BOOL WINAPI DECLSPEC_HOTPATCH GetMessageW( MSG *msg, HWND hwnd, UINT first, UINT last )
 {
+    const struct message_pump_hook *hook = get_pump_hook();
+
+    if (hook) return hook->internal_get_message( msg, hwnd, first, last, PM_REMOVE, TRUE );
     return NtUserGetMessage( msg, hwnd, first, last );
 }
 
@@ -925,12 +1053,49 @@ LPARAM WINAPI GetMessageExtraInfo(void)
 
 
 /***********************************************************************
+ *		MsgWaitForMultipleObjectsEx (USER32.@)
+ */
+DWORD WINAPI MsgWaitForMultipleObjectsEx( DWORD count, const HANDLE *handles, DWORD timeout,
+                                          DWORD mask, DWORD flags )
+{
+    const struct message_pump_hook *hook = get_pump_hook();
+
+    if (hook) return hook->msg_wait_for_multiple_objects_ex( count, handles, timeout, mask, flags );
+    return NtUserMsgWaitForMultipleObjectsEx( count, handles, timeout, mask, flags );
+}
+
+
+/***********************************************************************
+ *		WaitMessage (USER32.@)
+ */
+BOOL WINAPI WaitMessage(void)
+{
+    const struct message_pump_hook *hook = get_pump_hook();
+
+    if (hook) return hook->wait_message_ex( QS_ALLINPUT, 0 );
+    return NtUserWaitMessage();
+}
+
+
+/***********************************************************************
+ *		GetQueueStatus (USER32.@)
+ */
+DWORD WINAPI GetQueueStatus( UINT flags )
+{
+    const struct message_pump_hook *hook = get_pump_hook();
+
+    if (hook) return hook->get_queue_status( flags );
+    return NtUserGetQueueStatus( flags );
+}
+
+
+/***********************************************************************
  *		MsgWaitForMultipleObjects (USER32.@)
  */
 DWORD WINAPI MsgWaitForMultipleObjects( DWORD count, const HANDLE *handles,
                                         BOOL wait_all, DWORD timeout, DWORD mask )
 {
-    return NtUserMsgWaitForMultipleObjectsEx( count, handles, timeout, mask,
+    return MsgWaitForMultipleObjectsEx( count, handles, timeout, mask,
                                               wait_all ? MWMO_WAITALL : 0 );
 }
 
