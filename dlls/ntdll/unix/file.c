@@ -43,6 +43,7 @@
 #endif
 #include <poll.h>
 #include <sys/stat.h>
+#include <sys/resource.h>
 #ifdef HAVE_SYS_STATVFS_H
 # include <sys/statvfs.h>
 #endif
@@ -351,6 +352,7 @@ NTSTATUS errno_to_status( int err )
     case EROFS:
     case EACCES:    return STATUS_ACCESS_DENIED;
     case ENOTDIR:   return STATUS_OBJECT_PATH_NOT_FOUND;
+    case EDEADLK:   return STATUS_FILE_IS_OFFLINE;  /* cloud file that may not be downloaded */
     case ENOENT:    return STATUS_OBJECT_NAME_NOT_FOUND;
     case EISDIR:    return STATUS_INVALID_DEVICE_REQUEST;
     case EMFILE:
@@ -1317,6 +1319,59 @@ static BOOL append_entry( struct dir_data *data, const char *long_name,
 }
 
 
+#ifdef IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES
+
+/* don't let the current thread wait for the download of folders that are only in the cloud;
+ * what is in them can't be found then, with EDEADLK. Returns the previous policy. */
+static int disable_cloud_downloads(void)
+{
+    int policy = getiopolicy_np( IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD );
+
+    setiopolicy_np( IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD,
+                    IOPOL_MATERIALIZE_DATALESS_FILES_OFF );
+    return policy;
+}
+
+static void restore_cloud_downloads( int policy )
+{
+    if (policy != -1)
+        setiopolicy_np( IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES, IOPOL_SCOPE_THREAD, policy );
+}
+
+#else
+
+static int disable_cloud_downloads(void) { return -1; }
+static void restore_cloud_downloads( int policy ) { }
+
+#endif
+
+/***********************************************************************
+ *           download_cloud_file
+ *
+ * macOS downloads a file that is only in the cloud when it is read first, and the reader waits.
+ * Get it over with before a file is mapped: the server reads the headers of images, and views
+ * are mapped with the virtual mutex held.
+ */
+NTSTATUS download_cloud_file( HANDLE file )
+{
+    NTSTATUS status = STATUS_SUCCESS;
+#ifdef SF_DATALESS
+    int fd, needs_close;
+    struct stat st;
+    char c;
+
+    if (server_get_unix_fd( file, 0, &fd, &needs_close, NULL, NULL )) return STATUS_SUCCESS;
+    if (!fstat( fd, &st ) && (st.st_flags & SF_DATALESS))
+    {
+        TRACE( "downloading %p\n", file );
+        if (pread( fd, &c, 1, 0 ) == -1) status = errno_to_status( errno );
+    }
+    if (needs_close) close( fd );
+#endif
+    return status;
+}
+
+
 /* fetch the attributes of a file */
 static inline ULONG get_file_attributes( const struct stat *st )
 {
@@ -1328,6 +1383,11 @@ static inline ULONG get_file_attributes( const struct stat *st )
         attr = FILE_ATTRIBUTE_ARCHIVE;
     if (!(st->st_mode & (S_IWUSR | S_IWGRP | S_IWOTH)))
         attr |= FILE_ATTRIBUTE_READONLY;
+#ifdef SF_DATALESS
+    /* only in the cloud so far; macOS downloads it when it is read, or looked into */
+    if (st->st_flags & SF_DATALESS)
+        attr |= FILE_ATTRIBUTE_OFFLINE | FILE_ATTRIBUTE_RECALL_ON_DATA_ACCESS;
+#endif
     return attr;
 }
 
@@ -2689,6 +2749,7 @@ static NTSTATUS find_file_in_dir( int root_fd, char *unix_name, int pos, const W
     {
         unix_name[pos + ret] = 0;
         if (!fstatat( root_fd, unix_name, &st, 0 )) return STATUS_SUCCESS;
+        if (errno == EDEADLK) return STATUS_FILE_IS_OFFLINE;  /* see disable_cloud_downloads() */
     }
     if (check_case) goto not_found;  /* we want an exact match */
 
@@ -4558,8 +4619,10 @@ NTSTATUS WINAPI NtQueryFullAttributesFile( const OBJECT_ATTRIBUTES *attr,
     unsigned int status;
     UNICODE_STRING nt_name;
     OBJECT_ATTRIBUTES new_attr = *attr;
+    int policy;
     HANDLE file;
 
+    policy = disable_cloud_downloads();
     status = get_nt_and_unix_names( &new_attr, &nt_name, &unix_name, FILE_OPEN, TRUE );
     if (status == STATUS_BAD_DEVICE_TYPE &&
         !(status = server_open_file_object( &file, 0, &new_attr, 0, 0 )))
@@ -4581,6 +4644,7 @@ NTSTATUS WINAPI NtQueryFullAttributesFile( const OBJECT_ATTRIBUTES *attr,
             fill_file_info( &st, attributes, info, FileNetworkOpenInformation );
     }
     else WARN( "%s not found (%x)\n", debugstr_us(attr->ObjectName), status );
+    restore_cloud_downloads( policy );
     free( unix_name );
     free( nt_name.Buffer );
     return status;
@@ -4596,7 +4660,9 @@ NTSTATUS WINAPI NtQueryAttributesFile( const OBJECT_ATTRIBUTES *attr, FILE_BASIC
     unsigned int status;
     UNICODE_STRING nt_name;
     OBJECT_ATTRIBUTES new_attr = *attr;
+    int policy;
 
+    policy = disable_cloud_downloads();
     if (!(status = get_nt_and_unix_names( &new_attr, &nt_name, &unix_name, FILE_OPEN, TRUE )))
     {
         ULONG attributes;
@@ -4610,6 +4676,7 @@ NTSTATUS WINAPI NtQueryAttributesFile( const OBJECT_ATTRIBUTES *attr, FILE_BASIC
             status = fill_file_info( &st, attributes, info, FileBasicInformation );
     }
     else WARN( "%s not found (%x)\n", debugstr_us(attr->ObjectName), status );
+    restore_cloud_downloads( policy );
     free( unix_name );
     free( nt_name.Buffer );
     return status;
