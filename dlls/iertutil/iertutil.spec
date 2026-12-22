@@ -7,3 +7,6 @@
 @ stdcall PrivateCoInternetCombineIUri(ptr ptr long ptr long)
 @ stdcall PrivateCoInternetParseIUri(ptr long long ptr long ptr long)
 @ stdcall wine_get_canonicalized_uri(ptr)
+32 stdcall -noname IsProtectedModeProcess()
+134 stdcall -noname SetWindowsHandleAccess(ptr long long)
+791 stdcall -noname IEConfiguration_GetBool(long)

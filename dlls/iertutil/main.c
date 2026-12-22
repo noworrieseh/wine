@@ -561,3 +561,36 @@ HRESULT WINAPI DllGetActivationFactory(HSTRING classid, IActivationFactory **fac
     IUnknown_AddRef(*factory);
     return S_OK;
 }
+
+/***********************************************************************
+ *      IsProtectedModeProcess (iertutil.32)
+ *
+ * S_OK in the low integrity process of Internet Explorer.
+ */
+HRESULT WINAPI IsProtectedModeProcess(void)
+{
+    TRACE("\n");
+    return S_FALSE;
+}
+
+/***********************************************************************
+ *      SetWindowsHandleAccess (iertutil.134)
+ *
+ * Lets low integrity processes use an object; Wine doesn't enforce integrity levels.
+ */
+HRESULT WINAPI SetWindowsHandleAccess(HANDLE handle, DWORD type, DWORD access)
+{
+    FIXME("%p %#lx %#lx: stub\n", handle, type, access);
+    return S_OK;
+}
+
+/***********************************************************************
+ *      IEConfiguration_GetBool (iertutil.791)
+ *
+ * Settings that an Internet Explorer process makes for itself.
+ */
+BOOLEAN WINAPI IEConfiguration_GetBool(int id)
+{
+    TRACE("%d\n", id);
+    return FALSE;
+}
