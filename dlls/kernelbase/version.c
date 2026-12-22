@@ -1651,6 +1651,224 @@ LONG WINAPI GetPackagePathByFullName(const WCHAR *name, UINT32 *len, WCHAR *path
     return APPMODEL_ERROR_NO_PACKAGE;
 }
 
+/* App packages aren't supported: none is ever found, and no process or token belongs to one. */
+
+/***********************************************************************
+ *         FindPackagesByPackageFamily   (kernelbase.@)
+ */
+LONG WINAPI FindPackagesByPackageFamily( const WCHAR *family_name, UINT32 filters, UINT32 *count, WCHAR **full_names,
+                                         UINT32 *buffer_len, WCHAR *buffer, UINT32 *properties )
+{
+    TRACE( "(%s %#x %p %p %p %p %p)\n", debugstr_w(family_name), filters, count, full_names,
+           buffer_len, buffer, properties );
+
+    if (!family_name || !count || !buffer_len) return ERROR_INVALID_PARAMETER;
+    *count = 0;
+    *buffer_len = 0;
+    return ERROR_SUCCESS;
+}
+
+/***********************************************************************
+ *         GetApplicationUserModelIdFromToken   (kernelbase.@)
+ */
+LONG WINAPI GetApplicationUserModelIdFromToken( HANDLE token, UINT32 *length, WCHAR *id )
+{
+    TRACE( "(%p %p %p)\n", token, length, id );
+    if (!length) return ERROR_INVALID_PARAMETER;
+    return APPMODEL_ERROR_NO_APPLICATION;
+}
+
+/***********************************************************************
+ *         GetPackageFamilyNameFromToken   (kernelbase.@)
+ */
+LONG WINAPI GetPackageFamilyNameFromToken( HANDLE token, UINT32 *length, WCHAR *name )
+{
+    TRACE( "(%p %p %p)\n", token, length, name );
+    if (!length) return ERROR_INVALID_PARAMETER;
+    return APPMODEL_ERROR_NO_PACKAGE;
+}
+
+/***********************************************************************
+ *         GetCurrentPackageInfo2   (kernelbase.@)
+ */
+LONG WINAPI GetCurrentPackageInfo2( UINT32 flags, DWORD path_type, UINT32 *buffer_len, BYTE *buffer, UINT32 *count )
+{
+    TRACE( "(%#x %lu %p %p %p)\n", flags, path_type, buffer_len, buffer, count );
+    return APPMODEL_ERROR_NO_PACKAGE;
+}
+
+/***********************************************************************
+ *         GetStagedPackageOrigin   (kernelbase.@)
+ */
+LONG WINAPI GetStagedPackageOrigin( const WCHAR *full_name, DWORD *origin )
+{
+    TRACE( "(%s %p)\n", debugstr_w(full_name), origin );
+    if (!full_name || !origin) return ERROR_INVALID_PARAMETER;
+    return ERROR_NOT_FOUND;
+}
+
+/***********************************************************************
+ *         GetStagedPackagePathByFullName2   (kernelbase.@)
+ */
+LONG WINAPI GetStagedPackagePathByFullName2( const WCHAR *full_name, DWORD path_type, UINT32 *length, WCHAR *path )
+{
+    TRACE( "(%s %lu %p %p)\n", debugstr_w(full_name), path_type, length, path );
+    if (!full_name || !length) return ERROR_INVALID_PARAMETER;
+    return ERROR_NOT_FOUND;
+}
+
+/***********************************************************************
+ *         OpenPackageInfoByFullName   (kernelbase.@)
+ */
+LONG WINAPI OpenPackageInfoByFullName( const WCHAR *full_name, UINT32 reserved, void **info )
+{
+    TRACE( "(%s %u %p)\n", debugstr_w(full_name), reserved, info );
+    if (!full_name || !info) return ERROR_INVALID_PARAMETER;
+    return ERROR_NOT_FOUND;
+}
+
+/***********************************************************************
+ *         ClosePackageInfo   (kernelbase.@)
+ */
+LONG WINAPI ClosePackageInfo( void *info )
+{
+    TRACE( "(%p)\n", info );
+    return ERROR_INVALID_PARAMETER;  /* never opened */
+}
+
+/***********************************************************************
+ *         GetPackageInfo   (kernelbase.@)
+ */
+LONG WINAPI GetPackageInfo( void *info, UINT32 flags, UINT32 *buffer_len, BYTE *buffer, UINT32 *count )
+{
+    TRACE( "(%p %#x %p %p %p)\n", info, flags, buffer_len, buffer, count );
+    return ERROR_INVALID_PARAMETER;
+}
+
+/***********************************************************************
+ *         GetPackageInfo2   (kernelbase.@)
+ */
+LONG WINAPI GetPackageInfo2( void *info, UINT32 flags, DWORD path_type, UINT32 *buffer_len,
+                             BYTE *buffer, UINT32 *count )
+{
+    TRACE( "(%p %#x %lu %p %p %p)\n", info, flags, path_type, buffer_len, buffer, count );
+    return ERROR_INVALID_PARAMETER;
+}
+
+/***********************************************************************
+ *         GetPackageApplicationIds   (kernelbase.@)
+ */
+LONG WINAPI GetPackageApplicationIds( void *info, UINT32 *buffer_len, BYTE *buffer, UINT32 *count )
+{
+    TRACE( "(%p %p %p %p)\n", info, buffer_len, buffer, count );
+    return ERROR_INVALID_PARAMETER;
+}
+
+/* copy part of a package name; the lengths include the terminating null */
+static LONG copy_name_part( const WCHAR *str, UINT32 len, UINT32 *ret_len, WCHAR *ret )
+{
+    UINT32 size = *ret_len;
+
+    *ret_len = len + 1;
+    if (size <= len) return ERROR_INSUFFICIENT_BUFFER;
+    if (!ret) return ERROR_INVALID_PARAMETER;
+    memcpy( ret, str, len * sizeof(WCHAR) );
+    ret[len] = 0;
+    return ERROR_SUCCESS;
+}
+
+/* length of the name in a package family name, <name>_<publisher id>, or 0 if invalid */
+static UINT32 get_family_name_len( const WCHAR *family, UINT32 len )
+{
+    UINT32 name_len;
+
+    if (len <= PACKAGE_PUBLISHERID_MAX_LENGTH + 1 || len > PACKAGE_FAMILY_NAME_MAX_LENGTH) return 0;
+    name_len = len - PACKAGE_PUBLISHERID_MAX_LENGTH - 1;
+    if (wcschr( family, '_' ) != family + name_len) return 0;
+    return name_len;
+}
+
+/***********************************************************************
+ *         PackageNameAndPublisherIdFromFamilyName   (kernelbase.@)
+ */
+LONG WINAPI PackageNameAndPublisherIdFromFamilyName( const WCHAR *family, UINT32 *name_len, WCHAR *name,
+                                                     UINT32 *publisher_len, WCHAR *publisher )
+{
+    UINT32 len;
+    LONG ret, ret2;
+
+    TRACE( "(%s %p %p %p %p)\n", debugstr_w(family), name_len, name, publisher_len, publisher );
+
+    if (!family || !name_len || !publisher_len) return ERROR_INVALID_PARAMETER;
+    if (!(len = get_family_name_len( family, lstrlenW( family )))) return ERROR_INVALID_PARAMETER;
+    ret = copy_name_part( family, len, name_len, name );
+    ret2 = copy_name_part( family + len + 1, PACKAGE_PUBLISHERID_MAX_LENGTH, publisher_len, publisher );
+    return ret ? ret : ret2;
+}
+
+/***********************************************************************
+ *         PackageFamilyNameFromFullName   (kernelbase.@)
+ *
+ * The full name is <name>_<version>_<architecture>_<resource id>_<publisher id>.
+ */
+LONG WINAPI PackageFamilyNameFromFullName( const WCHAR *full_name, UINT32 *length, WCHAR *family )
+{
+    WCHAR buffer[PACKAGE_FAMILY_NAME_MAX_LENGTH + 1];
+    const WCHAR *first, *last, *p;
+    UINT32 count = 0;
+
+    TRACE( "(%s %p %p)\n", debugstr_w(full_name), length, family );
+
+    if (!full_name || !length) return ERROR_INVALID_PARAMETER;
+    for (p = full_name; *p; p++) if (*p == '_') count++;
+    first = wcschr( full_name, '_' );
+    last = wcsrchr( full_name, '_' );
+    if (count != 4 || p - last - 1 != PACKAGE_PUBLISHERID_MAX_LENGTH ||
+        first == full_name || first - full_name > PACKAGE_NAME_MAX_LENGTH) return ERROR_INVALID_PARAMETER;
+
+    memcpy( buffer, full_name, (first - full_name) * sizeof(WCHAR) );
+    memcpy( buffer + (first - full_name), last, (p - last) * sizeof(WCHAR) );
+    return copy_name_part( buffer, (first - full_name) + (p - last), length, family );
+}
+
+/***********************************************************************
+ *         ParseApplicationUserModelId   (kernelbase.@)
+ *
+ * The id of a packaged application is <package family name>!<application id>.
+ */
+LONG WINAPI ParseApplicationUserModelId( const WCHAR *id, UINT32 *family_len, WCHAR *family,
+                                         UINT32 *app_len, WCHAR *app )
+{
+    const WCHAR *sep;
+    LONG ret, ret2;
+
+    TRACE( "(%s %p %p %p %p)\n", debugstr_w(id), family_len, family, app_len, app );
+
+    if (!id || !family_len || !app_len) return ERROR_INVALID_PARAMETER;
+    if (!(sep = wcschr( id, '!' )) || !sep[1] || !get_family_name_len( id, sep - id )) return ERROR_INVALID_PARAMETER;
+    ret = copy_name_part( id, sep - id, family_len, family );
+    ret2 = copy_name_part( sep + 1, lstrlenW( sep + 1 ), app_len, app );
+    return ret ? ret : ret2;
+}
+
+/***********************************************************************
+ *         GetExtensionProgIds   (kernelbase.@)
+ *
+ * Lists the ProgIDs that an app package registers for a file extension.
+ * Wine has no app packages.
+ */
+LONG WINAPI GetExtensionProgIds( void *context, const WCHAR *package, const WCHAR *extension,
+                                 UINT32 *len, WCHAR *buffer )
+{
+    TRACE( "(%p %s %s %p %p)\n", context, debugstr_w(package), debugstr_w(extension), len, buffer );
+
+    if (!package || !*package || !extension || !*extension || !len || (*len && !buffer))
+        return ERROR_INVALID_PARAMETER;
+
+    *len = 0;
+    return APPMODEL_ERROR_NO_PACKAGE;
+}
+
 static const struct
 {
     UINT32 code;
@@ -1855,3 +2073,108 @@ LONG WINAPI PackageFullNameFromId(const PACKAGE_ID *id, UINT32 *length, WCHAR *b
 
     return ERROR_SUCCESS;
 }
+
+/***********************************************************************
+ *         ExtensionProgIdExists   (kernelbase.@)
+ *
+ * Whether an app package registered the ProgID; Wine has no packages.
+ */
+LONG WINAPI ExtensionProgIdExists( const WCHAR *package, const WCHAR *progid, BOOL *exists )
+{
+    TRACE( "%s %s %p\n", debugstr_w(package), debugstr_w(progid), exists );
+
+    if (!progid || !*progid || !exists) return E_INVALIDARG;
+    *exists = FALSE;
+    return S_OK;
+}
+
+
+/* Packaged applications: there are none. The functions without parameters here are undocumented,
+ * and only exported where the callers clean up the stack. */
+
+LONG WINAPI GetStagedPackagePathByFullName( const WCHAR *name, UINT32 *len, WCHAR *path )
+{
+    TRACE( "(%s, %p, %p)\n", debugstr_w(name), len, path );
+    return ERROR_NOT_FOUND;
+}
+
+#ifndef __i386__
+
+/* returns the handle of the state of the current package */
+HANDLE WINAPI OpenState(void)
+{
+    TRACE( "\n" );
+    SetLastError( APPMODEL_ERROR_NO_PACKAGE );
+    return NULL;
+}
+
+HANDLE WINAPI OpenStateExplicit(void)
+{
+    TRACE( "\n" );
+    SetLastError( ERROR_NOT_FOUND );
+    return NULL;
+}
+
+BOOL WINAPI CloseState( HANDLE state )
+{
+    TRACE( "(%p)\n", state );
+    return TRUE;
+}
+
+BOOL WINAPI GetStateFolder(void)
+{
+    TRACE( "\n" );
+    SetLastError( ERROR_INVALID_HANDLE );
+    return FALSE;
+}
+
+BOOL WINAPI GetSystemAppDataKey(void)
+{
+    TRACE( "\n" );
+    SetLastError( ERROR_NOT_FOUND );
+    return FALSE;
+}
+
+LONG WINAPI GetEffectivePackageStatusForUser(void)
+{
+    TRACE( "\n" );
+    return ERROR_NOT_FOUND;
+}
+
+NTSTATUS WINAPI PsmGetKeyFromToken(void)
+{
+    TRACE( "\n" );
+    return STATUS_NOT_FOUND;
+}
+
+BOOLEAN WINAPI IsDeveloperModeEnabled(void)
+{
+    return FALSE;
+}
+
+HRESULT WINAPI IsMrtResourceRedirectionEnabled(void)
+{
+    TRACE( "\n" );
+    return E_NOTIMPL;
+}
+
+/* zero lets the shell write the decrypted copy of an encrypted file to a server */
+DWORD WINAPI CheckAllowDecryptedRemoteDestinationPolicy(void)
+{
+    TRACE( "\n" );
+    return 0;
+}
+
+BOOL WINAPI NlsUpdateLocale(void)
+{
+    FIXME( "stub\n" );
+    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+    return FALSE;
+}
+
+void WINAPI NotifyRedirectedStringChange(void)
+{
+    TRACE( "\n" );
+}
+
+#endif

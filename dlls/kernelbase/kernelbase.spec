@@ -126,7 +126,7 @@
 @ stdcall CharUpperBuffA(str long)
 @ stdcall CharUpperBuffW(wstr long)
 @ stdcall CharUpperW(wstr)
-# @ stub CheckAllowDecryptedRemoteDestinationPolicy
+@ stdcall -arch=win64 CheckAllowDecryptedRemoteDestinationPolicy()
 @ stub CheckGroupPolicyEnabled
 # @ stub CheckIfStateChangeNotificationExists
 @ stdcall CheckRemoteDebuggerPresent(long ptr)
@@ -139,10 +139,10 @@
 @ stdcall ClearCommError(long ptr ptr)
 # @ stub CloseGlobalizationUserSettingsKey
 @ stdcall CloseHandle(long)
-# @ stub ClosePackageInfo
+@ stdcall ClosePackageInfo(ptr)
 # @ stub ClosePrivateNamespace
 @ stdcall ClosePseudoConsole(ptr)
-# @ stub CloseState
+@ stdcall -arch=win64 CloseState()
 # @ stub CloseStateAtom
 # @ stub CloseStateChangeNotification
 # @ stub CloseStateContainer
@@ -355,6 +355,7 @@
 @ stdcall ExpandEnvironmentStringsW(wstr ptr long)
 @ stdcall ExpungeConsoleCommandHistoryA(str)
 @ stdcall ExpungeConsoleCommandHistoryW(wstr)
+@ stdcall ExtensionProgIdExists(wstr wstr ptr)
 @ stdcall FatalAppExitA(long str)
 @ stdcall FatalAppExitW(long wstr)
 @ stdcall FileTimeToLocalFileTime(ptr ptr)
@@ -384,7 +385,7 @@
 @ stdcall FindNextFileW(long ptr)
 @ stdcall FindNextStreamW(long ptr)
 @ stdcall FindNextVolumeW(long ptr long)
-# @ stub FindPackagesByPackageFamily
+@ stdcall FindPackagesByPackageFamily(wstr long ptr ptr ptr ptr ptr)
 @ stdcall FindResourceExW(long wstr wstr long)
 @ stdcall FindResourceW(long wstr wstr)
 @ stdcall FindStringOrdinal(long wstr long wstr long long)
@@ -430,7 +431,7 @@
 # @ stub GetApplicationRecoveryCallback
 @ stdcall GetApplicationRestartSettings(long ptr ptr ptr)
 # @ stub GetApplicationUserModelId
-# @ stub GetApplicationUserModelIdFromToken
+@ stdcall GetApplicationUserModelIdFromToken(long ptr ptr)
 # @ stub GetAppliedGPOListInternalA
 # @ stub GetAppliedGPOListInternalW
 @ stub GetCPFileNameFromRegistry
@@ -503,6 +504,7 @@
 @ stdcall GetCurrentPackageFullName(ptr ptr)
 @ stdcall GetCurrentPackageId(ptr ptr)
 @ stdcall GetCurrentPackageInfo(long ptr ptr ptr)
+@ stdcall GetCurrentPackageInfo2(long long ptr ptr ptr)
 @ stdcall GetCurrentPackagePath(ptr ptr)
 # @ stub GetCurrentPackageResourcesContext
 # @ stub GetCurrentPackageSecurityContext
@@ -532,7 +534,7 @@
 @ stdcall GetDurationFormatEx(wstr long ptr int64 wstr ptr long)
 @ stdcall GetDynamicTimeZoneInformation(ptr)
 @ stdcall GetDynamicTimeZoneInformationEffectiveYears(ptr ptr ptr)
-# @ stub GetEffectivePackageStatusForUser
+@ stdcall -arch=win64 GetEffectivePackageStatusForUser()
 # @ stub GetEightBitStringToUnicodeSizeRoutine
 # @ stub GetEightBitStringToUnicodeStringRoutine
 @ stdcall -ret64 -arch=i386,x86_64 GetEnabledXStateFeatures()
@@ -544,6 +546,7 @@
 @ stub GetEraNameCountedString
 @ stdcall GetErrorMode()
 @ stdcall GetExitCodeProcess(long ptr)
+@ stdcall GetExtensionProgIds(ptr wstr wstr ptr ptr)
 @ stdcall GetExitCodeThread(long ptr)
 @ stub GetFallbackDisplayName
 @ stdcall GetFileAttributesA(str)
@@ -633,17 +636,18 @@
 @ stdcall GetOverlappedResult(long ptr ptr long)
 @ stdcall GetOverlappedResultEx(long ptr ptr long long)
 # @ stub GetPackageApplicationContext
-# @ stub GetPackageApplicationIds
+@ stdcall GetPackageApplicationIds(ptr ptr ptr ptr)
 # @ stub GetPackageApplicationProperty
 # @ stub GetPackageApplicationPropertyString
 # @ stub GetPackageApplicationResourcesContext
 # @ stub GetPackageContext
 @ stdcall GetPackageFamilyName(long ptr ptr)
-# @ stub GetPackageFamilyNameFromToken
+@ stdcall GetPackageFamilyNameFromToken(long ptr ptr)
 @ stdcall GetPackageFullName(long ptr ptr)
 # @ stub GetPackageFullNameFromToken
 # @ stub GetPackageId
-# @ stub GetPackageInfo
+@ stdcall GetPackageInfo(ptr long ptr ptr ptr)
+@ stdcall GetPackageInfo2(ptr long long ptr ptr ptr)
 # @ stub GetPackageInstallTime
 # @ stub GetPackageOSMaxVersionTested
 # @ stub GetPackagePath
@@ -709,11 +713,12 @@
 @ stdcall GetSidLengthRequired(long)
 @ stdcall GetSidSubAuthority(ptr long)
 @ stdcall GetSidSubAuthorityCount(ptr)
-# @ stub GetStagedPackageOrigin
-# @ stub GetStagedPackagePathByFullName
+@ stdcall GetStagedPackageOrigin(wstr ptr)
+@ stdcall GetStagedPackagePathByFullName(wstr ptr ptr)
+@ stdcall GetStagedPackagePathByFullName2(wstr long ptr ptr)
 @ stdcall GetStartupInfoW(ptr)
 # @ stub GetStateContainerDepth
-# @ stub GetStateFolder
+@ stdcall -arch=win64 GetStateFolder()
 # @ stub GetStateRootFolder
 # @ stub GetStateRootFolderBase
 # @ stub GetStateSettingsFolder
@@ -725,7 +730,7 @@
 @ stdcall GetStringTypeExW(long long wstr long ptr)
 @ stdcall GetStringTypeW(long wstr long ptr)
 # @ stub GetSystemAppDataFolder
-# @ stub GetSystemAppDataKey
+@ stdcall -arch=win64 GetSystemAppDataKey()
 @ stdcall GetSystemCpuSetInformation(ptr long ptr ptr long)
 @ stdcall GetSystemDefaultLCID()
 @ stdcall GetSystemDefaultLangID()
@@ -909,11 +914,12 @@
 @ stdcall IsDBCSLeadByte(long)
 @ stdcall IsDBCSLeadByteEx(long long)
 @ stdcall IsDebuggerPresent()
-# @ stub IsDeveloperModeEnabled
+@ stdcall -arch=win64 IsDeveloperModeEnabled()
 # @ stub IsDeveloperModePolicyApplied
 @ stdcall IsEnclaveTypeSupported(long)
 # @ stub IsGlobalizationUserSettingsKeyRedirected
 @ stdcall IsInternetESCEnabled()
+@ stdcall -arch=win64 IsMrtResourceRedirectionEnabled()
 @ stdcall IsNLSDefinedString(long long ptr wstr long)
 @ stdcall IsNormalizedString(long wstr long)
 # @ stub IsProcessCritical
@@ -1023,13 +1029,13 @@
 @ stub NlsGetACPFromLocale
 @ stub NlsGetCacheUpdateCount
 @ stub NlsIsUserDefaultLocale
-@ stub NlsUpdateLocale
+@ stdcall -arch=win64 NlsUpdateLocale()
 @ stub NlsUpdateSystemLocale
 @ stdcall NlsValidateLocale(ptr long)
 @ stub NlsWriteEtwEvent
 @ stdcall NormalizeString(long wstr long ptr long)
 @ stub NotifyMountMgr
-@ stub NotifyRedirectedStringChange
+@ stdcall -arch=win64 NotifyRedirectedStringChange()
 @ stdcall ObjectCloseAuditAlarmW(wstr ptr long)
 @ stdcall ObjectDeleteAuditAlarmW(wstr ptr long)
 @ stdcall ObjectOpenAuditAlarmW(wstr ptr wstr wstr ptr long long long ptr long long ptr)
@@ -1042,16 +1048,16 @@
 @ stdcall OpenFileMappingW(long long wstr)
 # @ stub OpenGlobalizationUserSettingsKey
 @ stdcall OpenMutexW(long long wstr)
-# @ stub OpenPackageInfoByFullName
+@ stdcall OpenPackageInfoByFullName(wstr long ptr)
 # @ stub OpenPackageInfoByFullNameForUser
 # @ stub OpenPrivateNamespaceW
 @ stdcall OpenProcess(long long long)
 @ stdcall OpenProcessToken(long long ptr)
 @ stub OpenRegKey
 @ stdcall OpenSemaphoreW(long long wstr)
-# @ stub OpenState
+@ stdcall -arch=win64 OpenState()
 # @ stub OpenStateAtom
-# @ stub OpenStateExplicit
+@ stdcall -arch=win64 OpenStateExplicit()
 # @ stub OpenStateExplicitForUserSid
 # @ stub OpenStateExplicitForUserSidString
 @ stdcall OpenThread(long long long)
@@ -1060,18 +1066,18 @@
 @ stdcall OutputDebugStringA(str)
 @ stdcall OutputDebugStringW(wstr)
 # @ stub OverrideRoamingDataModificationTimesInRange
-# @ stub PackageFamilyNameFromFullName
+@ stdcall PackageFamilyNameFromFullName(wstr ptr ptr)
 # @ stub PackageFamilyNameFromId
 # @ stub PackageFamilyNameFromProductId
 @ stdcall PackageFullNameFromId(ptr ptr ptr)
 # @ stub PackageFullNameFromProductId
 @ stdcall PackageIdFromFullName(wstr long ptr ptr)
 # @ stub PackageIdFromProductId
-# @ stub PackageNameAndPublisherIdFromFamilyName
+@ stdcall PackageNameAndPublisherIdFromFamilyName(wstr ptr ptr ptr ptr)
 # @ stub PackageRelativeApplicationIdFromProductId
 # @ stub PackageSidFromFamilyName
 # @ stub PackageSidFromProductId
-# @ stub ParseApplicationUserModelId
+@ stdcall ParseApplicationUserModelId(wstr ptr ptr ptr ptr)
 @ stdcall ParseURLA(str ptr)
 @ stdcall ParseURLW(wstr ptr)
 @ stdcall PathAddBackslashA(str)
@@ -1227,7 +1233,7 @@
 # @ stub PsmEqualPackage
 # @ stub PsmGetApplicationNameFromKey
 # @ stub PsmGetKeyFromProcess
-# @ stub PsmGetKeyFromToken
+@ stdcall -arch=win64 PsmGetKeyFromToken()
 # @ stub PsmGetPackageFullNameFromKey
 # @ stub PsmIsChildKey
 # @ stub PsmIsDynamicKey
