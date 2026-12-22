@@ -3898,13 +3898,16 @@ fail:
     if (IMAGE_SNAP_BY_ORDINAL(pINT[id].u1.Ordinal))
     {
         DWORD_PTR ord = LOWORD(pINT[id].u1.Ordinal);
-        return syshook(name, (const char *)ord);
+        fp = syshook(name, (const char *)ord);
     }
     else
     {
         const IMAGE_IMPORT_BY_NAME* iibn = get_rva(base, pINT[id].u1.AddressOfData);
-        return syshook(name, (const char *)iibn->Name);
+        fp = syshook(name, (const char *)iibn->Name);
     }
+    /* don't look for the missing function again at each call */
+    if (fp) pIAT[id].u1.Function = (ULONG_PTR)fp;
+    return fp;
 }
 
 /******************************************************************
