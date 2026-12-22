@@ -1562,3 +1562,63 @@ done:
     }
     return set_ntstatus( status );
 }
+
+
+/******************************************************************************
+ * QuerySecurityAccessMask    (kernelbase.@)
+ */
+void WINAPI QuerySecurityAccessMask( SECURITY_INFORMATION info, DWORD *access )
+{
+    *access = 0;
+    if (info & (OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION |
+                DACL_SECURITY_INFORMATION | LABEL_SECURITY_INFORMATION)) *access |= READ_CONTROL;
+    if (info & SACL_SECURITY_INFORMATION) *access |= ACCESS_SYSTEM_SECURITY;
+}
+
+/******************************************************************************
+ * AddSIDToBoundaryDescriptor    (kernelbase.@)
+ */
+BOOL WINAPI AddSIDToBoundaryDescriptor( HANDLE *boundary, PSID sid )
+{
+    FIXME( "(%p, %p): stub\n", boundary, sid );
+    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+    return FALSE;
+}
+
+/******************************************************************************
+ * DeleteBoundaryDescriptor    (kernelbase.@)
+ */
+void WINAPI DeleteBoundaryDescriptor( HANDLE boundary )
+{
+    FIXME( "(%p): stub\n", boundary );
+}
+
+/******************************************************************************
+ * CreatePrivateNamespaceW    (kernelbase.@)
+ */
+HANDLE WINAPI CreatePrivateNamespaceW( SECURITY_ATTRIBUTES *attr, void *boundary, const WCHAR *prefix )
+{
+    FIXME( "(%p, %p, %s): stub\n", attr, boundary, debugstr_w(prefix) );
+    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+    return NULL;
+}
+
+/******************************************************************************
+ * OpenPrivateNamespaceW    (kernelbase.@)
+ */
+HANDLE WINAPI OpenPrivateNamespaceW( void *boundary, const WCHAR *prefix )
+{
+    FIXME( "(%p, %s): stub\n", boundary, debugstr_w(prefix) );
+    SetLastError( ERROR_PATH_NOT_FOUND );
+    return NULL;
+}
+
+/******************************************************************************
+ * ClosePrivateNamespace    (kernelbase.@)
+ */
+BOOLEAN WINAPI ClosePrivateNamespace( HANDLE handle, ULONG flags )
+{
+    FIXME( "(%p, %#lx): stub\n", handle, flags );
+    SetLastError( ERROR_INVALID_HANDLE );
+    return FALSE;
+}

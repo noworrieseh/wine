@@ -1260,3 +1260,14 @@ BOOL WINAPI DECLSPEC_HOTPATCH ZombifyActCtx( HANDLE context )
 {
     return set_ntstatus( RtlZombifyActivationContext( context ));
 }
+
+/* stubs for the native Windows 10 shell; signatures not modelled */
+/***********************************************************************
+ *      LoadStringByReference
+ */
+BOOL WINAPI LoadStringByReference(void)
+{
+    FIXME("stub\n");
+    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
+    return FALSE;
+}

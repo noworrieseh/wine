@@ -523,16 +523,6 @@ BOOL WINAPI CmdBatNotification( BOOL bBatchRunning )
     return FALSE;
 }
 
-/***********************************************************************
- *           RegisterApplicationRestart       (KERNEL32.@)
- */
-HRESULT WINAPI RegisterApplicationRestart(PCWSTR pwzCommandLine, DWORD dwFlags)
-{
-    FIXME("(%s,%ld)\n", debugstr_w(pwzCommandLine), dwFlags);
-
-    return S_OK;
-}
-
 /**********************************************************************
  *           WTSGetActiveConsoleSessionId     (KERNEL32.@)
  */
@@ -886,16 +876,6 @@ BOOL WINAPI GetProcessDEPPolicy(HANDLE process, LPDWORD flags, PBOOL permanent)
 }
 
 /***********************************************************************
- *           UnregisterApplicationRestart       (KERNEL32.@)
- */
-HRESULT WINAPI UnregisterApplicationRestart(void)
-{
-    FIXME(": stub\n");
-    SetLastError(ERROR_CALL_NOT_IMPLEMENTED);
-    return S_OK;
-}
-
-/***********************************************************************
  *           CreateUmsCompletionList   (KERNEL32.@)
  */
 BOOL WINAPI CreateUmsCompletionList(PUMS_COMPLETION_LIST *list)
@@ -1025,4 +1005,33 @@ BOOL WINAPI UmsThreadYield(void *param)
     FIXME( "%p: stub\n", param );
     SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
     return FALSE;
+}
+
+
+/***********************************************************************
+ *           CheckElevationEnabled   (KERNEL32.@)
+ *
+ * User Account Control never asks anything here: CreateProcess elevates the programs whose
+ * manifest requires it on its own.
+ */
+DWORD WINAPI CheckElevationEnabled( BOOL *enabled )
+{
+    TRACE( "%p\n", enabled );
+    if (!enabled) return ERROR_INVALID_PARAMETER;
+    *enabled = FALSE;
+    return ERROR_SUCCESS;
+}
+
+
+/***********************************************************************
+ *           CheckElevation   (KERNEL32.@)
+ *
+ * Returns ERROR_ELEVATION_REQUIRED when the user has to confirm that a program is started.
+ */
+DWORD WINAPI CheckElevation( const WCHAR *app, DWORD *flags, HANDLE token, DWORD *run_level, DWORD *reason )
+{
+    TRACE( "%s %p %p %p %p\n", debugstr_w(app), flags, token, run_level, reason );
+    if (run_level) *run_level = 1;  /* as invoker */
+    if (reason) *reason = 0;
+    return ERROR_SUCCESS;
 }

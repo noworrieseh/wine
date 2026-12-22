@@ -25,7 +25,7 @@
 @ stdcall AddMandatoryAce(ptr long long long ptr)
 @ stdcall AddRefActCtx(ptr)
 # @ stub AddResourceAttributeAce
-# @ stub AddSIDToBoundaryDescriptor
+@ stdcall AddSIDToBoundaryDescriptor(ptr ptr)
 # @ stub AddScopedPolicyIDAce
 @ stdcall AddVectoredContinueHandler(long ptr) ntdll.RtlAddVectoredContinueHandler
 @ stdcall AddVectoredExceptionHandler(long ptr) ntdll.RtlAddVectoredExceptionHandler
@@ -140,7 +140,7 @@
 # @ stub CloseGlobalizationUserSettingsKey
 @ stdcall CloseHandle(long)
 @ stdcall ClosePackageInfo(ptr)
-# @ stub ClosePrivateNamespace
+@ stdcall ClosePrivateNamespace(ptr long)
 @ stdcall ClosePseudoConsole(ptr)
 @ stdcall -arch=win64 CloseState()
 # @ stub CloseStateAtom
@@ -211,7 +211,7 @@
 @ stdcall CreateMutexW(ptr long wstr)
 @ stdcall CreateNamedPipeW(wstr long long long long long long ptr)
 @ stdcall CreatePipe(ptr ptr ptr long)
-# @ stub CreatePrivateNamespaceW
+@ stdcall CreatePrivateNamespaceW(ptr ptr wstr)
 @ stdcall CreatePrivateObjectSecurity(ptr ptr ptr long long ptr)
 @ stdcall CreatePrivateObjectSecurityEx(ptr ptr ptr ptr long long long ptr)
 @ stdcall CreatePrivateObjectSecurityWithMultipleInheritance(ptr ptr ptr ptr long long long long ptr)
@@ -259,7 +259,7 @@
 @ stdcall DelayLoadFailureHook(str str)
 # @ stub DelayLoadFailureHookLookup
 @ stdcall DeleteAce(ptr long)
-# @ stub DeleteBoundaryDescriptor
+@ stdcall DeleteBoundaryDescriptor(ptr)
 @ stdcall DeleteCriticalSection(ptr) ntdll.RtlDeleteCriticalSection
 @ stdcall DeleteFiber(ptr)
 @ stdcall DeleteFileA(str)
@@ -632,7 +632,7 @@
 @ stdcall GetNumberOfConsoleMouseButtons(ptr)
 @ stdcall GetOEMCP()
 # @ stub GetOsManufacturingMode
-# @ stub GetOsSafeBootMode
+@ stdcall GetOsSafeBootMode(ptr)
 @ stdcall GetOverlappedResult(long ptr ptr long)
 @ stdcall GetOverlappedResultEx(long ptr ptr long long)
 # @ stub GetPackageApplicationContext
@@ -665,6 +665,7 @@
 # @ stub GetPackageVolumeSisPath
 @ stdcall GetPackagesByPackageFamily(wstr ptr ptr ptr ptr)
 @ stdcall GetPerformanceInfo(ptr long)
+@ stdcall GetPersistedRegistryLocationW(wstr wstr ptr long ptr)
 @ stdcall GetPhysicallyInstalledSystemMemory(ptr)
 # @ stub GetPreviousFgPolicyRefreshInfoInternal
 @ stdcall GetPriorityClass(long)
@@ -790,7 +791,7 @@
 @ stdcall GetTraceEnableFlags(int64) ntdll.EtwGetTraceEnableFlags
 @ stdcall GetTraceEnableLevel(int64) ntdll.EtwGetTraceEnableLevel
 @ stdcall -ret64 GetTraceLoggerHandle(ptr) ntdll.EtwGetTraceLoggerHandle
-@ stub GetUILanguageInfo
+@ stdcall GetUILanguageInfo(long wstr ptr ptr ptr)
 # @ stub GetUnicodeStringToEightBitSizeRoutine
 # @ stub GetUnicodeStringToEightBitStringRoutine
 @ stdcall GetUserDefaultGeoName(ptr long)
@@ -990,7 +991,7 @@
 @ stdcall LoadResource(long long)
 @ stdcall LoadStringA(long long ptr long)
 @ stub LoadStringBaseExW
-@ stub LoadStringByReference
+@ stdcall LoadStringByReference()
 @ stdcall LoadStringW(long long ptr long)
 @ stdcall LocalAlloc(long long)
 @ stdcall LocalFileTimeToFileTime(ptr ptr)
@@ -1046,11 +1047,11 @@
 @ stdcall OpenFileById(long ptr long long ptr long)
 @ stdcall OpenFileMappingFromApp(long long wstr)
 @ stdcall OpenFileMappingW(long long wstr)
-# @ stub OpenGlobalizationUserSettingsKey
+@ stdcall OpenGlobalizationUserSettingsKey(long ptr ptr)
 @ stdcall OpenMutexW(long long wstr)
 @ stdcall OpenPackageInfoByFullName(wstr long ptr)
 # @ stub OpenPackageInfoByFullNameForUser
-# @ stub OpenPrivateNamespaceW
+@ stdcall OpenPrivateNamespaceW(ptr wstr)
 @ stdcall OpenProcess(long long long)
 @ stdcall OpenProcessToken(long long ptr)
 @ stub OpenRegKey
@@ -1270,7 +1271,7 @@
 @ stub QueryProcessAffinityUpdateMode
 @ stdcall QueryProcessCycleTime(long ptr)
 # @ stub QueryProtectedPolicy
-@ stub QuerySecurityAccessMask
+@ stdcall QuerySecurityAccessMask(long ptr)
 # @ stub QueryStateAtomValueInfo
 # @ stub QueryStateContainerCreatedNew
 # @ stub QueryStateContainerItemInfo
@@ -1293,7 +1294,7 @@
 # @ stub QuirkIsEnabledForPackage2
 # @ stub QuirkIsEnabledForPackage3
 # @ stub QuirkIsEnabledForPackage4
-# @ stub QuirkIsEnabledForProcess
+@ stdcall QuirkIsEnabledForProcess(long ptr)
 @ stdcall RaiseException(long long long ptr)
 @ stdcall RaiseFailFastException(ptr ptr long)
 @ stdcall ReOpenFile(ptr long long long)
@@ -1379,6 +1380,7 @@
 @ stdcall RegSetValueExW(long wstr long long ptr long)
 @ stdcall RegUnLoadKeyA(long str)
 @ stdcall RegUnLoadKeyW(long wstr)
+@ stdcall RegisterApplicationRestart(wstr long)
 # @ stub RegisterBadMemoryNotification
 # @ stub RegisterGPNotificationInternal
 # @ stub RegisterStateChangeNotification
@@ -1414,7 +1416,7 @@
 @ stdcall ResumeThread(long)
 @ stdcall RevertToSelf()
 # @ stub RsopLoggingEnabledInternal
-# @ stub SHCoCreateInstance
+@ stdcall -private SHCoCreateInstance(wstr ptr ptr ptr ptr)
 @ stdcall SHExpandEnvironmentStringsA(str ptr long) ExpandEnvironmentStringsA
 @ stdcall SHExpandEnvironmentStringsW(wstr ptr long) ExpandEnvironmentStringsW
 @ stdcall SHLoadIndirectString(wstr ptr long ptr)
@@ -1604,7 +1606,7 @@
 # @ stub StrChrA_MB
 @ stdcall StrChrIA(str long)
 @ stdcall StrChrIW(wstr long)
-# @ stub StrChrNIW
+@ stdcall StrChrNIW(wstr long long)
 @ stdcall StrChrNW(wstr long long)
 @ stdcall StrChrW(wstr long)
 @ stdcall StrCmpCA(str str)
@@ -1686,6 +1688,7 @@
 @ stdcall UnmapViewOfFile(ptr)
 @ stdcall UnmapViewOfFile2(long ptr long)
 @ stdcall UnmapViewOfFileEx(ptr long)
+@ stdcall UnregisterApplicationRestart()
 # @ stub UnregisterBadMemoryNotification
 # @ stub UnregisterGPNotificationInternal
 # @ stub UnregisterStateChangeNotification
@@ -1792,7 +1795,7 @@
 @ stdcall Wow64GetThreadContext(long ptr)
 @ stdcall Wow64RevertWow64FsRedirection(ptr)
 @ stdcall Wow64SetThreadContext(long ptr)
-# @ stub Wow64SetThreadDefaultGuestMachine
+@ stdcall Wow64SetThreadDefaultGuestMachine(long)
 # @ stub Wow64SuspendThread
 # @ stub -arch=i386 Wow64Transition
 @ stdcall WriteConsoleA(long ptr long ptr ptr)

@@ -916,6 +916,7 @@ BOOL WINAPI /* DECLSPEC_HOTPATCH */ GetProcessMitigationPolicy( HANDLE process, 
                                                           void *buffer, SIZE_T length )
 {
     FIXME( "(%p, %u, %p, %Iu): stub\n", process, policy, buffer, length );
+    if (buffer) memset( buffer, 0, length );  /* no mitigation is active */
     return TRUE;
 }
 

@@ -2155,6 +2155,10 @@ WINBASEAPI BOOL        WINAPI GetXStateFeaturesMask(CONTEXT*,DWORD64*);
 WINBASEAPI ATOM        WINAPI GlobalAddAtomA(LPCSTR);
 WINBASEAPI ATOM        WINAPI GlobalAddAtomW(LPCWSTR);
 #define                       GlobalAddAtom WINELIB_NAME_AW(GlobalAddAtom)
+#define ATOM_FLAG_GLOBAL 0x2
+WINBASEAPI ATOM        WINAPI GlobalAddAtomExA(LPCSTR,DWORD);
+WINBASEAPI ATOM        WINAPI GlobalAddAtomExW(LPCWSTR,DWORD);
+#define                       GlobalAddAtomEx WINELIB_NAME_AW(GlobalAddAtomEx)
 WINBASEAPI HGLOBAL     WINAPI GlobalFree(HGLOBAL);
 WINBASEAPI HGLOBAL     WINAPI GlobalAlloc(UINT,SIZE_T) __WINE_ALLOC_SIZE(2) __WINE_DEALLOC(GlobalFree) __WINE_MALLOC;
 WINBASEAPI SIZE_T      WINAPI GlobalCompact(DWORD);

@@ -819,6 +819,19 @@ BOOL WINAPI Wow64GetThreadContext( HANDLE handle, WOW64_CONTEXT *context)
 
 
 /***********************************************************************
+ *           Wow64SetThreadDefaultGuestMachine   (kernelbase.@)
+ *
+ * Sets the emulated architecture that new processes default to.
+ * Wine does not emulate one, so the previous value is always unknown.
+ */
+USHORT WINAPI Wow64SetThreadDefaultGuestMachine( USHORT machine )
+{
+    TRACE( "%#x\n", machine );
+    return IMAGE_FILE_MACHINE_UNKNOWN;
+}
+
+
+/***********************************************************************
  *           Wow64SetThreadContext   (kernelbase.@)
  */
 BOOL WINAPI Wow64SetThreadContext( HANDLE handle, const WOW64_CONTEXT *context)

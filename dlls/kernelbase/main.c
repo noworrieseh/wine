@@ -21,6 +21,7 @@
 
 #include "ntstatus.h"
 #include "windows.h"
+#include "objbase.h"
 #include "appmodel.h"
 #include "shlwapi.h"
 #include "perflib.h"
@@ -483,6 +484,17 @@ BOOL WINAPI QuirkIsEnabled3(void *unk1, void *unk2)
     return FALSE;
 }
 
+/***********************************************************************
+ *           QuirkIsEnabledForProcess (KERNELBASE.@)
+ */
+BOOL WINAPI QuirkIsEnabledForProcess( HANDLE process, void *quirk )
+{
+    static int once;
+
+    if (!once++) FIXME( "(%p, %p): stub\n", process, quirk );
+    return FALSE;
+}
+
 HRESULT WINAPI QISearch(void *base, const QITAB *table, REFIID riid, void **obj)
 {
     const QITAB *ptr;
@@ -634,6 +646,108 @@ HRESULT WINAPI GetAcceptLanguagesW(WCHAR *langbuf, DWORD *buflen)
 
     *buflen = 0;
     return E_NOT_SUFFICIENT_BUFFER;
+}
+
+/***********************************************************************
+ *           GetPersistedRegistryLocationW   (kernelbase.@)
+ *
+ * State separation is disabled (see RtlIsStateSeparationEnabled), so every
+ * persisted key is at its normal location. Sizes are in bytes.
+ */
+LONG WINAPI GetPersistedRegistryLocationW( const WCHAR *key, const WCHAR *normal_path, WCHAR *buffer,
+                                           DWORD len, DWORD *needed )
+{
+    DWORD size;
+
+    TRACE( "%s, %s, %p, %lu, %p\n", debugstr_w(key), debugstr_w(normal_path), buffer, len, needed );
+
+    if (!normal_path) return ERROR_INVALID_PARAMETER;
+    size = (lstrlenW( normal_path ) + 1) * sizeof(WCHAR);
+    if (needed) *needed = size;
+    if (!buffer || len < size) return ERROR_MORE_DATA;
+    memcpy( buffer, normal_path, size );
+    return ERROR_SUCCESS;
+}
+
+
+/***********************************************************************
+ *           SHCoCreateInstance   (kernelbase.@)
+ *
+ * The api-ms-win-shell-shellcom host. kernelbase sits below COM, so the COM
+ * functions are looked up in combase when first needed.
+ */
+HRESULT WINAPI SHCoCreateInstance( const WCHAR *clsid_str, const CLSID *clsid, IUnknown *outer,
+                                   REFIID riid, void **obj )
+{
+    static HRESULT (WINAPI *pCoCreateInstance)( REFCLSID, IUnknown *, DWORD, REFIID, void ** );
+    static HRESULT (WINAPI *pCLSIDFromString)( const WCHAR *, CLSID * );
+    CLSID id;
+    HRESULT hr;
+
+    TRACE( "%s, %s, %p, %s, %p\n", debugstr_w(clsid_str), debugstr_guid(clsid), outer,
+           debugstr_guid(riid), obj );
+
+    if (!obj) return E_POINTER;
+    *obj = NULL;
+
+    if (!pCoCreateInstance)
+    {
+        HMODULE combase = LoadLibraryW( L"combase.dll" );
+
+        if (!combase) return E_UNEXPECTED;
+        pCLSIDFromString = (void *)GetProcAddress( combase, "CLSIDFromString" );
+        pCoCreateInstance = (void *)GetProcAddress( combase, "CoCreateInstance" );
+        if (!pCoCreateInstance || !pCLSIDFromString) return E_UNEXPECTED;
+    }
+
+    if (!clsid)
+    {
+        if (!clsid_str) return REGDB_E_CLASSNOTREG;
+        if (FAILED(hr = pCLSIDFromString( clsid_str, &id ))) return hr;
+        clsid = &id;
+    }
+    return pCoCreateInstance( clsid, outer, CLSCTX_INPROC_SERVER, riid, obj );
+}
+
+
+/***********************************************************************
+ *           RegisterApplicationRestart   (kernelbase.@)
+ *
+ * Wine has no error reporting service that would restart the process.
+ */
+HRESULT WINAPI RegisterApplicationRestart( const WCHAR *cmdline, DWORD flags )
+{
+    FIXME( "%s, %#lx: stub\n", debugstr_w(cmdline), flags );
+    return S_OK;
+}
+
+
+/***********************************************************************
+ *           UnregisterApplicationRestart   (kernelbase.@)
+ */
+HRESULT WINAPI UnregisterApplicationRestart(void)
+{
+    FIXME( "stub\n" );
+    return S_OK;
+}
+
+
+/***********************************************************************
+ *           GetOsSafeBootMode   (kernelbase.@)
+ *
+ * Wine never runs in safe mode.
+ */
+BOOL WINAPI GetOsSafeBootMode( DWORD *mode )
+{
+    TRACE( "%p\n", mode );
+
+    if (!mode)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    *mode = 0;
+    return TRUE;
 }
 
 HRESULT WINAPI GetIntegratedDisplaySize( double *sz_inches )

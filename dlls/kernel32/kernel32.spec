@@ -145,7 +145,7 @@
 # @ stub AddLocalAlternateComputerNameA
 # @ stub AddLocalAlternateComputerNameW
 @ stdcall -import AddRefActCtx(ptr)
-# @ stub AddSIDToBoundaryDescriptor
+@ stdcall -import AddSIDToBoundaryDescriptor(ptr ptr)
 # @ stub AddSecureMemoryCacheCallback
 @ stdcall AddVectoredContinueHandler(long ptr) NTDLL.RtlAddVectoredContinueHandler
 @ stdcall AddVectoredExceptionHandler(long ptr) NTDLL.RtlAddVectoredExceptionHandler
@@ -215,8 +215,8 @@
 @ stdcall CancelTimerQueueTimer(ptr ptr)
 @ stdcall -import CancelWaitableTimer(long)
 @ stdcall -import ChangeTimerQueueTimer(ptr ptr long long)
-# @ stub CheckElevation
-# @ stub CheckElevationEnabled
+@ stdcall CheckElevation(wstr ptr long ptr ptr)
+@ stdcall CheckElevationEnabled(ptr)
 # @ stub CheckForReadOnlyResource
 @ stdcall CheckNameLegalDOS8Dot3A(str ptr long ptr ptr)
 @ stdcall CheckNameLegalDOS8Dot3W(wstr ptr long ptr ptr)
@@ -225,7 +225,7 @@
 @ stdcall -import ClearCommError(long ptr ptr)
 @ stdcall CloseConsoleHandle(long)
 @ stdcall -import CloseHandle(long)
-# @ stub ClosePrivateNamespace
+@ stdcall -import ClosePrivateNamespace(ptr long)
 @ stdcall CloseProfileUserMapping()
 @ stdcall -import ClosePseudoConsole(ptr)
 @ stub CloseSystemHandle
@@ -314,7 +314,7 @@
 # @ stub CreateNlsSecurityDescriptor
 @ stdcall -import CreatePipe(ptr ptr ptr long)
 # @ stub CreatePrivateNamespaceA
-# @ stub CreatePrivateNamespaceW
+@ stdcall -import CreatePrivateNamespaceW(ptr ptr wstr)
 @ stdcall -import CreateProcessA(str str ptr ptr long long ptr str ptr ptr)
 @ stdcall -import CreateProcessAsUserA(long str str ptr ptr long long ptr str ptr ptr)
 @ stdcall -import CreateProcessAsUserW(long wstr wstr ptr ptr long long ptr wstr ptr ptr)
@@ -365,7 +365,7 @@
 @ stdcall -import DefineDosDeviceW(long wstr wstr)
 @ stdcall -import DelayLoadFailureHook(str str)
 @ stdcall DeleteAtom(long)
-# @ stub DeleteBoundaryDescriptor
+@ stdcall -import DeleteBoundaryDescriptor(ptr)
 @ stdcall DeleteCriticalSection(ptr) NTDLL.RtlDeleteCriticalSection
 @ stdcall -import DeleteFiber(ptr)
 @ stdcall -import DeleteFileA(str)
@@ -894,7 +894,7 @@
 @ stdcall -import GetTimeFormatW(long long ptr wstr ptr long)
 @ stdcall -import GetTimeZoneInformation(ptr)
 @ stdcall -import GetTimeZoneInformationForYear(long ptr ptr)
-# @ stub GetUILanguageInfo
+@ stdcall -import GetUILanguageInfo(long wstr ptr ptr ptr)
 @ stdcall -arch=win64 GetUmsCompletionListEvent(ptr ptr)
 # @ stub -arch=win64 GetUmsSystemThreadInformation
 @ stdcall -import GetUserDefaultLCID()
@@ -921,6 +921,8 @@
 @ stdcall -import -arch=i386,x86_64 GetXStateFeaturesMask(ptr ptr)
 @ stdcall -import -arch=i386,x86_64 SetXStateFeaturesMask(ptr int64)
 @ stdcall GlobalAddAtomA(str)
+@ stdcall GlobalAddAtomExA(str long)
+@ stdcall GlobalAddAtomExW(wstr long)
 @ stdcall GlobalAddAtomW(wstr)
 @ stdcall -import GlobalAlloc(long long)
 @ stdcall GlobalCompact(long)
@@ -1159,7 +1161,7 @@
 @ stdcall OpenMutexA(long long str)
 @ stdcall -import OpenMutexW(long long wstr)
 # @ stub OpenPrivateNamespaceA
-# @ stub OpenPrivateNamespaceW
+@ stdcall -import OpenPrivateNamespaceW(ptr wstr)
 @ stdcall -import OpenProcess(long long long)
 @ stdcall -import OpenProcessToken(long long ptr)
 @ stdcall OpenProfileUserMapping()
@@ -1286,7 +1288,7 @@
 @ stdcall -private -import RegUnLoadKeyA(long str)
 @ stdcall -private -import RegUnLoadKeyW(long wstr)
 @ stdcall RegisterApplicationRecoveryCallback(ptr ptr long long)
-@ stdcall RegisterApplicationRestart(wstr long)
+@ stdcall -import RegisterApplicationRestart(wstr long)
 @ stub RegisterConsoleIME
 @ stub RegisterConsoleOS2
 @ stub RegisterConsoleVDM
@@ -1592,7 +1594,7 @@
 @ stdcall -import UnmapViewOfFile(ptr)
 @ stdcall -import UnmapViewOfFileEx(ptr long)
 # @ stub UnregisterApplicationRecoveryCallback
-@ stdcall UnregisterApplicationRestart()
+@ stdcall -import UnregisterApplicationRestart()
 # @ stub UnregisterConsoleIME
 @ stdcall UnregisterWait(long)
 @ stdcall -import UnregisterWaitEx(long long)

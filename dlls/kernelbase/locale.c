@@ -6595,6 +6595,21 @@ LANGID WINAPI DECLSPEC_HOTPATCH GetUserDefaultUILanguage(void)
 
 
 /******************************************************************************
+ *	OpenGlobalizationUserSettingsKey   (kernelbase.@)
+ *
+ * Opens the user's globalization settings, HKCU\Control Panel\International.
+ * The second parameter is only used by state-separated Windows editions.
+ */
+LSTATUS WINAPI OpenGlobalizationUserSettingsKey( REGSAM access, void *reserved, HKEY *key )
+{
+    TRACE( "%#lx, %p, %p\n", access, reserved, key );
+
+    if (!key) return ERROR_INVALID_PARAMETER;
+    return RegOpenKeyExW( HKEY_CURRENT_USER, L"Control Panel\\International", 0, access, key );
+}
+
+
+/******************************************************************************
  *	GetUserGeoID   (kernelbase.@)
  */
 GEOID WINAPI DECLSPEC_HOTPATCH GetUserGeoID( GEOCLASS geoclass )
@@ -6634,6 +6649,58 @@ BOOL WINAPI DECLSPEC_HOTPATCH GetUserPreferredUILanguages( DWORD flags, ULONG *c
                                                            WCHAR *buffer, ULONG *size )
 {
     return set_ntstatus( RtlGetUserPreferredUILanguages( flags, 0, count, buffer, size ));
+}
+
+
+/******************************************************************************
+ *	GetUILanguageInfo   (kernelbase.@)
+ *
+ * Only the user's UI language is installed, and it has no fallbacks.
+ */
+BOOL WINAPI GetUILanguageInfo( DWORD flags, const WCHAR *languages, WCHAR *fallback,
+                               DWORD *fallback_len, DWORD *attributes )
+{
+    static const DWORD supported = MUI_LANGUAGE_ID | MUI_LANGUAGE_NAME | MUI_CONSOLE_FILTER |
+                                   MUI_COMPLEX_SCRIPT_FILTER;
+    LANGID ui_id = GetUserDefaultUILanguage();
+    WCHAR ui_name[LOCALE_NAME_MAX_LENGTH];
+    const WCHAR *lang;
+    DWORD attr = 0;
+
+    TRACE( "%#lx, %s, %p, %p, %p\n", flags, debugstr_w(languages), fallback, fallback_len, attributes );
+
+    if ((flags & ~supported) || ((flags & MUI_LANGUAGE_ID) && (flags & MUI_LANGUAGE_NAME)) ||
+        !languages || !*languages || !attributes)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+
+    if (!LCIDToLocaleName( MAKELCID( ui_id, SORT_DEFAULT ), ui_name, ARRAY_SIZE(ui_name), 0 ))
+        ui_name[0] = 0;
+    for (lang = languages; *lang; lang += lstrlenW( lang ) + 1)
+    {
+        BOOL match;
+
+        if (flags & MUI_LANGUAGE_ID) match = wcstoul( lang, NULL, 16 ) == ui_id;
+        else match = ui_name[0] && CompareStringOrdinal( lang, -1, ui_name, -1, TRUE ) == CSTR_EQUAL;
+        if (match) attr |= MUI_FULL_LANGUAGE | MUI_LANGUAGE_INSTALLED | MUI_LANGUAGE_LICENSED;
+    }
+    *attributes = attr;
+
+    /* the fallback list is empty: just the terminating double null */
+    if (fallback_len)
+    {
+        if (fallback && *fallback_len >= 2) fallback[0] = fallback[1] = 0;
+        else if (fallback || *fallback_len)
+        {
+            *fallback_len = 2;
+            SetLastError( ERROR_INSUFFICIENT_BUFFER );
+            return FALSE;
+        }
+        *fallback_len = 2;
+    }
+    return TRUE;
 }
 
 

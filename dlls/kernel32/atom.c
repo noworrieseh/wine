@@ -32,6 +32,9 @@
 
 #include "wine/exception.h"
 #include "kernel_private.h"
+#include "wine/debug.h"
+
+WINE_DEFAULT_DEBUG_CHANNEL(atom);
 
 #define MAX_ATOM_LEN 255
 #define IS_INTATOM(x)   (((ULONG_PTR)(x) >> 16) == 0)
@@ -172,6 +175,28 @@ ATOM WINAPI GlobalAddAtomW( LPCWSTR str )
         if (!set_ntstatus( NtAddAtom( str, lstrlenW( str ) * sizeof(WCHAR), &atom ))) return 0;
     }
     return atom;
+}
+
+
+/***********************************************************************
+ *           GlobalAddAtomExW   (KERNEL32.@)
+ *
+ * The flags only select the cross-session atom table, and Wine has one session.
+ */
+ATOM WINAPI GlobalAddAtomExW( LPCWSTR str, DWORD flags )
+{
+    if (flags & ~ATOM_FLAG_GLOBAL) FIXME( "unknown flags %#lx\n", flags );
+    return GlobalAddAtomW( str );
+}
+
+
+/***********************************************************************
+ *           GlobalAddAtomExA   (KERNEL32.@)
+ */
+ATOM WINAPI GlobalAddAtomExA( LPCSTR str, DWORD flags )
+{
+    if (flags & ~ATOM_FLAG_GLOBAL) FIXME( "unknown flags %#lx\n", flags );
+    return GlobalAddAtomA( str );
 }
 
 
