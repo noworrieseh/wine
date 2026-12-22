@@ -317,7 +317,7 @@ HRESULT __thiscall fnTextSrv_TxGetText( ITextServices *iface, BSTR *text )
         ME_GetTextW( services->editor, bstr, length, &start, INT_MAX, FALSE, FALSE );
         *text = bstr;
     }
-    else *text = NULL;
+    else if (!(*text = SysAllocString( L"" ))) return E_OUTOFMEMORY;
 
     return S_OK;
 }

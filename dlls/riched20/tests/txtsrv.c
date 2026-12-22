@@ -715,13 +715,14 @@ static void test_TxGetText(void)
     REOBJECT reobject;
     ITextHost *host;
     HRESULT hres;
-    BSTR rettext;
+    BSTR rettext = NULL;
 
     if (!init_texthost(&txtserv, &host))
         return;
 
     hres = ITextServices_TxGetText(txtserv, &rettext);
     ok(hres == S_OK, "ITextServices_TxGetText failed (result = %lx)\n", hres);
+    ok(rettext && !*rettext, "Got wrong content: %s.\n", debugstr_w(rettext));
     SysFreeString(rettext);
 
     hres = ITextServices_TxSetText(txtserv, L"abcdefg");
