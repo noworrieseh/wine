@@ -137,6 +137,7 @@ enum macdrv_window_messages
     WM_MACDRV_CREATE_REMOTE_LAYER,
     WM_MACDRV_RELEASE_REMOTE_LAYER,
     WM_MACDRV_INACTIVE_WINDOW_COMMAND,
+    WM_MACDRV_HIDE_CLIENT_VIEW,
 };
 
 struct macdrv_thread_data
@@ -262,6 +263,7 @@ extern bool macdrv_client_surface_acquire_metal_swapchain(struct macdrv_client_s
 
 extern struct macdrv_win_data *get_win_data(HWND hwnd);
 extern void release_win_data(struct macdrv_win_data *data);
+extern void hide_client_view(HWND hwnd);
 extern void init_win_context(void);
 extern WineWindow *macdrv_get_cocoa_window(HWND hwnd, bool require_on_screen);
 extern RGNDATA *get_region_data(HRGN hrgn, HDC hdc_lptodp);

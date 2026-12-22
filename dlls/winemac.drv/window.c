@@ -209,6 +209,32 @@ void release_win_data(struct macdrv_win_data *data)
 
 
 /***********************************************************************
+ *              hide_client_view
+ *
+ * Hide the view that a client surface was drawn to, when the window is drawn with its window
+ * surface again. Window surfaces are also flushed with the win32u user lock held, and other
+ * threads take that one while they hold win_data_mutex. Waiting for the mutex here could
+ * deadlock: when it's taken, let the thread of the window do this later.
+ */
+void hide_client_view(HWND hwnd)
+{
+    struct macdrv_win_data *data;
+
+    if (pthread_mutex_trylock(&win_data_mutex))
+    {
+        NtUserPostMessage(hwnd, WM_MACDRV_HIDE_CLIENT_VIEW, 0, 0);
+        return;
+    }
+    if (win_datas && (data = (struct macdrv_win_data*)CFDictionaryGetValue(win_datas, hwnd)) && data->client_view)
+    {
+        macdrv_set_view_hidden(data->client_view, TRUE);
+        data->client_view = NULL;
+    }
+    pthread_mutex_unlock(&win_data_mutex);
+}
+
+
+/***********************************************************************
  *              macdrv_get_cocoa_window
  *
  * Return the Mac window associated with the full area of a window
@@ -1549,6 +1575,9 @@ LRESULT macdrv_WindowMessage(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     switch(msg)
     {
+    case WM_MACDRV_HIDE_CLIENT_VIEW:
+        hide_client_view(hwnd);
+        return 0;
     case WM_MACDRV_SET_WIN_REGION:
         if ((data = get_win_data(hwnd)))
         {
