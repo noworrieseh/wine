@@ -4375,3 +4375,17 @@ struct fd_desc
 @REPLY
     obj_handle_t        handle;         /* handle to the ALPC port */
 @END
+
+
+/* Register a window for the shell hook messages of its desktop */
+@REQ(register_shell_hook)
+    user_handle_t       window;         /* handle to the window */
+    unsigned int        msg;            /* message to post, or 0 to unregister */
+@END
+
+
+/* Tell the shell hook windows about a change that the server doesn't see */
+@REQ(notify_shell_hook)
+    user_handle_t       window;         /* handle to the changed window */
+    int                 code;           /* HSHELL_REDRAW or HSHELL_FLASH */
+@END

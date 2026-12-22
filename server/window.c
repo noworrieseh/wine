@@ -76,6 +76,7 @@ struct window
     unsigned int     is_layered : 1;  /* has layered info been set? */
     unsigned int     is_orphan : 1;   /* is window orphaned */
     unsigned int     set_foreground : 1;/* has window been foreground once */
+    unsigned int     is_task : 1;     /* has it been reported to the shell? */
     unsigned int     color_key;       /* color key for a layered window */
     unsigned int     alpha;           /* alpha value for a layered window */
     unsigned int     layered_flags;   /* flags for a layered window */
@@ -86,6 +87,14 @@ struct window
     int              prop_alloc;      /* number of allocated window properties */
     struct property *properties;      /* window properties array */
     window_shm_t    *shared;          /* window in session shared memory */
+};
+
+/* window that is registered for shell hook messages */
+struct shell_hook
+{
+    struct list      entry;           /* entry in desktop list */
+    struct window   *win;             /* registered window */
+    unsigned int     msg;             /* message to post */
 };
 
 C_ASSERT( sizeof(window_shm_t) == offsetof(window_shm_t, extra[0]) );
@@ -173,6 +182,50 @@ static inline int is_desktop_window( const struct window *win )
 static bool is_toplevel( const struct window *win )
 {
     return !win->parent || is_desktop_window( win->parent );
+}
+
+/* tell the registered windows about a change of the top-level windows */
+void post_shell_hook_message( struct desktop *desktop, unsigned int code, user_handle_t handle )
+{
+    struct shell_hook *hook;
+
+    LIST_FOR_EACH_ENTRY( hook, &desktop->shell_hooks, struct shell_hook, entry )
+        post_message( hook->win->handle, hook->msg, code, handle );
+}
+
+/* remove the shell hook of a window */
+static void remove_shell_hook( struct window *win )
+{
+    struct shell_hook *hook;
+
+    LIST_FOR_EACH_ENTRY( hook, &win->desktop->shell_hooks, struct shell_hook, entry )
+    {
+        if (hook->win != win) continue;
+        list_remove( &hook->entry );
+        free( hook );
+        return;
+    }
+}
+
+/* check if the window belongs in a list of running applications */
+static bool is_task_window( struct window *win )
+{
+    unsigned int ex_style = win->shared->info.style.ex;
+
+    if (!(win->shared->info.style.ws & WS_VISIBLE)) return false;
+    if (!win->parent || win->parent != win->desktop->top_window) return false;
+    if (ex_style & WS_EX_APPWINDOW) return true;
+    return !win->owner && !(ex_style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE));
+}
+
+/* tell the shell if the window became an application window, or stopped being one */
+static void update_task_window( struct window *win )
+{
+    bool is_task = is_task_window( win );
+
+    if (win->is_task == is_task) return;
+    win->is_task = is_task;
+    post_shell_hook_message( win->desktop, is_task ? HSHELL_WINDOWCREATED : HSHELL_WINDOWDESTROYED, win->handle );
 }
 
 /* check if window is orphaned */
@@ -743,6 +796,7 @@ static struct window *create_window( struct window *parent, struct window *owner
     win->is_layered     = 0;
     win->is_orphan      = 0;
     win->set_foreground = 0;
+    win->is_task        = 0;
     win->text           = NULL;
     win->text_len       = 0;
     win->paint_flags    = 0;
@@ -2215,6 +2269,7 @@ void free_window_handle( struct window *win )
         validate_whole_window( win );
         validate_children( win );
     }
+    update_task_window( win );
 
     /* destroy all children */
     LIST_FOR_EACH_ENTRY_SAFE( child, next, &win->children, struct window, entry )
@@ -2239,6 +2294,7 @@ void free_window_handle( struct window *win )
     if (win == win->desktop->shell_listview) win->desktop->shell_listview = NULL;
     if (win == win->desktop->progman_window) win->desktop->progman_window = NULL;
     if (win == win->desktop->taskman_window) win->desktop->taskman_window = NULL;
+    remove_shell_hook( win );
     free_hotkeys( win->desktop, win->handle );
     cleanup_clipboard_window( win->desktop, win->handle );
     destroy_properties( win );
@@ -2406,6 +2462,7 @@ DECL_HANDLER(set_parent)
     reply->old_parent  = win->parent->handle;
     reply->full_parent = parent ? parent->handle : 0;
     set_parent_window( win, parent );
+    update_task_window( win );
 }
 
 
@@ -2511,6 +2568,7 @@ DECL_HANDLER(set_window_owner)
 
     reply->prev_owner = win->owner;
     reply->full_owner = win->owner = owner ? owner->handle : 0;
+    update_task_window( win );
 }
 
 
@@ -2616,6 +2674,7 @@ DECL_HANDLER(set_window_info)
         }
     }
     SHARED_WRITE_END;
+    if (req->offset == GWL_STYLE || req->offset == GWL_EXSTYLE) update_task_window( win );
 }
 
 
@@ -2871,6 +2930,7 @@ DECL_HANDLER(set_window_pos)
     if (old_visible && is_visible( win ) && (memcmp( &old_client, &win->client_rect, sizeof(old_client) )
         || memcmp( &old_window, &win->window_rect, sizeof(old_window) )))
         update_cursor_pos( win->desktop );
+    update_task_window( win );
 
     reply->new_style = win->shared->info.style.ws;
     reply->new_ex_style = win->shared->info.style.ex;
@@ -2961,6 +3021,7 @@ DECL_HANDLER(set_window_text)
     free( win->text );
     win->text = text;
     win->text_len = len;
+    if (win->is_task) post_shell_hook_message( win->desktop, HSHELL_REDRAW, win->handle );
 }
 
 
@@ -3424,4 +3485,33 @@ DECL_HANDLER(set_window_layered_info)
         if (!was_layered) redraw_window( win, 0, RDW_ALLCHILDREN | RDW_INVALIDATE | RDW_ERASE | RDW_FRAME, 0 );
     }
     else set_win32_error( ERROR_INVALID_WINDOW_HANDLE );
+}
+
+/* register a window for the shell hook messages of its desktop */
+DECL_HANDLER(register_shell_hook)
+{
+    struct window *win = get_window( req->window );
+    struct shell_hook *hook;
+
+    if (!win) return;
+    if (win->thread != current)
+    {
+        set_error( STATUS_ACCESS_DENIED );
+        return;
+    }
+    remove_shell_hook( win );
+    if (!req->msg || !(hook = mem_alloc( sizeof(*hook) ))) return;
+    hook->win = win;
+    hook->msg = req->msg;
+    list_add_tail( &win->desktop->shell_hooks, &hook->entry );
+}
+
+/* tell the shell hook windows about a change that the server doesn't see */
+DECL_HANDLER(notify_shell_hook)
+{
+    struct window *win = get_window( req->window );
+
+    if (!win) return;
+    if (req->code != HSHELL_REDRAW && req->code != HSHELL_FLASH) set_error( STATUS_INVALID_PARAMETER );
+    else if (win->is_task) post_shell_hook_message( win->desktop, req->code, win->handle );
 }

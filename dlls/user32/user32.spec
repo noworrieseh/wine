@@ -391,7 +391,7 @@
 @ stdcall DeferWindowPos(long long long long long long long long)
 # @ stub DeferWindowPosAndBand
 @ stdcall DeleteMenu(long long long) NtUserDeleteMenu
-@ stdcall DeregisterShellHookWindow(long)
+@ stdcall DeregisterShellHookWindow(long) NtUserDeregisterShellHookWindow
 @ stdcall DestroyAcceleratorTable(long) NtUserDestroyAcceleratorTable
 @ stdcall DestroyCaret() NtUserDestroyCaret
 @ stdcall DestroyCursor(long)
@@ -973,7 +973,7 @@
 @ stdcall -import RegisterRawInputDevices(ptr long long) NtUserRegisterRawInputDevices
 @ stdcall RegisterServicesProcess(long)
 # @ stub RegisterSessionPort
-@ stdcall RegisterShellHookWindow(long)
+@ stdcall RegisterShellHookWindow(long) NtUserRegisterShellHookWindow
 @ stdcall RegisterSuspendResumeNotification(long long)
 @ stdcall RegisterSystemThread(long long)
 @ stdcall RegisterTasklist(long)

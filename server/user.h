@@ -74,6 +74,8 @@ struct desktop
     struct window       *shell_listview;   /* shell list view window for this desktop */
     struct window       *progman_window;   /* progman window for this desktop */
     struct window       *taskman_window;   /* taskman window for this desktop */
+    struct list          shell_hooks;      /* windows registered for shell hook messages */
+    user_handle_t        shell_active;     /* last active window reported to them */
     struct hook_table   *global_hooks;     /* table of global hooks on this desktop */
     struct list          hotkeys;          /* list of registered hotkeys */
     struct list          pointers;         /* list of active pointers */
@@ -124,6 +126,7 @@ extern void detach_thread_input( struct msg_queue *queue_from, struct msg_queue 
 extern void set_clip_rectangle( struct desktop *desktop, const struct rectangle *rect,
                                 unsigned int flags, int reset );
 extern void update_cursor_pos( struct desktop *desktop );
+extern void post_shell_hook_message( struct desktop *desktop, unsigned int code, user_handle_t handle );
 extern void post_message( user_handle_t win, unsigned int message,
                           lparam_t wparam, lparam_t lparam );
 extern void send_notify_message( user_handle_t win, unsigned int message,

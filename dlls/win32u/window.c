@@ -5363,6 +5363,7 @@ BOOL WINAPI NtUserFlashWindowEx( FLASHWINFO *info )
         }
         release_win_ptr( win );
         user_driver->pFlashWindowEx( info );
+        if (info->dwFlags & FLASHW_TRAY) notify_shell_hook( info->hwnd, HSHELL_FLASH );
         return TRUE;
     }
     else
@@ -5383,6 +5384,7 @@ BOOL WINAPI NtUserFlashWindowEx( FLASHWINFO *info )
             send_notify_message( hwnd, WM_NCACTIVATE, wparam, 0, 0 );
 
         user_driver->pFlashWindowEx( info );
+        if (info->dwFlags & FLASHW_TRAY) notify_shell_hook( info->hwnd, HSHELL_FLASH );
         return wparam;
     }
 }
@@ -6774,6 +6776,55 @@ HWND get_taskman_window(void)
     }
     SERVER_END_REQ;
     return ret;
+}
+
+/* register a window for the messages about top-level windows, or unregister it */
+static BOOL register_shell_hook_window( HWND hwnd, BOOL enable )
+{
+    static const WCHAR shellhookW[] = {'S','H','E','L','L','H','O','O','K',0};
+    UNICODE_STRING name = RTL_CONSTANT_STRING( shellhookW );
+    UINT msg = enable ? NtUserRegisterWindowMessage( &name ) : 0;
+    BOOL ret;
+
+    if (enable && !msg) return FALSE;
+    SERVER_START_REQ( register_shell_hook )
+    {
+        req->window = wine_server_user_handle( hwnd );
+        req->msg    = msg;
+        ret = !wine_server_call_err( req );
+    }
+    SERVER_END_REQ;
+    return ret;
+}
+
+/***********************************************************************
+ *           NtUserRegisterShellHookWindow (win32u.@)
+ */
+BOOL WINAPI NtUserRegisterShellHookWindow( HWND hwnd )
+{
+    TRACE( "%p\n", hwnd );
+    return register_shell_hook_window( hwnd, TRUE );
+}
+
+/***********************************************************************
+ *           NtUserDeregisterShellHookWindow (win32u.@)
+ */
+BOOL WINAPI NtUserDeregisterShellHookWindow( HWND hwnd )
+{
+    TRACE( "%p\n", hwnd );
+    return register_shell_hook_window( hwnd, FALSE );
+}
+
+/* tell the shell about a change of a top-level window that the server doesn't see */
+void notify_shell_hook( HWND hwnd, int code )
+{
+    SERVER_START_REQ( notify_shell_hook )
+    {
+        req->window = wine_server_user_handle( hwnd );
+        req->code   = code;
+        wine_server_call( req );
+    }
+    SERVER_END_REQ;
 }
 
 /***********************************************************************

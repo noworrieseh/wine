@@ -6269,6 +6269,34 @@ struct alpc_create_port_reply
 };
 
 
+
+struct register_shell_hook_request
+{
+    struct request_header __header;
+    user_handle_t       window;
+    unsigned int        msg;
+    char __pad_20[4];
+};
+struct register_shell_hook_reply
+{
+    struct reply_header __header;
+};
+
+
+
+struct notify_shell_hook_request
+{
+    struct request_header __header;
+    user_handle_t       window;
+    int                 code;
+    char __pad_20[4];
+};
+struct notify_shell_hook_reply
+{
+    struct reply_header __header;
+};
+
+
 enum request
 {
     REQ_new_process,
@@ -6578,6 +6606,8 @@ enum request
     REQ_d3dkmt_sync_wait,
     REQ_d3dkmt_sync_signal,
     REQ_alpc_create_port,
+    REQ_register_shell_hook,
+    REQ_notify_shell_hook,
     REQ_NB_REQUESTS
 };
 
@@ -6892,6 +6922,8 @@ union generic_request
     struct d3dkmt_sync_wait_request d3dkmt_sync_wait_request;
     struct d3dkmt_sync_signal_request d3dkmt_sync_signal_request;
     struct alpc_create_port_request alpc_create_port_request;
+    struct register_shell_hook_request register_shell_hook_request;
+    struct notify_shell_hook_request notify_shell_hook_request;
 };
 union generic_reply
 {
@@ -7204,8 +7236,10 @@ union generic_reply
     struct d3dkmt_sync_wait_reply d3dkmt_sync_wait_reply;
     struct d3dkmt_sync_signal_reply d3dkmt_sync_signal_reply;
     struct alpc_create_port_reply alpc_create_port_reply;
+    struct register_shell_hook_reply register_shell_hook_reply;
+    struct notify_shell_hook_reply notify_shell_hook_reply;
 };
 
-#define SERVER_PROTOCOL_VERSION 993
+#define SERVER_PROTOCOL_VERSION 994
 
 #endif /* __WINE_WINE_SERVER_PROTOCOL_H */

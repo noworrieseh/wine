@@ -435,6 +435,7 @@ static HICON set_window_icon( HWND hwnd, WPARAM type, HICON icon )
         NtGdiDeleteObjectApp( ii.hbmColor );
         NtGdiDeleteObjectApp( ii.hbmMask );
     }
+    if (!is_child) notify_shell_hook( hwnd, HSHELL_REDRAW );
 
     return ret;
 }

@@ -314,6 +314,8 @@ DECL_HANDLER(d3dkmt_mutex_release);
 DECL_HANDLER(d3dkmt_sync_wait);
 DECL_HANDLER(d3dkmt_sync_signal);
 DECL_HANDLER(alpc_create_port);
+DECL_HANDLER(register_shell_hook);
+DECL_HANDLER(notify_shell_hook);
 
 typedef void (*req_handler)( const void *req, void *reply );
 static const req_handler req_handlers[REQ_NB_REQUESTS] =
@@ -625,6 +627,8 @@ static const req_handler req_handlers[REQ_NB_REQUESTS] =
     (req_handler)req_d3dkmt_sync_wait,
     (req_handler)req_d3dkmt_sync_signal,
     (req_handler)req_alpc_create_port,
+    (req_handler)req_register_shell_hook,
+    (req_handler)req_notify_shell_hook,
 };
 
 C_ASSERT( sizeof(abstime_t) == 8 );
@@ -2386,3 +2390,9 @@ C_ASSERT( offsetof(struct alpc_create_port_request, max_msg_len) == 16 );
 C_ASSERT( sizeof(struct alpc_create_port_request) == 24 );
 C_ASSERT( offsetof(struct alpc_create_port_reply, handle) == 8 );
 C_ASSERT( sizeof(struct alpc_create_port_reply) == 16 );
+C_ASSERT( offsetof(struct register_shell_hook_request, window) == 12 );
+C_ASSERT( offsetof(struct register_shell_hook_request, msg) == 16 );
+C_ASSERT( sizeof(struct register_shell_hook_request) == 24 );
+C_ASSERT( offsetof(struct notify_shell_hook_request, window) == 12 );
+C_ASSERT( offsetof(struct notify_shell_hook_request, code) == 16 );
+C_ASSERT( sizeof(struct notify_shell_hook_request) == 24 );

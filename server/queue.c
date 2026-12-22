@@ -645,6 +645,16 @@ void set_clip_rectangle( struct desktop *desktop, const struct rectangle *rect, 
         queue_cursor_message( desktop, 0, WM_WINE_CLIPCURSOR, flags, reset );
 }
 
+/* tell the shell when another window becomes the active one of the foreground thread */
+static void update_shell_active_window( struct desktop *desktop )
+{
+    user_handle_t active = desktop->foreground_input ? desktop->foreground_input->shared->active : 0;
+
+    if (desktop->shell_active == active) return;
+    desktop->shell_active = active;
+    post_shell_hook_message( desktop, HSHELL_WINDOWACTIVATED, active );
+}
+
 /* change the foreground input and reset the cursor clip rect */
 static void set_foreground_input( struct desktop *desktop, struct process *process, struct thread_input *input )
 {
@@ -672,6 +682,7 @@ static void set_foreground_input( struct desktop *desktop, struct process *proce
         SHARED_WRITE_END;
     }
     SHARED_WRITE_END;
+    update_shell_active_window( desktop );
 }
 
 /* get the hook table for a given thread */
@@ -3914,6 +3925,8 @@ DECL_HANDLER(set_active_window)
                 shared->active = get_user_full_handle( req->handle );
             }
             SHARED_WRITE_END;
+            if (queue->input->desktop->foreground_input == queue->input)
+                update_shell_active_window( queue->input->desktop );
         }
         else set_error( STATUS_INVALID_HANDLE );
     }

@@ -275,6 +275,7 @@ static bool desktop_init( struct object *obj, const void *init_data )
     desktop->shell_listview = NULL;
     desktop->progman_window = NULL;
     desktop->taskman_window = NULL;
+    desktop->shell_active = 0;
     desktop->global_hooks = NULL;
     desktop->close_timeout = NULL;
     desktop->foreground_input = NULL;
@@ -287,6 +288,7 @@ static bool desktop_init( struct object *obj, const void *init_data )
     list_init( &desktop->threads );
     list_init( &desktop->hotkeys );
     list_init( &desktop->pointers );
+    list_init( &desktop->shell_hooks );
     list_add_tail( &winstation->desktops, &desktop->entry );
 
     SHARED_WRITE_BEGIN( desktop->shared, desktop_shm_t )
