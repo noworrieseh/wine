@@ -17,6 +17,7 @@
  */
 
 #include <stdarg.h>
+#include <stdlib.h>
 
 #include "windef.h"
 #include "winbase.h"
@@ -59,6 +60,29 @@ HRESULT WINAPI GetFontFallbackLanguageList(const WCHAR *lang, size_t buffer_leng
 
 HRESULT WINAPI GetUserLanguages(WCHAR delim, HSTRING *langs)
 {
-    FIXME("%lc, %p\n", delim, langs);
-    return S_OK;
+    ULONG count, size = 0;
+    WCHAR *buffer, *p;
+    HRESULT hr;
+
+    TRACE("%s, %p\n", debugstr_wn(&delim, 1), langs);
+
+    if (!langs)
+        return E_INVALIDARG;
+    *langs = NULL;
+
+    if (!GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, NULL, &size))
+        return HRESULT_FROM_WIN32(GetLastError());
+    if (!(buffer = malloc(size * sizeof(WCHAR))))
+        return E_OUTOFMEMORY;
+    if (GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &count, buffer, &size) && *buffer)
+    {
+        /* "a\0b\0\0" -> "a;b" */
+        for (p = buffer + wcslen(buffer); p[1]; p += wcslen(p))
+            *p = delim;
+        hr = WindowsCreateString(buffer, p - buffer, langs);
+    }
+    else hr = E_FAIL;
+
+    free(buffer);
+    return hr;
 }
