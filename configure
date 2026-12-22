@@ -1429,6 +1429,7 @@ enable_opcservices
 enable_opencl
 enable_opengl32
 enable_packager
+enable_pcacli
 enable_pdh
 enable_photometadatahandler
 enable_pidgen
@@ -22705,6 +22706,7 @@ wine_fn_config_makefile dlls/opengl32 enable_opengl32
 wine_fn_config_makefile dlls/opengl32/tests enable_tests
 wine_fn_config_makefile dlls/packager enable_packager
 wine_fn_config_makefile dlls/packager/tests enable_tests
+wine_fn_config_makefile dlls/pcacli enable_pcacli
 wine_fn_config_makefile dlls/pdh enable_pdh
 wine_fn_config_makefile dlls/pdh/tests enable_tests
 wine_fn_config_makefile dlls/photometadatahandler enable_photometadatahandler

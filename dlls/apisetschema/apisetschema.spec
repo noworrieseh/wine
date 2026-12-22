@@ -359,6 +359,7 @@ apiset ext-ms-win-advapi32-registry-l1-1-0 = advapi32.dll
 apiset ext-ms-win-advapi32-safer-l1-1-0 = advapi32.dll
 apiset ext-ms-win-advapi32-shutdown-l1-1-0 = advapi32.dll
 apiset ext-ms-win-appcompat-apphelp-l1-1-2 = apphelp.dll
+apiset ext-ms-win-appcompat-pcacli-l1-1-0 = pcacli.dll
 apiset ext-ms-win-appmodel-appcontainerpath-l1-1-0 =
 apiset ext-ms-win-appmodel-datasharingservice-extensions-l1-1-0 =
 apiset ext-ms-win-appmodel-deployment-l1-1-1 =
