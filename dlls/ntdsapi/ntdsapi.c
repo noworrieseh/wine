@@ -297,3 +297,20 @@ DWORD WINAPI DsCrackNamesW(HANDLE handle, DS_NAME_FLAGS flags, DS_NAME_FORMAT of
     FIXME("(%p %u %u %u %lu %p %p stub\n", handle, flags, offered, desired, num, names, result);
     return ERROR_CALL_NOT_IMPLEMENTED;
 }
+
+/***********************************************************************
+ *             DsUnBindW (NTDSAPI.@)
+ */
+DWORD WINAPI DsUnBindW( HANDLE *ds )
+{
+    FIXME( "(%p): stub\n", ds );
+    return ERROR_SUCCESS;
+}
+
+/***********************************************************************
+ *             DsFreeNameResultW (NTDSAPI.@)
+ */
+void WINAPI DsFreeNameResultW( DS_NAME_RESULTW *result )
+{
+    FIXME( "(%p): stub\n", result );
+}

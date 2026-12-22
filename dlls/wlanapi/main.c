@@ -225,3 +225,13 @@ void *WINAPI WlanAllocateMemory(DWORD size)
 
     return ret;
 }
+
+/* stubs for the native Windows 10 shell; signatures not modelled */
+/***********************************************************************
+ *      WlanConnect
+ */
+LONG WINAPI WlanConnect(void)
+{
+    FIXME("stub\n");
+    return ERROR_CALL_NOT_IMPLEMENTED;
+}

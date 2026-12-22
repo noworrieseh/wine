@@ -31,7 +31,7 @@
 @ stdcall InitializeSecurityContextW(ptr ptr wstr long long long ptr long ptr ptr ptr ptr) secur32.InitializeSecurityContextW
 @ stdcall InitSecurityInterfaceA() secur32.InitSecurityInterfaceA
 @ stdcall InitSecurityInterfaceW() secur32.InitSecurityInterfaceW
-@ stub LogonUserExExW
+@ stdcall LogonUserExExW(wstr wstr wstr long long ptr ptr ptr ptr ptr ptr)
 @ stdcall LsaCallAuthenticationPackage(long long ptr long ptr ptr ptr) secur32.LsaCallAuthenticationPackage
 @ stdcall LsaConnectUntrusted(ptr) secur32.LsaConnectUntrusted
 @ stdcall LsaDeregisterLogonProcess(long) secur32.LsaDeregisterLogonProcess
@@ -98,7 +98,7 @@
 @ stdcall SspiPrepareForCredWrite(ptr wstr ptr ptr ptr ptr ptr)
 @ stdcall SspiUnmarshalAuthIdentity(long ptr ptr)
 @ stub SspiUnmarshalAuthIdentityInternal
-@ stub SspiValidateAuthIdentity
+# @ stub SspiValidateAuthIdentity
 @ stdcall SspiZeroAuthIdentity(ptr)
 @ stdcall UnsealMessage(ptr ptr long ptr) secur32.UnsealMessage
 @ stdcall VerifySignature(ptr ptr long ptr) secur32.VerifySignature

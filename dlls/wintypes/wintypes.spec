@@ -2,7 +2,7 @@
 @ stdcall -private DllGetActivationFactory(ptr ptr)
 @ stdcall -private DllGetClassObject(ptr ptr ptr)
 @ stub RoCreateNonAgilePropertySet
-@ stub RoCreatePropertySetSerializer
+@ stdcall RoCreatePropertySetSerializer()
 @ stub RoGetBufferMarshaler
 @ stub RoGetMetaDataFile
 @ stdcall RoIsApiContractMajorVersionPresent(wstr long ptr)

@@ -2150,3 +2150,13 @@ HRESULT WINAPI RoParseTypeName(HSTRING type_name, DWORD *parts_count, HSTRING **
     *parts = context.parts;
     return S_OK;
 }
+
+/* stubs for the native Windows 10 shell; signatures not modelled */
+/***********************************************************************
+ *      RoCreatePropertySetSerializer
+ */
+LONG WINAPI RoCreatePropertySetSerializer(void)
+{
+    FIXME("stub\n");
+    return 0x80004001 /* E_NOTIMPL */;
+}

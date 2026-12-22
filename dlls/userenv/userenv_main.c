@@ -725,3 +725,10 @@ HRESULT WINAPI CreateAppContainerProfile(PCWSTR container_name, PCWSTR display_n
 
     return E_NOTIMPL;
 }
+
+HRESULT WINAPI DeriveAppContainerSidFromAppContainerName( const WCHAR *name, PSID *sid )
+{
+    FIXME( "%s %p: stub\n", debugstr_w(name), sid );
+    if (sid) *sid = NULL;
+    return E_NOTIMPL;
+}

@@ -494,3 +494,15 @@ SECURITY_STATUS SEC_ENTRY SspiUnmarshalAuthIdentity(
 
     return SEC_E_INVALID_TOKEN;
 }
+
+/***********************************************************************
+ *		LogonUserExExW
+ */
+BOOL WINAPI LogonUserExExW( WCHAR *user, WCHAR *domain, WCHAR *password, DWORD type, DWORD provider,
+                            TOKEN_GROUPS *groups, HANDLE *token, PSID *sid, void **profile, DWORD *profile_len,
+                            QUOTA_LIMITS *quota )
+{
+    FIXME( "%s %s: stub\n", debugstr_w(user), debugstr_w(domain) );
+    SetLastError( ERROR_CALL_NOT_IMPLEMENTED );
+    return FALSE;
+}
