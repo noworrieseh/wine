@@ -356,6 +356,14 @@ static DWORD SHELL_DeleteDirectoryW(HWND hwnd, LPCWSTR pszDir, BOOL bShowUI)
     HANDLE  hFind;
     WIN32_FIND_DATAW wfd;
     WCHAR   szTemp[MAX_PATH];
+    DWORD   attr = GetFileAttributesW(pszDir);
+
+    /* remove links to directories without touching what they point to */
+    if (attr != INVALID_FILE_ATTRIBUTES && (attr & FILE_ATTRIBUTE_REPARSE_POINT)) {
+        if (bShowUI && !SHELL_ConfirmDialogW(hwnd, ASK_DELETE_FOLDER, pszDir, NULL))
+            return ERROR_SUCCESS;
+        return SHNotifyRemoveDirectoryW(pszDir);
+    }
 
     PathCombineW(szTemp, pszDir, L"*");
     hFind = FindFirstFileW(szTemp, &wfd);
