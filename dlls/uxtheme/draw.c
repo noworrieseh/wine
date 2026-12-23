@@ -1766,8 +1766,12 @@ HRESULT WINAPI DrawThemeText(HTHEME hTheme, HDC hdc, int iPartId, int iStateId,
 /* DTT_COMPOSITED: text that keeps the alpha channel valid, for surfaces that a
  * compositor blends (glass, or a window with an accent such as the Windows 10
  * taskbar). GDI text leaves alpha at 0, so render the coverage into a 32 bpp
- * buffer and blend the coloured, premultiplied result. */
-static void draw_text_composited(HDC hdc, LPCWSTR text, int count, DWORD flags, const RECT *rect, COLORREF color)
+ * buffer and blend the coloured, premultiplied result.
+ *
+ * With options their callback draws instead. It gets a white bitmap of its own that begins at 0,0; what it
+ * makes dark is filled with the text color. Windows also makes light text a bit stronger, we don't. */
+static void draw_text_composited(HDC hdc, LPCWSTR text, int count, DWORD flags, const RECT *rect, COLORREF color,
+                                 const DTTOPTS *options)
 {
     BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
     int width = rect->right - rect->left, height = rect->bottom - rect->top, i;
@@ -1792,13 +1796,24 @@ static void draw_text_composited(HDC hdc, LPCWSTR text, int count, DWORD flags, 
     }
     old_bitmap = SelectObject(mem, bitmap);
     old_font = SelectObject(mem, GetCurrentObject(hdc, OBJ_FONT));
-    SetTextColor(mem, RGB(255, 255, 255));
     SetBkMode(mem, TRANSPARENT);
-    DrawTextW(mem, text, count, &local, flags & ~DT_CALCRECT);
+    if (options)
+    {
+        memset(bits, 0xff, width * height * sizeof(*bits));
+        SetTextColor(mem, RGB(0, 0, 0));
+        options->pfnDrawTextCallback(mem, (WCHAR *)text, count, &local, flags & ~DT_CALCRECT, options->lParam);
+    }
+    else
+    {
+        SetTextColor(mem, RGB(255, 255, 255));
+        DrawTextW(mem, text, count, &local, flags & ~DT_CALCRECT);
+    }
+    GdiFlush();
 
     for (i = 0; i < width * height; i++)
     {
-        DWORD coverage = max(max(bits[i] & 0xff, (bits[i] >> 8) & 0xff), (bits[i] >> 16) & 0xff);
+        DWORD red = (bits[i] >> 16) & 0xff, green = (bits[i] >> 8) & 0xff, blue = bits[i] & 0xff;
+        DWORD coverage = options ? 255 - (red + 2 * green + blue) / 4 : max(max(red, green), blue);
 
         bits[i] = coverage << 24 | (GetRValue(color) * coverage / 255) << 16 |
                   (GetGValue(color) * coverage / 255) << 8 | GetBValue(color) * coverage / 255;
@@ -1809,6 +1824,13 @@ static void draw_text_composited(HDC hdc, LPCWSTR text, int count, DWORD flags, 
     SelectObject(mem, old_bitmap);
     DeleteObject(bitmap);
     DeleteDC(mem);
+}
+
+static BOOL is_argb_bitmap(HDC hdc)
+{
+    DIBSECTION dib;
+
+    return GetObjectW(GetCurrentObject(hdc, OBJ_BITMAP), sizeof(dib), &dib) == sizeof(dib) && dib.dsBm.bmBitsPixel == 32;
 }
 
 /***********************************************************************
@@ -1833,7 +1855,7 @@ HRESULT WINAPI DrawThemeTextEx(HTHEME hTheme, HDC hdc, int iPartId, int iStateId
         return E_HANDLE;
 
     if(options) {
-        /* glow, shadow and border effects and the callback are not drawn */
+        /* glow, shadow and border effects are not drawn */
         if(options->dwFlags & ~(DTT_TEXTCOLOR | DTT_FONTPROP | DTT_CALCRECT | DTT_COMPOSITED |
                                 DTT_STATEID | DTT_CALLBACK | DTT_GLOWSIZE))
             FIXME("unsupported flags 0x%08lx\n", options->dwFlags);
@@ -1862,8 +1884,13 @@ HRESULT WINAPI DrawThemeTextEx(HTHEME hTheme, HDC hdc, int iPartId, int iStateId
 
     oldTextColor = SetTextColor(hdc, textColor);
     oldBkMode = SetBkMode(hdc, TRANSPARENT);
-    if(options && (options->dwFlags & DTT_COMPOSITED) && !(flags & DT_CALCRECT))
-        draw_text_composited(hdc, pszText, iCharCount, flags, rect, textColor);
+    /* A callback is ignored in all other cases. It is called for an empty text too: explorer's search box
+     * draws all of its content there. */
+    if(options && (options->dwFlags & DTT_COMPOSITED) && (options->dwFlags & DTT_CALLBACK) &&
+            options->pfnDrawTextCallback && is_argb_bitmap(hdc))
+        draw_text_composited(hdc, pszText, iCharCount, flags, rect, textColor, options);
+    else if(options && (options->dwFlags & DTT_COMPOSITED) && !(flags & DT_CALCRECT))
+        draw_text_composited(hdc, pszText, iCharCount, flags, rect, textColor, NULL);
     else
         DrawTextW(hdc, pszText, iCharCount, rect, flags);
     SetBkMode(hdc, oldBkMode);

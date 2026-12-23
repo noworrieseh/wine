@@ -2971,8 +2971,36 @@ static void test_DrawThemeEdge(void)
     DestroyWindow(hwnd);
 }
 
+static int text_callback_count;
+
+static int WINAPI draw_text_callback(HDC hdc, WCHAR *text, int count, RECT *rect, UINT flags, LPARAM lparam)
+{
+    RECT fill = {0, 0, 1, 1};
+    HBRUSH brush;
+
+    ok((HDC)lparam != hdc, "Got the same hdc.\n");
+    ok(!wcsncmp(text, L"Wine", count), "Got unexpected text %s.\n", debugstr_wn(text, count));
+    ok(!rect->left && !rect->top && rect->right == 3 && rect->bottom == 1, "Got unexpected rect %s.\n",
+       wine_dbgstr_rect(rect));
+    ok(!GetTextColor(hdc), "Got unexpected color %#lx.\n", GetTextColor(hdc));
+    ok(GetPixel(hdc, 0, 0) == RGB(255, 255, 255), "Got unexpected color %#lx.\n", GetPixel(hdc, 0, 0));
+    text_callback_count++;
+
+    /* black is opaque, white is transparent */
+    FillRect(hdc, &fill, GetStockObject(BLACK_BRUSH));
+    SetRect(&fill, 1, 0, 2, 1);
+    brush = CreateSolidBrush(RGB(48, 32, 16));
+    FillRect(hdc, &fill, brush);
+    DeleteObject(brush);
+    return 1;
+}
+
 static void test_DrawThemeTextEx(void)
 {
+    BITMAPINFO info = {{sizeof(BITMAPINFOHEADER), 4, -1, 1, 32, BI_RGB}};
+    HBITMAP bitmap, old_bitmap;
+    DWORD *bits;
+    HDC mem;
     DTTOPTS options;
     HTHEME htheme;
     HRESULT hr;
@@ -3009,6 +3037,48 @@ static void test_DrawThemeTextEx(void)
     options.crText = RGB(100, 100, 100);
     hr = DrawThemeTextEx(htheme, hdc, 0, 0, L"Wine", -1, DT_CENTER, &rect, &options);
     ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+
+    /* The callback is ignored without DTT_COMPOSITED or a bitmap with 32 bits */
+    text_callback_count = 0;
+    options.dwFlags = DTT_CALLBACK | DTT_TEXTCOLOR;
+    options.crText = RGB(10, 20, 30);
+    options.pfnDrawTextCallback = draw_text_callback;
+    hr = DrawThemeTextEx(htheme, hdc, 0, 0, L"Wine", 4, DT_CENTER, &rect, &options);
+    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+    options.dwFlags = DTT_CALLBACK | DTT_TEXTCOLOR | DTT_COMPOSITED;
+    hr = DrawThemeTextEx(htheme, hdc, 0, 0, L"Wine", 4, DT_CENTER, &rect, &options);
+    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+
+    mem = CreateCompatibleDC(hdc);
+    bitmap = CreateDIBSection(mem, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+    ok(!!bitmap, "CreateDIBSection failed.\n");
+    old_bitmap = SelectObject(mem, bitmap);
+    SetRect(&rect, 1, 0, 4, 1);
+    options.lParam = (LPARAM)mem;
+    options.dwFlags = DTT_CALLBACK | DTT_TEXTCOLOR;
+    hr = DrawThemeTextEx(htheme, mem, 0, 0, L"Wine", 4, 0, &rect, &options);
+    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+    ok(!text_callback_count, "Got %d calls.\n", text_callback_count);
+
+    /* What it draws is filled with the text color */
+    memset(bits, 0, 4 * sizeof(*bits));
+    options.dwFlags = DTT_CALLBACK | DTT_TEXTCOLOR | DTT_COMPOSITED;
+    hr = DrawThemeTextEx(htheme, mem, 0, 0, L"Wine", 4, 0, &rect, &options);
+    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+    ok(text_callback_count == 1, "Got %d calls.\n", text_callback_count);
+    GdiFlush();
+    ok(!bits[0], "Got %#lx.\n", bits[0]);
+    ok(bits[1] == 0xff0a141e, "Got %#lx.\n", bits[1]);
+    ok(bits[2] == 0xdf08111a, "Got %#lx.\n", bits[2]);
+    ok(!bits[3], "Got %#lx.\n", bits[3]);
+
+    hr = DrawThemeTextEx(htheme, mem, 0, 0, L"", 0, 0, &rect, &options);
+    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+    ok(text_callback_count == 2, "Got %d calls.\n", text_callback_count);
+
+    SelectObject(mem, old_bitmap);
+    DeleteObject(bitmap);
+    DeleteDC(mem);
 
     ReleaseDC(hwnd, hdc);
     CloseThemeData(htheme);
