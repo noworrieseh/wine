@@ -1524,6 +1524,33 @@ static NTSTATUS fd_set_file_info( int fd, UINT attr, BOOL force_set_xattr )
 }
 
 
+/* check if a symbolic link points to a directory that contains the link itself */
+static BOOL is_recursive_symlink( const char *path )
+{
+    char *parent = NULL, *dir = NULL, *target = NULL;
+    size_t len = strlen( path );
+    BOOL ret = FALSE;
+
+    if (!(parent = malloc( len + 2 ))) return FALSE;
+    strcpy( parent, path );
+    while (len && parent[len - 1] == '/') len--;
+    while (len && parent[len - 1] != '/') len--;
+    if (!len) parent[len++] = '.';
+    parent[len] = 0;
+
+    if ((dir = realpath( parent, NULL )) && (target = realpath( path, NULL )))
+    {
+        len = strlen( target );
+        if (len == 1) ret = TRUE;  /* link to the root */
+        else ret = !strncmp( dir, target, len ) && (!dir[len] || dir[len] == '/');
+    }
+    free( target );
+    free( dir );
+    free( parent );
+    return ret;
+}
+
+
 /* get the stat info and file attributes for a file (by name) */
 static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG *reparse_tag )
 {
@@ -1545,7 +1572,13 @@ static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG 
         if (S_ISDIR( st->st_mode ))
         {
             *attr |= FILE_ATTRIBUTE_REPARSE_POINT;
-            if (reparse_tag) *reparse_tag = IO_REPARSE_TAG_LX_SYMLINK;
+            if (reparse_tag)
+            {
+                /* The Windows shell only recognizes the Windows tag. It copies such links without their
+                 * contents, so use it only where following the link would never end. */
+                *reparse_tag = is_recursive_symlink( path ) ? IO_REPARSE_TAG_SYMLINK
+                                                            : IO_REPARSE_TAG_LX_SYMLINK;
+            }
         }
     }
     else if (S_ISDIR( st->st_mode ) && (parent_path = malloc( len + 4 )))
