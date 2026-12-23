@@ -1494,6 +1494,7 @@ static BOOL WCMD_delete_one (const WCHAR *thisArg) {
 
         do {
           if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+              !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && /* don't delete through links */
               (lstrcmpW(fd.cFileName, L"..") != 0) && (lstrcmpW(fd.cFileName, L".") != 0)) {
 
             DIRECTORY_STACK *nextDir;
