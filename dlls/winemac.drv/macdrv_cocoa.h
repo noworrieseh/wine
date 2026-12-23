@@ -192,7 +192,7 @@ static inline CGPoint cgpoint_win_from_mac(CGPoint point)
     return point;
 }
 
-extern bool macdrv_start_cocoa_app(unsigned long long tickcount);
+extern bool macdrv_start_cocoa_app(unsigned long long tickcount, const UniChar* exe_name, size_t exe_name_len);
 extern void macdrv_beep(void);
 extern void macdrv_set_application_icon(CFArrayRef images);
 extern void macdrv_quit_reply(int reply);

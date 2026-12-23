@@ -24,10 +24,34 @@
 #import <AppKit/AppKit.h>
 #include <mach/mach.h>
 #include <mach/mach_time.h>
+#include <dlfcn.h>
 
 #import "cocoa_app.h"
 
 #pragma GCC diagnostic ignored "-Wdeclaration-after-statement"
+
+
+/***********************************************************************
+ *              set_display_name
+ *
+ * Set the name that is shown for this process in Activity Monitor and in the
+ * Dock. There is no public function for it, so do nothing if it's missing.
+ */
+static void set_display_name(NSString* exe_name)
+{
+    CFTypeRef (*pLSGetCurrentApplicationASN)(void) = dlsym(RTLD_DEFAULT, "_LSGetCurrentApplicationASN");
+    OSStatus (*pLSSetApplicationInformationItem)(int, CFTypeRef, CFStringRef, CFStringRef, CFDictionaryRef*) =
+        dlsym(RTLD_DEFAULT, "_LSSetApplicationInformationItem");
+    CFStringRef *pkLSDisplayNameKey = dlsym(RTLD_DEFAULT, "_kLSDisplayNameKey");
+    const int current_session = -2;
+    CFTypeRef asn;
+
+    if (![exe_name length] || !pLSGetCurrentApplicationASN || !pLSSetApplicationInformationItem || !pkLSDisplayNameKey)
+        return;
+    if (!(asn = pLSGetCurrentApplicationASN())) return;
+    pLSSetApplicationInformationItem(current_session, asn, *pkLSDisplayNameKey,
+                                     (CFStringRef)[NSString stringWithFormat:@"Wine (%@)", exe_name], NULL);
+}
 
 
 /***********************************************************************
@@ -44,7 +68,8 @@
  * This function never returns.  It's the new permanent home of the
  * main thread.
  */
-static void run_cocoa_app(dispatch_semaphore_t sema, unsigned long long tickcount, uint64_t uptime_ns, BOOL* success)
+static void run_cocoa_app(dispatch_semaphore_t sema, unsigned long long tickcount, uint64_t uptime_ns,
+                          NSString* exe_name, BOOL* success)
 {
     BOOL created_app = FALSE;
 
@@ -54,6 +79,7 @@ static void run_cocoa_app(dispatch_semaphore_t sema, unsigned long long tickcoun
         {
             [WineApplication sharedApplication];
             created_app = TRUE;
+            set_display_name(exe_name);
         }
 
         if ([NSApp respondsToSelector:@selector(setWineController:)])
@@ -85,7 +111,7 @@ static void run_cocoa_app(dispatch_semaphore_t sema, unsigned long long tickcoun
  *
  * Returns true on success, false on failure.
  */
-bool macdrv_start_cocoa_app(unsigned long long tickcount)
+bool macdrv_start_cocoa_app(unsigned long long tickcount, const UniChar* exe_name, size_t exe_name_len)
 {
 @autoreleasepool
 {
@@ -94,6 +120,7 @@ bool macdrv_start_cocoa_app(unsigned long long tickcount)
     mach_timebase_info_data_t mach_timebase;
     dispatch_semaphore_t sema;
     __block BOOL success = NO;
+    NSString* name = [NSString stringWithCharacters:exe_name length:exe_name_len];
 
     /* Make sure Cocoa is in multi-threading mode by detaching a
        do-nothing thread. */
@@ -109,7 +136,7 @@ bool macdrv_start_cocoa_app(unsigned long long tickcount)
     if (sema)
     {
         CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopCommonModes, ^{
-            run_cocoa_app(sema, tickcount, uptime_ns, &success);
+            run_cocoa_app(sema, tickcount, uptime_ns, name, &success);
         });
         CFRunLoopWakeUp(CFRunLoopGetMain());
 

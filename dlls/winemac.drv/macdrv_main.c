@@ -416,6 +416,7 @@ static NTSTATUS macdrv_init(void *arg)
 {
     struct init_params *params = arg;
     SessionAttributeBits attributes;
+    const WCHAR *exe_name, *p;
     OSStatus status;
 
     app_icon_callback = params->app_icon_callback;
@@ -431,7 +432,11 @@ static NTSTATUS macdrv_init(void *arg)
     setup_options();
     load_strings(params->strings);
 
-    if (!macdrv_start_cocoa_app(NtGetTickCount()))
+    exe_name = RtlGetCurrentPeb()->ProcessParameters->ImagePathName.Buffer;
+    if ((p = wcsrchr(exe_name, '/'))) exe_name = p + 1;
+    if ((p = wcsrchr(exe_name, '\\'))) exe_name = p + 1;
+
+    if (!macdrv_start_cocoa_app(NtGetTickCount(), exe_name, wcslen(exe_name)))
     {
         ERR("Failed to start Cocoa app main loop\n");
         return STATUS_UNSUCCESSFUL;
