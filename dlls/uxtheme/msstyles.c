@@ -1204,9 +1204,8 @@ static BOOL format_compiled_property(PTHEME_FILE tf, const struct compiled_prope
     return TRUE;
 }
 
-/* FIXME: the system colors and the sizes of title bars and borders aren't applied. On Windows the
- * compositor draws the frames of windows, and doesn't use these colors for it. win32u does, so the
- * title bars would get the wrong ones (blue-gray instead of white in the theme of Windows 10). */
+/* Whether a size, font or color of the theme becomes one of the system. The color of the desktop is the user's
+ * choice. The sizes of borders are for frames that a compositor draws, partly outside of the visible window. */
 static BOOL is_applied_metric(int id)
 {
     switch (id)
@@ -1214,11 +1213,15 @@ static BOOL is_applied_metric(int id)
     case TMT_FLATMENUS:
     case TMT_SCROLLBARWIDTH:
     case TMT_SCROLLBARHEIGHT:
+    case TMT_CAPTIONBARHEIGHT:
+    case TMT_SMCAPTIONBARHEIGHT:
     case TMT_MENUBARWIDTH:
     case TMT_MENUBARHEIGHT:
         return TRUE;
+    case TMT_BACKGROUND:
+        return FALSE;
     default:
-        return id >= TMT_FIRSTFONT && id <= TMT_LASTFONT;
+        return (id >= TMT_FIRSTFONT && id <= TMT_LASTFONT) || (id >= TMT_FIRSTCOLOR && id <= TMT_LASTCOLOR);
     }
 }
 
@@ -1236,13 +1239,16 @@ static BOOL is_applied_metric(int id)
 static void MSSTYLES_ParseCompiledTheme(PTHEME_FILE tf, BOOL setMetrics)
 {
     struct PARSENONCLIENTSTATE nonclient;
+    struct PARSECOLORSTATE colors;
     static const struct compiled_property empty;
     const WCHAR *names, *names_end, *p;
     const char *data, *end;
     const INT *parents;
     DWORD names_size, data_size, parents_size, count = 0, skip = 0, i, used = 0, alloc;
     PTHEME_CLASS *classes, globals = NULL;
+    PTHEME_PROPERTY padding;
     WCHAR buffer[4096];
+    int padding_size;
 
     if (!(names = get_theme_resource(tf->hTheme, L"CMAP", L"CMAP", &names_size)) ||
         !(data = get_theme_resource(tf->hTheme, L"VARIANT", L"NORMAL", &data_size)))
@@ -1268,6 +1274,7 @@ static void MSSTYLES_ParseCompiledTheme(PTHEME_FILE tf, BOOL setMetrics)
     }
 
     parse_init_nonclient(&nonclient);
+    parse_init_color(&colors);
     /* The first round only measures the text. The properties point into it, so it can't grow later. */
     for (alloc = 0;;)
     {
@@ -1294,7 +1301,11 @@ static void MSSTYLES_ParseCompiledTheme(PTHEME_FILE tf, BOOL setMetrics)
                 if (!lstrcmpiW(classes[prop->class]->szClassName, L"sysmetrics"))
                 {
                     MSSTYLES_AddMetric(tf, prop->type, prop->property, value, len);
-                    if (is_applied_metric(prop->property))
+                    if (!is_applied_metric(prop->property))
+                        ;  /* only for GetThemeSysSize() and so on */
+                    else if (prop->property >= TMT_FIRSTCOLOR && prop->property <= TMT_LASTCOLOR)
+                        parse_handle_color_property(&colors, prop->property, value, len);
+                    else
                         parse_handle_nonclient_metric(&nonclient, prop->property, value, len, setMetrics);
                 }
                 else
@@ -1308,7 +1319,18 @@ static void MSSTYLES_ParseCompiledTheme(PTHEME_FILE tf, BOOL setMetrics)
         used = 0;
         if (!(tf->text = malloc(alloc * sizeof(WCHAR)))) break;
     }
-    if (setMetrics) parse_apply_nonclient(&nonclient);
+    if (setMetrics)
+    {
+        /* Windows adds this border to title bars, too. Our frames don't have it, but title bars get their height. */
+        if ((padding = MSSTYLES_FFindMetric(tf, TMT_SIZE, TMT_PADDEDBORDERWIDTH)) &&
+            SUCCEEDED(MSSTYLES_GetPropertyInt(padding, &padding_size)))
+        {
+            nonclient.metrics.iCaptionHeight += padding_size;
+            nonclient.metrics.iSmCaptionHeight += padding_size;
+        }
+        parse_apply_color(&colors);
+        parse_apply_nonclient(&nonclient);
+    }
 
     /* only now, because MSSTYLES_AddPartState looks into the overrides */
     if ((parents = get_theme_resource(tf->hTheme, L"BCMAP", L"BCMAP", &parents_size)) &&

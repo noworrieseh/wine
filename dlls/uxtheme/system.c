@@ -482,8 +482,16 @@ HRESULT UXTHEME_SetActiveTheme(PTHEME_FILE tf)
         if (loaded_before && same_theme)
             return MSSTYLES_SetActiveTheme(tf, FALSE);
 
-        if (!loaded_before && ret)
-            UXTHEME_SaveUnthemedSystemMetrics(&metrics);
+        if (!loaded_before)
+        {
+            if (ret) UXTHEME_SaveUnthemedSystemMetrics(&metrics);
+        }
+        else if (UXTHEME_GetUnthemedSystemMetrics(&metrics))
+        {
+            /* a theme doesn't have to set everything; don't keep the rest of the previous theme */
+            metrics.system_colors[COLOR_BACKGROUND] = GetSysColor(COLOR_BACKGROUND);
+            UXTHEME_SaveSystemMetrics(&metrics, TRUE);
+        }
     }
     else {
         bThemeActive = FALSE;
