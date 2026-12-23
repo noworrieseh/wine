@@ -601,7 +601,7 @@ static BOOL shell_item_exists(IShellItem* shellitem)
 
 static HRESULT on_default_action(FileDialogImpl *This)
 {
-    IShellFolder *psf_parent, *psf_desktop;
+    IShellFolder *psf_parent;
     LPITEMIDLIST *pidla;
     LPITEMIDLIST current_folder;
     LPWSTR fn_iter, files = NULL, tmp_files, filter = NULL;
@@ -729,63 +729,56 @@ static HRESULT on_default_action(FileDialogImpl *This)
         break;
 
     case ONOPEN_OPEN:
-        hr = SHGetDesktopFolder(&psf_desktop);
-        if(SUCCEEDED(hr))
+        if(This->psia_results)
         {
-            if(This->psia_results)
+            IShellItemArray_Release(This->psia_results);
+            This->psia_results = NULL;
+        }
+
+        hr = SHCreateShellItemArrayFromIDLists(file_count, (PCIDLIST_ABSOLUTE_ARRAY)pidla,
+                                               &This->psia_results);
+        if(FAILED(hr))
+            break;
+
+        if(This->options & FOS_PICKFOLDERS)
+        {
+            SFGAOF attributes;
+            hr = IShellItemArray_GetAttributes(This->psia_results, SIATTRIBFLAGS_AND, SFGAO_FOLDER, &attributes);
+            if(hr != S_OK)
             {
+                WCHAR buf[64];
+                LoadStringW(COMDLG32_hInstance, IDS_INVALID_FOLDERNAME, buf, ARRAY_SIZE(buf));
+
+                MessageBoxW(This->dlg_hwnd, buf, This->custom_title, MB_OK | MB_ICONEXCLAMATION);
+
                 IShellItemArray_Release(This->psia_results);
                 This->psia_results = NULL;
-            }
-
-            hr = SHCreateShellItemArray(NULL, psf_desktop, file_count, (PCUITEMID_CHILD_ARRAY)pidla,
-                                        &This->psia_results);
-
-            IShellFolder_Release(psf_desktop);
-
-            if(FAILED(hr))
                 break;
-
-            if(This->options & FOS_PICKFOLDERS)
-            {
-                SFGAOF attributes;
-                hr = IShellItemArray_GetAttributes(This->psia_results, SIATTRIBFLAGS_AND, SFGAO_FOLDER, &attributes);
-                if(hr != S_OK)
-                {
-                    WCHAR buf[64];
-                    LoadStringW(COMDLG32_hInstance, IDS_INVALID_FOLDERNAME, buf, ARRAY_SIZE(buf));
-
-                    MessageBoxW(This->dlg_hwnd, buf, This->custom_title, MB_OK | MB_ICONEXCLAMATION);
-
-                    IShellItemArray_Release(This->psia_results);
-                    This->psia_results = NULL;
-                    break;
-                }
             }
-
-            if((This->options & FOS_OVERWRITEPROMPT) && This->dlg_type == ITEMDLG_TYPE_SAVE)
-            {
-                IShellItem *shellitem;
-
-                for (i=0; SUCCEEDED(hr) && i<file_count; i++)
-                {
-                    hr = IShellItemArray_GetItemAt(This->psia_results, i, &shellitem);
-                    if (SUCCEEDED(hr))
-                    {
-                        if (shell_item_exists(shellitem))
-                            hr = events_OnOverwrite(This, shellitem);
-
-                        IShellItem_Release(shellitem);
-                    }
-                }
-
-                if (FAILED(hr))
-                    break;
-            }
-
-            if(events_OnFileOk(This) == S_OK)
-                ret = S_OK;
         }
+
+        if((This->options & FOS_OVERWRITEPROMPT) && This->dlg_type == ITEMDLG_TYPE_SAVE)
+        {
+            IShellItem *shellitem;
+
+            for (i=0; SUCCEEDED(hr) && i<file_count; i++)
+            {
+                hr = IShellItemArray_GetItemAt(This->psia_results, i, &shellitem);
+                if (SUCCEEDED(hr))
+                {
+                    if (shell_item_exists(shellitem))
+                        hr = events_OnOverwrite(This, shellitem);
+
+                    IShellItem_Release(shellitem);
+                }
+            }
+
+            if (FAILED(hr))
+                break;
+        }
+
+        if(events_OnFileOk(This) == S_OK)
+            ret = S_OK;
         break;
 
     default:
