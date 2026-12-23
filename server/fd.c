@@ -1041,13 +1041,63 @@ static void device_destroy( struct object *obj )
 /****************************************************************/
 /* inode functions */
 
+/* check if the path is a symbolic link; the path of an fd is only one if the link itself was opened */
+static int is_symlink( const char *path )
+{
+    struct stat st;
+
+    return !lstat( path, &st ) && S_ISLNK( st.st_mode );
+}
+
+/* get the full path of a symbolic link without following the link itself; NULL if it isn't one */
+static char *get_symlink_path( const char *path )
+{
+    static const char dosdevices[] = "/dosdevices";
+    size_t dir_len, parent_len, len = strlen( path );
+    char *name, *parent, *base, *ret = NULL;
+
+    while (len > 1 && path[len - 1] == '/') len--;
+    if (!(name = malloc( len + 1 ))) return NULL;
+    memcpy( name, path, len );
+    name[len] = 0;
+
+    if (!is_symlink( name ) || !(base = strrchr( name, '/' ))) goto done;
+    dir_len = ++base - name;
+    if (!(parent = malloc( dir_len + 1 ))) goto done;
+    memcpy( parent, name, dir_len );
+    parent[dir_len] = 0;
+    if ((ret = realpath( parent, NULL )))
+    {
+        free( parent );
+        parent = ret;
+        ret = NULL;
+        parent_len = strlen( parent );
+        /* the links in dosdevices are the drives, they can't be removed or renamed as files */
+        if (parent_len < sizeof(dosdevices) - 1 ||
+            strcmp( parent + parent_len - (sizeof(dosdevices) - 1), dosdevices ))
+        {
+            if ((ret = malloc( parent_len + 1 + strlen( base ) + 1 )))
+            {
+                strcpy( ret, parent );
+                if (parent_len > 1) strcat( ret, "/" );
+                strcat( ret, base );
+            }
+        }
+    }
+    free( parent );
+
+done:
+    free( name );
+    return ret;
+}
+
 static void unlink_closed_fd( struct inode *inode, struct closed_fd *fd )
 {
     /* make sure it is still the same file */
     struct stat st;
     if (!stat( fd->unix_name, &st ) && st.st_dev == inode->device->dev && st.st_ino == inode->ino)
     {
-        if (S_ISDIR(st.st_mode)) rmdir( fd->unix_name );
+        if (S_ISDIR(st.st_mode) && !is_symlink( fd->unix_name )) rmdir( fd->unix_name );
         else unlink( fd->unix_name );
     }
 }
@@ -2002,7 +2052,11 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
 
         if ((path = dup_fd_name( root, name )))
         {
-            fd->unix_name = realpath( path, NULL );
+            /* Links to files aren't reported as such to the client, so it can't know that it would
+             * delete or rename the target: always use the link itself for that. */
+            if ((options & FILE_OPEN_REPARSE_POINT) || (access & DELETE))
+                fd->unix_name = get_symlink_path( path );
+            if (!fd->unix_name) fd->unix_name = realpath( path, NULL );
             free( path );
         }
 
@@ -2035,7 +2089,8 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
         /* can't unlink files if we don't have permission to access */
         if ((options & FILE_DELETE_ON_CLOSE) &&
             (disposition == FILE_OPEN || disposition == FILE_OVERWRITE) &&
-            !(st.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH)))
+            !(st.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH)) &&
+            !(fd->unix_name && is_symlink( fd->unix_name )))
         {
             set_error( STATUS_CANNOT_DELETE );
             goto error;
@@ -2784,7 +2839,8 @@ static void set_fd_disposition( struct fd *fd, unsigned int flags )
         return;
     }
 
-    if (flags & FILE_DISPOSITION_DELETE)
+    /* deleting a symbolic link doesn't touch the file or directory that it points to */
+    if ((flags & FILE_DISPOSITION_DELETE) && !(fd->unix_name && is_symlink( fd->unix_name )))
     {
         struct fd *fd_ptr;
 
@@ -2845,6 +2901,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
     struct inode *inode;
     struct stat st, st2;
     char *name;
+    int symlink;
     const unsigned int replace = flags & FILE_RENAME_REPLACE_IF_EXISTS;
 
     if (!fd->inode || !fd->unix_name)
@@ -2881,6 +2938,8 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
         name = combined_name;
     }
 
+    symlink = !create_link && is_symlink( fd->unix_name );
+
     /* when creating a hard link, source cannot be a dir */
     if (create_link && !fstat( fd->unix_fd, &st ) && S_ISDIR( st.st_mode ))
     {
@@ -2888,9 +2947,9 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
         goto failed;
     }
 
-    if (!stat( name, &st ))
+    if (!(symlink ? lstat( name, &st ) : stat( name, &st )))
     {
-        if (!fstat( fd->unix_fd, &st2 ) && st.st_ino == st2.st_ino && st.st_dev == st2.st_dev)
+        if (!(symlink ? lstat( fd->unix_name, &st2 ) : fstat( fd->unix_fd, &st2 )) && st.st_ino == st2.st_ino && st.st_dev == st2.st_dev)
         {
             if (create_link && !replace) set_error( STATUS_OBJECT_NAME_COLLISION );
             free( name );
@@ -2956,7 +3015,7 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
         goto failed;
     }
 
-    if (is_file_executable( fd->unix_name ) != is_file_executable( name ) && !fstat( fd->unix_fd, &st ))
+    if (!symlink && is_file_executable( fd->unix_name ) != is_file_executable( name ) && !fstat( fd->unix_fd, &st ))
     {
         if (is_file_executable( name ))
             /* set executable bit where read bit is set */
@@ -2969,7 +3028,9 @@ static void set_fd_name( struct fd *fd, struct fd *root, const char *nameptr, da
     free( fd->nt_name );
     fd->nt_name = dup_nt_name( root, nt_name, &fd->nt_namelen );
     free( fd->unix_name );
-    fd->closed->unix_name = fd->unix_name = realpath( name, NULL );
+    fd->unix_name = symlink ? get_symlink_path( name ) : NULL;
+    if (!fd->unix_name) fd->unix_name = realpath( name, NULL );
+    fd->closed->unix_name = fd->unix_name;
     free( name );
     if (!fd->unix_name)
         set_error( STATUS_NO_MEMORY );
