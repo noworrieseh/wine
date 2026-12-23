@@ -75,16 +75,6 @@ HRESULT WINAPI DwmExtendFrameIntoClientArea(HWND hwnd, const MARGINS* margins)
 }
 
 /**********************************************************************
- *           DwmGetColorizationColor      (DWMAPI.@)
- */
-HRESULT WINAPI DwmGetColorizationColor(DWORD *colorization, BOOL *opaque_blend)
-{
-    FIXME("(%p, %p) stub\n", colorization, opaque_blend);
-
-    return E_NOTIMPL;
-}
-
-/**********************************************************************
  *        DwmInvalidateIconicBitmaps      (DWMAPI.@)
  */
 HRESULT WINAPI DwmInvalidateIconicBitmaps(HWND hwnd)
@@ -143,9 +133,14 @@ HRESULT WINAPI DwmGetGraphicsStreamClient(UINT uIndex, UUID *pClientUuid)
  */
 HRESULT WINAPI DwmGetTransportAttributes(BOOL *pfIsRemoting, BOOL *pfIsConnected, DWORD *pDwGeneration)
 {
-    FIXME("(%p, %p, %p) stub\n", pfIsRemoting, pfIsConnected, pDwGeneration);
+    TRACE("(%p, %p, %p)\n", pfIsRemoting, pfIsConnected, pDwGeneration);
 
-    return DWM_E_COMPOSITIONDISABLED;
+    if (!pfIsRemoting || !pfIsConnected || !pDwGeneration) return E_INVALIDARG;
+
+    *pfIsRemoting = !!GetSystemMetrics(SM_REMOTESESSION);
+    *pfIsConnected = TRUE;
+    *pDwGeneration = 1;  /* changes when the session is connected in another way, which never happens */
+    return S_OK;
 }
 
 /**********************************************************************
@@ -183,8 +178,15 @@ HRESULT WINAPI DwmGetGraphicsStreamTransformHint(UINT uIndex, MilMatrix3x2D *pTr
  */
 HRESULT WINAPI DwmEnableBlurBehindWindow(HWND hWnd, const DWM_BLURBEHIND *pBlurBuf)
 {
-    FIXME("%p %p\n", hWnd, pBlurBuf);
+    TRACE("%p %p\n", hWnd, pBlurBuf);
 
+    if (!pBlurBuf) return E_INVALIDARG;
+    TRACE("flags %#lx enable %d region %p\n", pBlurBuf->dwFlags, pBlurBuf->fEnable, pBlurBuf->hRgnBlur);
+
+    /* it's never enabled, so there is nothing to do to disable it */
+    if ((pBlurBuf->dwFlags & DWM_BB_ENABLE) && !pBlurBuf->fEnable) return S_OK;
+
+    FIXME("(%p) showing what is behind a window is not supported\n", hWnd);
     return E_NOTIMPL;
 }
 
@@ -464,6 +466,23 @@ HRESULT WINAPI DwmpGetColorizationParameters(struct colorization_params *params)
 }
 
 /**********************************************************************
+ *           DwmGetColorizationColor      (DWMAPI.@)
+ */
+HRESULT WINAPI DwmGetColorizationColor(DWORD *colorization, BOOL *opaque_blend)
+{
+    struct colorization_params params;
+
+    TRACE("(%p, %p)\n", colorization, opaque_blend);
+
+    if (!colorization || !opaque_blend) return E_INVALIDARG;
+
+    DwmpGetColorizationParameters(&params);
+    *colorization = params.color;
+    *opaque_blend = params.opaque;
+    return S_OK;
+}
+
+/**********************************************************************
  *           DwmpSetColorizationParameters         (DWMAPI.131)
  */
 HRESULT WINAPI DwmpSetColorizationParameters(const struct colorization_params *params, DWORD unknown)
@@ -512,9 +531,9 @@ HRESULT WINAPI DwmShowContact(DWORD pointer_id, enum DWM_SHOWCONTACT showcontact
 
 /*
  * Private DWM entry points that Windows 10's native shell imports by ordinal:
- * window transitions, thumbnails, live preview and accent blur. There is no
- * compositor behind them, so they fail the way Windows does when composition
- * is off, and callers fall back to drawing without the effect.
+ * window transitions, thumbnails, live preview and accent blur. None of these
+ * effects is implemented. Composition itself is on (DwmIsCompositionEnabled),
+ * so they don't fail with DWM_E_COMPOSITIONDISABLED.
  */
 
 /**********************************************************************
@@ -523,7 +542,7 @@ HRESULT WINAPI DwmShowContact(DWORD pointer_id, enum DWM_SHOWCONTACT showcontact
 HRESULT WINAPI DwmpActivateLivePreview(void)
 {
     TRACE("\n");
-    return DWM_E_COMPOSITIONDISABLED;
+    return E_NOTIMPL;
 }
 
 /**********************************************************************
@@ -532,7 +551,7 @@ HRESULT WINAPI DwmpActivateLivePreview(void)
 HRESULT WINAPI DwmpQueryThumbnailType(void)
 {
     TRACE("\n");
-    return DWM_E_COMPOSITIONDISABLED;
+    return E_NOTIMPL;
 }
 
 /**********************************************************************
@@ -541,7 +560,7 @@ HRESULT WINAPI DwmpQueryThumbnailType(void)
 HRESULT WINAPI DwmpRegisterThumbnail(void)
 {
     TRACE("\n");
-    return DWM_E_COMPOSITIONDISABLED;
+    return E_NOTIMPL;
 }
 
 /**********************************************************************
@@ -550,7 +569,7 @@ HRESULT WINAPI DwmpRegisterThumbnail(void)
 HRESULT WINAPI DwmpBeginTransitionRequest(void)
 {
     TRACE("\n");
-    return DWM_E_COMPOSITIONDISABLED;
+    return E_NOTIMPL;
 }
 
 /**********************************************************************
@@ -559,7 +578,7 @@ HRESULT WINAPI DwmpBeginTransitionRequest(void)
 HRESULT WINAPI DwmpTransitionWindow(void)
 {
     TRACE("\n");
-    return DWM_E_COMPOSITIONDISABLED;
+    return E_NOTIMPL;
 }
 
 /**********************************************************************
@@ -568,7 +587,7 @@ HRESULT WINAPI DwmpTransitionWindow(void)
 HRESULT WINAPI DwmpEndTransitionRequest(void)
 {
     TRACE("\n");
-    return DWM_E_COMPOSITIONDISABLED;
+    return E_NOTIMPL;
 }
 
 /**********************************************************************
@@ -577,7 +596,7 @@ HRESULT WINAPI DwmpEndTransitionRequest(void)
 HRESULT WINAPI DwmpTransitionWindowWithRects(void)
 {
     TRACE("\n");
-    return DWM_E_COMPOSITIONDISABLED;
+    return E_NOTIMPL;
 }
 
 /**********************************************************************
@@ -586,7 +605,7 @@ HRESULT WINAPI DwmpTransitionWindowWithRects(void)
 HRESULT WINAPI DwmpUpdateAccentBlurRect(void)
 {
     TRACE("\n");
-    return DWM_E_COMPOSITIONDISABLED;
+    return E_NOTIMPL;
 }
 
 /**********************************************************************
@@ -594,7 +613,7 @@ HRESULT WINAPI DwmpUpdateAccentBlurRect(void)
  */
 HRESULT WINAPI DwmRenderGesture(int type, UINT count, const DWORD *ids, const POINT *points)
 {
-    return DWM_E_COMPOSITIONDISABLED;
+    return E_NOTIMPL;
 }
 
 /**********************************************************************
@@ -602,7 +621,7 @@ HRESULT WINAPI DwmRenderGesture(int type, UINT count, const DWORD *ids, const PO
  */
 HRESULT WINAPI DwmTetherContact(DWORD id, BOOL enable, POINT pt)
 {
-    return DWM_E_COMPOSITIONDISABLED;
+    return E_NOTIMPL;
 }
 
 /**********************************************************************
@@ -625,5 +644,5 @@ HRESULT WINAPI DwmGetUnmetTabRequirements(HWND hwnd, enum DWM_TAB_WINDOW_REQUIRE
 LONG WINAPI DwmQueryThumbnailSourceSize(void)
 {
     FIXME("stub\n");
-    return 0x80263001 /* DWM_E_COMPOSITIONDISABLED */;
+    return E_NOTIMPL;
 }

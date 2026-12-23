@@ -1758,10 +1758,9 @@ struct accent_policy
     DWORD animation;
 };
 
-/* Wine has no compositor. The one composition effect that changes what a window
- * looks like without one is the accent: the colour DWM puts behind a window that
- * paints itself transparent (the Windows 10 taskbar). Record it on the window;
- * win32u fills the transparent pixels with it when the window surface is flushed. */
+/* Only the accent is supported: the colour DWM puts behind a window that paints
+ * itself transparent (the Windows 10 taskbar). Record it on the window; win32u puts
+ * it under the transparent pixels when it flushes the window surface. */
 BOOL WINAPI SetWindowCompositionAttribute(HWND hwnd, void *data)
 {
     struct window_composition_attrib_data *attr = data;

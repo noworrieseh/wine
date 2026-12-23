@@ -616,7 +616,9 @@ void window_surface_unlock( struct window_surface *surface )
 
 /* A window with a composition accent (SetWindowCompositionAttribute) relies on DWM
  * to show the accent colour wherever it left the alpha channel at 0, as Windows 10's
- * taskbar does. Wine has no compositor, so do that one step when the pixels go out. */
+ * taskbar does. The drivers make all pixels of a window opaque unless it is layered,
+ * so do that step here. The result is right for an opaque accent only: what is behind
+ * the window never shows through a translucent one. */
 static BOOL get_window_accent( HWND hwnd, DWORD *color )
 {
     static const WCHAR accent_colorW[] = {'_','_','w','i','n','e','_','a','c','c','e','n','t','_','c','o','l','o','r',0};

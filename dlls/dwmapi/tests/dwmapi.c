@@ -183,10 +183,35 @@ static void test_DwmFlush(void)
     ok(apc_count == 1, "got apc_count %d.\n", apc_count);
 }
 
+static void test_DwmGetColorizationColor(void)
+{
+    BOOL opaque = 0xdead;
+    HRESULT hr;
+    DWORD color;
+
+    hr = DwmGetColorizationColor(&color, &opaque);
+    ok(hr == S_OK, "Expected %#lx, got %#lx.\n", S_OK, hr);
+    ok(opaque == TRUE || opaque == FALSE, "Got unexpected %#x.\n", opaque);
+}
+
+static void test_DwmGetTransportAttributes(void)
+{
+    BOOL remoting = 0xdead, connected = 0xdead;
+    DWORD generation;
+    HRESULT hr;
+
+    hr = DwmGetTransportAttributes(&remoting, &connected, &generation);
+    ok(hr == S_OK, "Expected %#lx, got %#lx.\n", S_OK, hr);
+    ok(remoting == !!GetSystemMetrics(SM_REMOTESESSION), "Got unexpected %#x.\n", remoting);
+    ok(connected == TRUE, "Got unexpected %#x.\n", connected);
+}
+
 START_TEST(dwmapi)
 {
     test_DwmIsCompositionEnabled();
     test_DwmGetCompositionTimingInfo();
     test_DWMWA_EXTENDED_FRAME_BOUNDS();
     test_DwmFlush();
+    test_DwmGetColorizationColor();
+    test_DwmGetTransportAttributes();
 }

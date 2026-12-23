@@ -48,7 +48,7 @@ HRESULT WINAPI DCompositionCreateDevice3(IUnknown *rendering_device, REFIID iid,
 
 /*
  * dcomp ordinals 1043-1048 forward to win32k composition system calls on
- * Windows. There is no compositor, so they report the calls as unsupported.
+ * Windows. These are not implemented, so they report the calls as unsupported.
  */
 
 /***********************************************************************
