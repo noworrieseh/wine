@@ -4913,6 +4913,7 @@ struct user_api_hook
     LRESULT (WINAPI *pScrollBarWndProc)(HWND, UINT, WPARAM, LPARAM, BOOL);
     LRESULT (WINAPI *pDefWindowProc)(HWND, UINT, WPARAM, LPARAM, BOOL);
     BOOL (WINAPI *pWindowFrameDraw)(HWND, HDC, HICON, const struct WINDOW_FRAME *);
+    BOOL (WINAPI *pMenuBarDraw)(HWND, HDC, const RECT *, const RECT *, BOOL);
 };
 
 WINUSERAPI BOOL WINAPI RegisterUserApiHook(const struct user_api_hook *new_hook, struct user_api_hook *old_hook);

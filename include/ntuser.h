@@ -78,6 +78,7 @@ struct user_entry
     USER32_CALLBACK_ENTRY(CallWinProc) \
     USER32_CALLBACK_ENTRY(CallWindowsHook) \
     USER32_CALLBACK_ENTRY(CopyImage) \
+    USER32_CALLBACK_ENTRY(DrawMenuBarBackground) \
     USER32_CALLBACK_ENTRY(DrawNonClientButton) \
     USER32_CALLBACK_ENTRY(DrawScrollBar) \
     USER32_CALLBACK_ENTRY(DrawText) \
@@ -578,6 +579,16 @@ struct set_clipboard_params
     size_t size;
     BOOL   cache_only;
     UINT   seqno;
+};
+
+/* NtUserDrawMenuBarBackground params, returns a BOOL */
+struct draw_menu_bar_background_params
+{
+    HWND hwnd;
+    HDC hdc;
+    RECT rect;
+    RECT clip;
+    BOOL active;
 };
 
 /* NtUserNonClientButton params */
@@ -1325,6 +1336,7 @@ enum
     NtUserGetFullWindowHandle,
     NtUserIsCurrentProcessWindow,
     NtUserIsCurrentThreadWindow,
+    NtUserCallHwnd_IsFrameActive,
 };
 
 static inline void NtUserActivateOtherWindow( HWND hwnd )
@@ -1380,6 +1392,12 @@ static inline HMENU NtUserGetWindowSysSubMenu( HWND hwnd )
 static inline INT NtUserGetWindowTextLength( HWND hwnd )
 {
     return NtUserCallHwnd( hwnd, NtUserCallHwnd_GetWindowTextLength );
+}
+
+/* whether the frame of a window looks active */
+static inline BOOL NtUserIsFrameActive( HWND hwnd )
+{
+    return NtUserCallHwnd( hwnd, NtUserCallHwnd_IsFrameActive );
 }
 
 static inline BOOL NtUserIsWindow( HWND hwnd )

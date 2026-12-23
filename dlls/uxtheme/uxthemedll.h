@@ -112,6 +112,8 @@ LRESULT WINAPI UXTHEME_DefWindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM 
 void WINAPI UXTHEME_NonClientButtonDraw(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE type,
                                         RECT rect, BOOL down, BOOL grayed, BOOL active);
 BOOL WINAPI UXTHEME_WindowFrameDraw(HWND hwnd, HDC hdc, HICON icon, const struct WINDOW_FRAME *frame);
+BOOL WINAPI UXTHEME_MenuBarDraw(HWND hwnd, HDC hdc, const RECT *rect, const RECT *clip, BOOL active);
+COLORREF get_frame_color(HWND hwnd);
 void WINAPI UXTHEME_ScrollBarDraw(HWND hwnd, HDC dc, INT bar, enum SCROLL_HITTEST hit_test,
                                   const struct SCROLL_TRACKING_INFO *tracking_info,
                                   BOOL draw_arrows, BOOL draw_interior, RECT *rect, UINT enable_flags,

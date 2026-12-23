@@ -1389,19 +1389,19 @@ static BOOL draw_frame_caption( HDC dc, RECT *r, UINT flags )
     return TRUE;
 }
 
+/* Whether the frame of a window looks active */
+BOOL is_frame_active( HWND hwnd )
+{
+    return !!(win_get_flags( hwnd ) & WIN_NCACTIVATED);
+}
+
 void draw_menu_button( HWND hwnd, HDC dc, RECT *r, enum NONCLIENT_BUTTON_TYPE type, BOOL down, BOOL grayed )
 {
     struct draw_non_client_button_params params;
-    WND *win = get_win_ptr( hwnd );
     void *ret_ptr;
     ULONG ret_len;
 
-    params.active = FALSE;
-    if (win && win != WND_OTHER_PROCESS && win != WND_DESKTOP)
-    {
-        params.active = !!(win->flags & WIN_NCACTIVATED);
-        release_win_ptr( win );
-    }
+    params.active = is_frame_active( hwnd );
     params.hwnd = hwnd;
     params.hdc = dc;
     params.type = type;

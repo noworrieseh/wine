@@ -1,7 +1,7 @@
 EXTRADEFS = -D_UXTHEME_
 MODULE    = uxtheme.dll
 IMPORTLIB = uxtheme
-IMPORTS   = $(PNG_PE_LIBS) user32 gdi32 advapi32
+IMPORTS   = $(PNG_PE_LIBS) user32 gdi32 advapi32 win32u
 EXTRAINCL = $(PNG_PE_CFLAGS)
 DELAYIMPORTS = msimg32 dwmapi
 

@@ -1204,6 +1204,26 @@ static NTSTATUS WINAPI wow64_NtUserCopyImage( void *arg, ULONG size )
     return status;
 }
 
+static NTSTATUS WINAPI wow64_NtUserDrawMenuBarBackground( void *arg, ULONG size )
+{
+    struct draw_menu_bar_background_params *params = arg;
+    struct
+    {
+        ULONG hwnd;
+        ULONG hdc;
+        RECT rect;
+        RECT clip;
+        BOOL active;
+    } params32;
+
+    params32.hwnd = HandleToUlong( params->hwnd );
+    params32.hdc = HandleToUlong( params->hdc );
+    params32.rect = params->rect;
+    params32.clip = params->clip;
+    params32.active = params->active;
+    return dispatch_callback( NtUserDrawMenuBarBackground, &params32, sizeof(params32) );
+}
+
 static NTSTATUS WINAPI wow64_NtUserDrawNonClientButton( void *arg, ULONG size )
 {
     struct draw_non_client_button_params *params = arg;

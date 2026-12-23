@@ -168,6 +168,7 @@ LRESULT WINAPI USER_DefWindowProc(HWND, UINT, WPARAM, LPARAM, BOOL);
 LRESULT WINAPI USER_ScrollBarProc(HWND, UINT, WPARAM, LPARAM, BOOL);
 void WINAPI USER_NonClientButtonDraw(HWND, HDC, enum NONCLIENT_BUTTON_TYPE, RECT, BOOL, BOOL, BOOL);
 BOOL WINAPI USER_WindowFrameDraw(HWND, HDC, HICON, const struct WINDOW_FRAME *);
+BOOL WINAPI USER_MenuBarDraw(HWND, HDC, const RECT *, const RECT *, BOOL);
 void WINAPI USER_ScrollBarDraw(HWND, HDC, INT, enum SCROLL_HITTEST,
                                const struct SCROLL_TRACKING_INFO *, BOOL, BOOL, RECT *, UINT,
                                INT, INT, INT, BOOL);

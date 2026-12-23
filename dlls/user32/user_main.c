@@ -42,6 +42,13 @@ static NTSTATUS WINAPI User32CopyImage( void *args, ULONG size )
     return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
 }
 
+static NTSTATUS WINAPI User32DrawMenuBarBackground( void *args, ULONG size )
+{
+    const struct draw_menu_bar_background_params *params = args;
+    BOOL ret = user_api->pMenuBarDraw( params->hwnd, params->hdc, &params->rect, &params->clip, params->active );
+    return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
+}
+
 static NTSTATUS WINAPI User32DrawNonClientButton( void *args, ULONG size )
 {
     const struct draw_non_client_button_params *params = args;

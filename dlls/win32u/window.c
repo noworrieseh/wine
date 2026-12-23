@@ -6401,6 +6401,9 @@ ULONG_PTR WINAPI NtUserCallHwnd( HWND hwnd, DWORD code )
     case NtUserCallHwnd_GetWindowTextLength:
         return get_server_window_text( hwnd, NULL, 0 );
 
+    case NtUserCallHwnd_IsFrameActive:
+        return is_frame_active( hwnd );
+
     case NtUserCallHwnd_IsWindow:
         return is_window( hwnd );
 

@@ -2436,6 +2436,20 @@ got_bitmap:
     NtGdiDeleteObjectApp( mem_hdc );
 }
 
+/* Fill a menu bar, or the part of it in 'clip' */
+static void fill_menu_bar( HWND hwnd, HDC hdc, const RECT *rect, const RECT *clip, BOOL flat_menu )
+{
+    struct draw_menu_bar_background_params params = { .hwnd = hwnd, .hdc = hdc, .rect = *rect, .clip = *clip };
+    BOOL *ret_ptr;
+    ULONG ret_len;
+
+    params.active = is_frame_active( hwnd );
+    if (!KeUserModeCallback( NtUserDrawMenuBarBackground, &params, sizeof(params), (void **)&ret_ptr, &ret_len ) &&
+        ret_len == sizeof(*ret_ptr) && *ret_ptr) return;
+
+    fill_rect( hdc, clip, get_sys_color_brush( flat_menu ? COLOR_MENUBAR : COLOR_MENU ));
+}
+
 /* Draw a single menu item */
 static void draw_menu_item( HWND hwnd, struct menu *menu, HWND owner, HDC hdc,
                             struct menu_item *item, BOOL menu_bar, UINT odaction )
@@ -2569,6 +2583,8 @@ static void draw_menu_item( HWND hwnd, struct menu *menu, HWND owner, HDC hdc,
                 fill_rect( hdc, &rect, get_sys_color_brush( COLOR_HIGHLIGHT ));
         }
     }
+    else if (menu_bar)
+        fill_menu_bar( hwnd, hdc, &menu->items_rect, &rect, flat_menu );
     else
         fill_rect( hdc, &rect, get_sys_color_brush(bkgnd) );
 
@@ -2815,7 +2831,7 @@ DWORD WINAPI NtUserDrawMenuBarTemp( HWND hwnd, HDC hdc, RECT *rect, HMENU handle
 
     rect->bottom = rect->top + menu->Height;
 
-    fill_rect( hdc, rect, get_sys_color_brush( flat_menu ? COLOR_MENUBAR : COLOR_MENU ));
+    fill_menu_bar( hwnd, hdc, rect, rect, flat_menu );
 
     NtGdiSelectPen( hdc, get_sys_color_pen( COLOR_3DFACE ));
     NtGdiMoveTo( hdc, rect->left, rect->bottom, NULL );

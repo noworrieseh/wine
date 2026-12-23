@@ -1344,6 +1344,7 @@ BOOL WINAPI ThemeHooksInstall(void)
     hooks.pScrollBarWndProc = UXTHEME_ScrollbarWndProc;
     hooks.pDefWindowProc = UXTHEME_DefWindowProc;
     hooks.pWindowFrameDraw = UXTHEME_WindowFrameDraw;
+    hooks.pMenuBarDraw = UXTHEME_MenuBarDraw;
     return RegisterUserApiHook(&hooks, &user_api);
 }
 

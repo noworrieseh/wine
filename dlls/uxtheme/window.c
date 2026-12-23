@@ -25,6 +25,7 @@
 #include "wingdi.h"
 #include "winuser.h"
 #include "winreg.h"
+#include "ntuser.h"
 #include "uxthemedll.h"
 #include "vssym32.h"
 
@@ -127,6 +128,15 @@ static BOOL get_frame_colors(HWND hwnd, BOOL active, struct frame_colors *colors
     colors->pressed = RGB(GetRValue(colors->back) * 4 / 5, GetGValue(colors->back) * 4 / 5,
                           GetBValue(colors->back) * 4 / 5);
     return FALSE;
+}
+
+/* the color of the frame around a window, which is visible through some theme parts */
+COLORREF get_frame_color(HWND hwnd)
+{
+    struct frame_colors colors;
+
+    get_frame_colors(hwnd, NtUserIsFrameActive(hwnd), &colors);
+    return colors.back;
 }
 
 /* the flat title bar buttons of Windows 10 */
@@ -328,7 +338,6 @@ static void draw_border_line(HDC hdc, const RECT *rect, const struct frame_color
 }
 
 static struct ribbon_drawing *get_ribbon_drawing(HWND hwnd);
-static const WCHAR ribbon_active_propW[] = L"ux_ribbon_active";
 
 /* the frame and the title bar of a window; win32u calls this when it paints them */
 BOOL WINAPI UXTHEME_WindowFrameDraw(HWND hwnd, HDC hdc, HICON icon, const struct WINDOW_FRAME *frame)
@@ -336,7 +345,7 @@ BOOL WINAPI UXTHEME_WindowFrameDraw(HWND hwnd, HDC hdc, HICON icon, const struct
     const DWORD style = frame->style, ex_style = frame->ex_style;
     struct frame_colors colors;
     RECT caption = frame->caption;
-    BOOL gradient = FALSE, ribbon;
+    BOOL gradient = FALSE;
     HTHEME theme;
     HBRUSH brush;
     int color;
@@ -382,10 +391,8 @@ BOOL WINAPI UXTHEME_WindowFrameDraw(HWND hwnd, HDC hdc, HICON icon, const struct
         }
     }
 
-    /* the ribbon has its own title bar, see below; it must know how the frame looks */
-    if ((ribbon = !!get_ribbon_drawing(hwnd)))
-        SetPropW(hwnd, ribbon_active_propW, ULongToHandle(frame->active));
-    if (IsRectEmpty(&caption) || ribbon) return TRUE;
+    /* the ribbon has its own title bar, see below */
+    if (IsRectEmpty(&caption) || get_ribbon_drawing(hwnd)) return TRUE;
 
     if (icon) caption.left += frame->icon.right - frame->icon.left + 2;
     caption.left += 2;
@@ -398,6 +405,19 @@ BOOL WINAPI UXTHEME_WindowFrameDraw(HWND hwnd, HDC hdc, HICON icon, const struct
     }
     draw_title_bar(hwnd, hdc, frame, icon, GetDpiForSystem(), &caption, 0);
     return TRUE;
+}
+
+/* The background of a menu bar. Themes since Vista have a picture for it, before that it was a system color. */
+BOOL WINAPI UXTHEME_MenuBarDraw(HWND hwnd, HDC hdc, const RECT *rect, const RECT *clip, BOOL active)
+{
+    HTHEME theme;
+    HRESULT hr;
+
+    if (!MSSTYLES_IsCompiledTheme()) return FALSE;
+    if (!(theme = OpenThemeDataForDpi(NULL, L"Menu", GetDpiForWindow(hwnd)))) return FALSE;
+    hr = DrawThemeBackground(theme, hdc, MENU_BARBACKGROUND, active ? MB_ACTIVE : MB_INACTIVE, rect, clip);
+    CloseThemeData(theme);
+    return SUCCEEDED(hr);
 }
 
 /* Title bars shared with the Windows ribbon (UIRibbon.dll).
@@ -499,7 +519,7 @@ static BOOL get_ribbon_frame(HWND hwnd, struct ribbon_frame *frame)
 
     memset(&frame->window, 0, sizeof(frame->window));
     frame->window.style = GetWindowLongW(hwnd, GWL_STYLE);
-    frame->window.active = !!GetPropW(hwnd, ribbon_active_propW);
+    frame->window.active = NtUserIsFrameActive(hwnd);
 
     dpi = GetDpiForWindow(hwnd);
     GetWindowRect(hwnd, &rect);
@@ -573,8 +593,8 @@ static void draw_ribbon_title_bar(HWND hwnd, struct ribbon_frame *frame)
     bitmap = CreateCompatibleBitmap(hdc, frame->width, frame->height);
     old_bitmap = SelectObject(mem_dc, bitmap);
 
-    /* the frame may have been painted since get_ribbon_frame() */
-    frame->window.active = !!GetPropW(hwnd, ribbon_active_propW);
+    /* it may have changed since get_ribbon_frame() */
+    frame->window.active = NtUserIsFrameActive(hwnd);
     get_frame_colors(hwnd, frame->window.active, &colors);
     brush = CreateSolidBrush(colors.back);
     SetRect(&rect, 0, 0, frame->width, frame->height);

@@ -1101,13 +1101,12 @@ HRESULT WINAPI DrawThemeBackgroundEx(HTHEME hTheme, HDC hdc, int iPartId,
         if (iPartId && SUCCEEDED(GetThemeBool(hTheme, iPartId, iStateId, TMT_COMPOSITED, &composited)) && composited)
         {
             HWND hwnd = GetAncestor(WindowFromDC(hdc), GA_ROOT);
-            WINDOWINFO info = {.cbSize = sizeof(info)};
+            HBRUSH brush = CreateSolidBrush(get_frame_color(hwnd));
 
-            if (!hwnd || !GetWindowInfo(hwnd, &info)) info.dwWindowStatus = WS_ACTIVECAPTION;
             rt = *pRect;
             if (pOptions && (pOptions->dwFlags & DTBG_CLIPRECT)) IntersectRect(&rt, &rt, &pOptions->rcClip);
-            FillRect(hdc, &rt, GetSysColorBrush((info.dwWindowStatus & WS_ACTIVECAPTION) ? COLOR_ACTIVECAPTION :
-                                                COLOR_INACTIVECAPTION));
+            FillRect(hdc, &rt, brush);
+            DeleteObject(brush);
         }
         return S_OK;
     }

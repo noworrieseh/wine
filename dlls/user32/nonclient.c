@@ -177,3 +177,9 @@ BOOL WINAPI USER_WindowFrameDraw( HWND hwnd, HDC hdc, HICON icon, const struct W
 {
     return FALSE;
 }
+
+/* without a theme win32u fills the menu bar */
+BOOL WINAPI USER_MenuBarDraw( HWND hwnd, HDC hdc, const RECT *rect, const RECT *clip, BOOL active )
+{
+    return FALSE;
+}
