@@ -47,7 +47,7 @@ static BOOL MSSTYLES_GetNextInteger(LPCWSTR lpStringStart, LPCWSTR lpStringEnd, 
 static BOOL MSSTYLES_GetNextLong(LPCWSTR lpStringStart, LPCWSTR lpStringEnd, LPCWSTR *lpValEnd, LONG *value);
 static BOOL MSSTYLES_GetNextToken(LPCWSTR lpStringStart, LPCWSTR lpStringEnd, LPCWSTR *lpValEnd, LPWSTR lpBuff, DWORD buffSize);
 static void MSSTYLES_ParseThemeIni(PTHEME_FILE tf, BOOL setMetrics);
-static void MSSTYLES_ParseCompiledTheme(PTHEME_FILE tf);
+static void MSSTYLES_ParseCompiledTheme(PTHEME_FILE tf, BOOL setMetrics);
 static void parse_app_class_name(LPCWSTR name, LPWSTR app_name, LPWSTR class_name);
 static HRESULT MSSTYLES_GetFont (LPCWSTR lpStringStart, LPCWSTR lpStringEnd, LPCWSTR *lpValEnd, LOGFONTW* logfont);
 
@@ -271,7 +271,7 @@ HRESULT MSSTYLES_SetActiveTheme(PTHEME_FILE tf, BOOL setMetrics)
         InterlockedIncrement(&tfActiveTheme->refcount);
         if (!tfActiveTheme->classes)
         {
-            if (tfActiveTheme->compiled) MSSTYLES_ParseCompiledTheme(tfActiveTheme);
+            if (tfActiveTheme->compiled) MSSTYLES_ParseCompiledTheme(tfActiveTheme, setMetrics);
             else MSSTYLES_ParseThemeIni(tfActiveTheme, setMetrics);
         }
     }
@@ -830,6 +830,8 @@ static BOOL parse_handle_nonclient_font (struct PARSENONCLIENTSTATE* state,
     if (SUCCEEDED (MSSTYLES_GetFont (lpValue, lpValue + dwValueLen, &lpValue,
         &font)))
     {
+        /* the theme has points; the metrics are set for 96 DPI */
+        font.lfHeight = -MulDiv (font.lfHeight, 96, 72);
         switch (iPropertyId)
         {
 	  case TMT_CAPTIONFONT:
@@ -930,6 +932,27 @@ static void parse_apply_nonclient (struct PARSENONCLIENTSTATE* state)
     }
 }
 
+/* Fonts, sizes and the kind of menus; all but the menus are only collected for parse_apply_nonclient */
+static void parse_handle_nonclient_metric (struct PARSENONCLIENTSTATE* state, int iPropertyId,
+                                           LPCWSTR lpValue, DWORD dwValueLen, BOOL setMetrics)
+{
+    if (iPropertyId == TMT_FLATMENUS)
+    {
+        BOOL flatMenus = (*lpValue == 'T') || (*lpValue == 't');
+        if (setMetrics) SystemParametersInfoW (SPI_SETFLATMENU, 0, (PVOID)(INT_PTR)flatMenus, 0);
+    }
+    else if (iPropertyId >= TMT_FIRSTFONT && iPropertyId <= TMT_LASTFONT)
+    {
+        if (!parse_handle_nonclient_font (state, iPropertyId, lpValue, dwValueLen))
+            FIXME("Invalid font value for property %d\n", iPropertyId);
+    }
+    else if (iPropertyId >= TMT_FIRSTSIZE && iPropertyId <= TMT_LASTSIZE)
+    {
+        if (!parse_handle_nonclient_size (state, iPropertyId, lpValue, dwValueLen))
+            FIXME("Invalid size value for property %d\n", iPropertyId);
+    }
+}
+
 /***********************************************************************
  *      MSSTYLES_ParseThemeIni
  *
@@ -975,26 +998,8 @@ static void MSSTYLES_ParseThemeIni(PTHEME_FILE tf, BOOL setMetrics)
                             FIXME("Invalid color value for %s\n", 
                                 debugstr_w(szPropertyName)); 
                     }
-		    else if (setMetrics && (iPropertyId == TMT_FLATMENUS)) {
-			BOOL flatMenus = (*lpValue == 'T') || (*lpValue == 't');
-			SystemParametersInfoW (SPI_SETFLATMENU, 0, (PVOID)(INT_PTR)flatMenus, 0);
-		    }
-		    else if ((iPropertyId >= TMT_FIRSTFONT) 
-			&& (iPropertyId <= TMT_LASTFONT))
-		    {
-		        if (!parse_handle_nonclient_font (&nonClientState,
-		            iPropertyId, lpValue, dwValueLen))
-                            FIXME("Invalid font value for %s\n", 
-                                debugstr_w(szPropertyName)); 
-		    }
-		    else if ((iPropertyId >= TMT_FIRSTSIZE)
-			&& (iPropertyId <= TMT_LASTSIZE))
-		    {
-		        if (!parse_handle_nonclient_size (&nonClientState,
-		            iPropertyId, lpValue, dwValueLen))
-                            FIXME("Invalid size value for %s\n", 
-                                debugstr_w(szPropertyName)); 
-		    }
+                    else
+                        parse_handle_nonclient_metric (&nonClientState, iPropertyId, lpValue, dwValueLen, setMetrics);
                     /* Catch all metrics, including colors */
                     MSSTYLES_AddMetric(tf, iPropertyPrimitive, iPropertyId, lpValue, dwValueLen);
                 }
@@ -1199,18 +1204,38 @@ static BOOL format_compiled_property(PTHEME_FILE tf, const struct compiled_prope
     return TRUE;
 }
 
+/* FIXME: the system colors and the sizes of title bars and borders aren't applied. On Windows the
+ * compositor draws the frames of windows, and doesn't use these colors for it. win32u does, so the
+ * title bars would get the wrong ones (blue-gray instead of white in the theme of Windows 10). */
+static BOOL is_applied_metric(int id)
+{
+    switch (id)
+    {
+    case TMT_FLATMENUS:
+    case TMT_SCROLLBARWIDTH:
+    case TMT_SCROLLBARHEIGHT:
+    case TMT_MENUBARWIDTH:
+    case TMT_MENUBARHEIGHT:
+        return TRUE;
+    default:
+        return id >= TMT_FIRSTFONT && id <= TMT_LASTFONT;
+    }
+}
+
 /***********************************************************************
  *      MSSTYLES_ParseCompiledTheme
  *
- * Read the classes and properties of a theme in the format of Windows 8 and
- * later. These resources are used:
+ * Read the classes and properties of a theme with PACKTHEM_VERSION 4, which
+ * Windows has used since Vista. Only tested with the one of Windows 10.
+ * These resources are used:
  *  CMAP            names of the classes. The first ones are for documentation, sizes and colors.
  *  BCMAP           count, then for each class after those the one it's based on, or -1
  *  VARIANT/NORMAL  properties, see struct compiled_property
  *  IMAGE           pictures, as PNG
  */
-static void MSSTYLES_ParseCompiledTheme(PTHEME_FILE tf)
+static void MSSTYLES_ParseCompiledTheme(PTHEME_FILE tf, BOOL setMetrics)
 {
+    struct PARSENONCLIENTSTATE nonclient;
     static const struct compiled_property empty;
     const WCHAR *names, *names_end, *p;
     const char *data, *end;
@@ -1242,6 +1267,7 @@ static void MSSTYLES_ParseCompiledTheme(PTHEME_FILE tf)
         i++;
     }
 
+    parse_init_nonclient(&nonclient);
     /* The first round only measures the text. The properties point into it, so it can't grow later. */
     for (alloc = 0;;)
     {
@@ -1266,7 +1292,11 @@ static void MSSTYLES_ParseCompiledTheme(PTHEME_FILE tf)
 
                 wcscpy(value, buffer);
                 if (!lstrcmpiW(classes[prop->class]->szClassName, L"sysmetrics"))
+                {
                     MSSTYLES_AddMetric(tf, prop->type, prop->property, value, len);
+                    if (is_applied_metric(prop->property))
+                        parse_handle_nonclient_metric(&nonclient, prop->property, value, len, setMetrics);
+                }
                 else
                     MSSTYLES_AddProperty(MSSTYLES_AddPartState(classes[prop->class], prop->part, prop->state),
                                          prop->type, prop->property, value, len, classes[prop->class] == globals);
@@ -1278,6 +1308,7 @@ static void MSSTYLES_ParseCompiledTheme(PTHEME_FILE tf)
         used = 0;
         if (!(tf->text = malloc(alloc * sizeof(WCHAR)))) break;
     }
+    if (setMetrics) parse_apply_nonclient(&nonclient);
 
     /* only now, because MSSTYLES_AddPartState looks into the overrides */
     if ((parents = get_theme_resource(tf->hTheme, L"BCMAP", L"BCMAP", &parents_size)) &&
