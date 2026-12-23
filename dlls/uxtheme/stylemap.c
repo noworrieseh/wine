@@ -1569,6 +1569,14 @@ BOOL MSSTYLES_LookupProperty(LPCWSTR pszPropertyName, int *dwPrimitive, int *dwI
 BOOL MSSTYLES_LookupEnum(LPCWSTR pszValueName, int dwEnum, int *dwValue)
 {
     DWORD item = 0;
+
+    /* compiled themes have numbers instead of names */
+    if (*pszValueName >= '0' && *pszValueName <= '9')
+    {
+        if (dwValue) *dwValue = wcstol(pszValueName, NULL, 10);
+        return TRUE;
+    }
+
     /* Locate the enum block */
     while(*mapEnum[item].szValueName && mapEnum[item].dwEnum != dwEnum) item++;
     /* Now find the value in that block */

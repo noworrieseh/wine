@@ -130,6 +130,29 @@ static DWORD query_reg_path (HKEY hKey, LPCWSTR lpszValue,
   return dwRet;
 }
 
+/* Another theme file for a single program: "DllName" in
+ * HKCU\Software\Wine\AppDefaults\app.exe\ThemeManager */
+static HRESULT open_app_theme(PTHEME_FILE *tf)
+{
+    WCHAR module[MAX_PATH], key_name[MAX_PATH + 64], path[MAX_PATH], *exe;
+    HRESULT hr = E_FAIL;
+    DWORD len;
+    HKEY key;
+
+    len = GetModuleFileNameW(NULL, module, ARRAY_SIZE(module));
+    if (!len || len == ARRAY_SIZE(module)) return E_FAIL;
+    exe = (exe = wcsrchr(module, '\\')) ? exe + 1 : module;
+    swprintf(key_name, ARRAY_SIZE(key_name), L"Software\\Wine\\AppDefaults\\%s\\ThemeManager", exe);
+    if (RegOpenKeyW(HKEY_CURRENT_USER, key_name, &key)) return E_FAIL;
+    if (!query_reg_path(key, L"DllName", path))
+    {
+        hr = MSSTYLES_OpenThemeFile(path, NULL, NULL, tf);
+        if (FAILED(hr)) WARN("can't use %s, hr %#lx\n", debugstr_w(path), hr);
+    }
+    RegCloseKey(key);
+    return hr;
+}
+
 /***********************************************************************
  *      UXTHEME_LoadTheme
  *
@@ -141,7 +164,7 @@ static void UXTHEME_LoadTheme(void)
     DWORD buffsize;
     HRESULT hr;
     WCHAR tmp[10];
-    PTHEME_FILE pt;
+    PTHEME_FILE pt, app_theme;
 
     /* Get current theme configuration */
     if(!RegOpenKeyW(HKEY_CURRENT_USER, szThemeManager, &hKey)) {
@@ -188,6 +211,14 @@ static void UXTHEME_LoadTheme(void)
             TRACE("Theme active: %s %s %s\n", debugstr_w(szCurrentTheme),
                 debugstr_w(szCurrentColor), debugstr_w(szCurrentSize));
             MSSTYLES_CloseThemeFile(pt);
+
+            /* Only draw with the program's own theme. The names above stay, they are also written to the registry. */
+            if (SUCCEEDED(open_app_theme(&app_theme)))
+            {
+                TRACE("Drawing with %s\n", debugstr_w(app_theme->szThemeFile));
+                MSSTYLES_SetActiveTheme(app_theme, FALSE);
+                MSSTYLES_CloseThemeFile(app_theme);
+            }
         }
     }
     if(!bThemeActive) {

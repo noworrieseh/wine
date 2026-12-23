@@ -86,6 +86,10 @@ typedef struct _THEME_FILE {
     PTHEME_CLASS classes;
     PTHEME_PROPERTY metrics;
     PTHEME_IMAGE images;
+
+    BOOL compiled;     /* Windows 8+ format, see MSSTYLES_ParseCompiledTheme */
+    HMODULE hStrings;  /* localized strings of a compiled theme */
+    WCHAR *text;       /* property values of a compiled theme, as text */
 } THEME_FILE, *PTHEME_FILE;
 
 typedef struct _UXINI_FILE *PUXINI_FILE;

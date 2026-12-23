@@ -30,6 +30,8 @@
 #include "uxtheme.h"
 #include "vssym32.h"
 
+#include <png.h>
+
 #include "msstyles.h"
 
 #include "wine/exception.h"
@@ -45,9 +47,12 @@ static BOOL MSSTYLES_GetNextInteger(LPCWSTR lpStringStart, LPCWSTR lpStringEnd, 
 static BOOL MSSTYLES_GetNextLong(LPCWSTR lpStringStart, LPCWSTR lpStringEnd, LPCWSTR *lpValEnd, LONG *value);
 static BOOL MSSTYLES_GetNextToken(LPCWSTR lpStringStart, LPCWSTR lpStringEnd, LPCWSTR *lpValEnd, LPWSTR lpBuff, DWORD buffSize);
 static void MSSTYLES_ParseThemeIni(PTHEME_FILE tf, BOOL setMetrics);
+static void MSSTYLES_ParseCompiledTheme(PTHEME_FILE tf);
+static void parse_app_class_name(LPCWSTR name, LPWSTR app_name, LPWSTR class_name);
 static HRESULT MSSTYLES_GetFont (LPCWSTR lpStringStart, LPCWSTR lpStringEnd, LPCWSTR *lpValEnd, LOGFONTW* logfont);
 
 #define MSSTYLES_VERSION 0x0003
+#define MSSTYLES_VERSION_COMPILED 0x0004
 
 #define THEME_CLASS_SIGNATURE 0x12bc6d83
 
@@ -105,6 +110,24 @@ HRESULT MSSTYLES_OpenThemeFile(LPCWSTR lpThemeFile, LPCWSTR pszColorName, LPCWST
         goto invalid_theme;
     }
     version = *(WORD*)LoadResource(hTheme, hrsc);
+    if (version == MSSTYLES_VERSION_COMPILED)
+    {
+        /* There is only one color and size. Their names are those that Windows uses for its default theme. */
+        if ((pszColorName && lstrcmpiW(pszColorName, L"NormalColor")) ||
+            (pszSizeName && lstrcmpiW(pszSizeName, L"NormalSize")))
+        {
+            hr = E_PROP_ID_UNSUPPORTED;
+            goto invalid_theme;
+        }
+        *tf = calloc(1, sizeof(THEME_FILE));
+        (*tf)->hTheme = hTheme;
+        GetFullPathNameW(lpThemeFile, MAX_PATH, (*tf)->szThemeFile, NULL);
+        (*tf)->pszAvailColors = (*tf)->pszSelectedColor = (WCHAR *)L"NormalColor\0";
+        (*tf)->pszAvailSizes = (*tf)->pszSelectedSize = (WCHAR *)L"NormalSize\0";
+        (*tf)->compiled = TRUE;
+        (*tf)->refcount = 1;
+        return S_OK;
+    }
     if(version != MSSTYLES_VERSION)
     {
         TRACE("Version of theme file is unsupported: 0x%04x\n", version);
@@ -220,6 +243,14 @@ void MSSTYLES_CloseThemeFile(PTHEME_FILE tf)
                 DeleteObject (img->image);
                 free(img);
             }
+            while (tf->metrics)
+            {
+                PTHEME_PROPERTY prop = tf->metrics;
+                tf->metrics = prop->next;
+                free(prop);
+            }
+            if (tf->hStrings) FreeLibrary(tf->hStrings);
+            free(tf->text);
             free(tf);
         }
     }
@@ -238,8 +269,11 @@ HRESULT MSSTYLES_SetActiveTheme(PTHEME_FILE tf, BOOL setMetrics)
     if (tfActiveTheme)
     {
         InterlockedIncrement(&tfActiveTheme->refcount);
-	if(!tfActiveTheme->classes)
-	    MSSTYLES_ParseThemeIni(tfActiveTheme, setMetrics);
+        if (!tfActiveTheme->classes)
+        {
+            if (tfActiveTheme->compiled) MSSTYLES_ParseCompiledTheme(tfActiveTheme);
+            else MSSTYLES_ParseThemeIni(tfActiveTheme, setMetrics);
+        }
     }
     return S_OK;
 }
@@ -1021,6 +1055,215 @@ static void MSSTYLES_ParseThemeIni(PTHEME_FILE tf, BOOL setMetrics)
     }
 }
 
+/* A property in the VARIANT resource of a compiled theme. The data follows, padded to 8 bytes,
+ * unless resource_id says where it is. */
+struct compiled_property
+{
+    INT property;
+    INT type;
+    INT class;
+    INT part;
+    INT state;
+    INT resource_id;
+    INT reserved;
+    INT size;
+};
+C_ASSERT(sizeof(struct compiled_property) == 32);
+
+static const void *get_theme_resource(HMODULE module, const WCHAR *type, const WCHAR *name, DWORD *size)
+{
+    HRSRC rsrc = FindResourceW(module, name, type);
+
+    if (!rsrc) return NULL;
+    *size = SizeofResource(module, rsrc);
+    return LoadResource(module, rsrc);
+}
+
+/* The fonts are strings, in a language file next to the theme. */
+static BOOL load_theme_string(PTHEME_FILE tf, UINT id, WCHAR *buffer, int count)
+{
+    if (LoadStringW(tf->hTheme, id, buffer, count)) return TRUE;
+    if (!tf->hStrings)
+    {
+        WCHAR path[MAX_PATH + LOCALE_NAME_MAX_LENGTH + 8], locale[LOCALE_NAME_MAX_LENGTH];
+        const WCHAR *file = wcsrchr(tf->szThemeFile, '\\');
+        int i;
+
+        if (!file++) return FALSE;
+        for (i = 0; i < 2 && !tf->hStrings; i++)
+        {
+            if (i || !GetUserDefaultLocaleName(locale, ARRAY_SIZE(locale))) wcscpy(locale, L"en-US");
+            swprintf(path, ARRAY_SIZE(path), L"%.*s%s\\%s.mui", (int)(file - tf->szThemeFile), tf->szThemeFile,
+                     locale, file);
+            tf->hStrings = LoadLibraryExW(path, NULL, LOAD_LIBRARY_AS_DATAFILE);
+        }
+        if (!tf->hStrings)
+        {
+            WARN("no strings for %s\n", debugstr_w(tf->szThemeFile));
+            return FALSE;
+        }
+    }
+    return LoadStringW(tf->hStrings, id, buffer, count) != 0;
+}
+
+/* Write a property of a compiled theme in the way that a theme ini has it. */
+static BOOL format_compiled_property(PTHEME_FILE tf, const struct compiled_property *prop, WCHAR *buffer, DWORD count)
+{
+    const INT *data = (const INT *)(prop + 1);
+    DWORD i, pos, ints = prop->size / sizeof(*data);
+
+    if (prop->resource_id)
+    {
+        switch (prop->type)
+        {
+        case TMT_FILENAME:
+            swprintf(buffer, count, L"#%d", prop->resource_id);
+            return TRUE;
+        case TMT_FONT:
+        case TMT_STRING:
+        case TMT_RECT:
+        case TMT_BOOL:
+            return load_theme_string(tf, prop->resource_id, buffer, count);
+        default:
+            return FALSE;
+        }
+    }
+
+    switch (prop->type)
+    {
+    case TMT_BOOL:
+        if (!ints) return FALSE;
+        wcscpy(buffer, data[0] ? L"true" : L"false");
+        return TRUE;
+    case TMT_COLOR:
+        if (!ints) return FALSE;
+        swprintf(buffer, count, L"%u %u %u", GetRValue(data[0]), GetGValue(data[0]), GetBValue(data[0]));
+        return TRUE;
+    case TMT_STRING:
+        lstrcpynW(buffer, (const WCHAR *)data, min(count, prop->size / sizeof(WCHAR) + 1));
+        return TRUE;
+    case TMT_INTLIST: /* the first one is the number of values */
+        if (!ints) return FALSE;
+        data++;
+        ints--;
+        break;
+    case TMT_ENUM:
+    case TMT_INT:
+    case TMT_MARGINS:
+    case TMT_SIZE:
+    case TMT_POSITION:
+    case TMT_RECT:
+        break;
+    default:
+        return FALSE;
+    }
+    if (!ints) return FALSE;
+    for (i = pos = 0; i < ints && pos + 14 < count; i++)
+        pos += swprintf(buffer + pos, count - pos, i ? L", %d" : L"%d", data[i]);
+    return TRUE;
+}
+
+/***********************************************************************
+ *      MSSTYLES_ParseCompiledTheme
+ *
+ * Read the classes and properties of a theme in the format of Windows 8 and
+ * later. These resources are used:
+ *  CMAP            names of the classes. The first ones are for documentation, sizes and colors.
+ *  BCMAP           count, then for each class after those the one it's based on, or -1
+ *  VARIANT/NORMAL  properties, see struct compiled_property
+ *  IMAGE           pictures, as PNG
+ */
+static void MSSTYLES_ParseCompiledTheme(PTHEME_FILE tf)
+{
+    static const struct compiled_property empty;
+    const WCHAR *names, *names_end, *p;
+    const char *data, *end;
+    const INT *parents;
+    DWORD names_size, data_size, parents_size, count = 0, skip = 0, i, used = 0, alloc;
+    PTHEME_CLASS *classes, globals = NULL;
+    WCHAR buffer[4096];
+
+    if (!(names = get_theme_resource(tf->hTheme, L"CMAP", L"CMAP", &names_size)) ||
+        !(data = get_theme_resource(tf->hTheme, L"VARIANT", L"NORMAL", &data_size)))
+    {
+        ERR("Resources missing in %s\n", debugstr_w(tf->szThemeFile));
+        return;
+    }
+    names_end = names + names_size / sizeof(WCHAR);
+    end = data + data_size;
+
+    /* the names are padded with nulls */
+    for (p = names; p < names_end; p += wcsnlen(p, names_end - p) + 1) if (*p) count++;
+    if (!(classes = calloc(count, sizeof(*classes)))) return;
+    for (p = names, i = 0; p < names_end; p += wcsnlen(p, names_end - p) + 1)
+    {
+        WCHAR app_name[MAX_THEME_APP_NAME], class_name[MAX_THEME_CLASS_NAME];
+
+        if (!*p) continue;
+        parse_app_class_name(p, app_name, class_name);
+        classes[i] = MSSTYLES_AddClass(tf, app_name, class_name);
+        if (!lstrcmpiW(p, L"globals")) globals = classes[i];
+        i++;
+    }
+
+    /* The first round only measures the text. The properties point into it, so it can't grow later. */
+    for (alloc = 0;;)
+    {
+        const char *cur = data;
+
+        while (cur + sizeof(struct compiled_property) <= end)
+        {
+            const struct compiled_property *prop = (const struct compiled_property *)cur;
+            DWORD size = prop->resource_id ? 0 : prop->size, len;
+
+            cur += sizeof(*prop);
+            if (size > end - cur) break;
+            cur += min((size + 7) & ~7, end - cur);
+            if (!memcmp(prop, &empty, sizeof(empty))) continue;
+            if (prop->class < 0 || prop->class >= count) continue;
+            if (!format_compiled_property(tf, prop, buffer, ARRAY_SIZE(buffer))) continue;
+
+            len = wcslen(buffer);
+            if (tf->text)
+            {
+                WCHAR *value = tf->text + used;
+
+                wcscpy(value, buffer);
+                if (!lstrcmpiW(classes[prop->class]->szClassName, L"sysmetrics"))
+                    MSSTYLES_AddMetric(tf, prop->type, prop->property, value, len);
+                else
+                    MSSTYLES_AddProperty(MSSTYLES_AddPartState(classes[prop->class], prop->part, prop->state),
+                                         prop->type, prop->property, value, len, classes[prop->class] == globals);
+            }
+            used += len + 1;
+        }
+        if (tf->text) break;
+        alloc = used;
+        used = 0;
+        if (!(tf->text = malloc(alloc * sizeof(WCHAR)))) break;
+    }
+
+    /* only now, because MSSTYLES_AddPartState looks into the overrides */
+    if ((parents = get_theme_resource(tf->hTheme, L"BCMAP", L"BCMAP", &parents_size)) &&
+        parents_size >= sizeof(*parents) && parents[0] >= 0 && parents[0] <= count &&
+        parents_size >= (parents[0] + 1) * sizeof(*parents))
+        skip = count - parents[0];
+    else
+        parents = NULL;
+    for (i = 0; i < count; i++)
+    {
+        PTHEME_CLASS base = globals, cur;
+
+        if (parents && i >= skip && parents[i - skip + 1] >= 0 && parents[i - skip + 1] + skip < count)
+            base = classes[parents[i - skip + 1] + skip];
+        for (cur = base; cur && cur != classes[i]; cur = cur->overrides) ;
+        if (!cur) classes[i]->overrides = base; /* no loops */
+    }
+
+    TRACE("%s: %lu classes, %lu characters\n", debugstr_w(tf->szThemeFile), count, alloc);
+    free(classes);
+}
+
 static void parse_app_class_name(LPCWSTR name, LPWSTR app_name, LPWSTR class_name)
 {
     LPCWSTR p;
@@ -1160,6 +1403,32 @@ PTHEME_PROPERTY MSSTYLES_FindProperty(PTHEME_CLASS tc, int iPartId, int iStateId
     PTHEME_PROPERTY tp;
 
     TRACE("(%p, %d, %d, %d)\n", tc, iPartId, iStateId, iPropertyId);
+
+    /* A class of a compiled theme comes before the one it's based on with everything that it has,
+     * also with properties of the whole class. */
+    if (tc->signature == THEME_CLASS_SIGNATURE && tc->tf->compiled)
+    {
+        PTHEME_CLASS cls;
+        int i;
+
+        for (cls = tc; cls; cls = cls->overrides)
+        {
+            for (i = 0; i < 3; i++)
+            {
+                if ((i && !iPartId && !iStateId) || (i == 1 && !iStateId)) continue;
+                for (ps = cls->partstate; ps; ps = ps->next)
+                {
+                    if (ps->iPartId != (i < 2 ? iPartId : 0) || ps->iStateId != (i ? 0 : iStateId)) continue;
+                    if ((tp = MSSTYLES_PSFindProperty(ps, iPropertyPrimitive, iPropertyId))) return tp;
+                    break;
+                }
+            }
+        }
+        TRACE("%s::%s: property %d (type %d) not found\n", debugstr_w(tc->szAppName), debugstr_w(tc->szClassName),
+              iPropertyId, iPropertyPrimitive);
+        return NULL;
+    }
+
      /* Try and find an exact match on part & state */
     while(next && (ps = MSSTYLES_FindPartState(next, iPartId, iStateId, &next))) {
         if((tp = MSSTYLES_PSFindProperty(ps, iPropertyPrimitive, iPropertyId))) {
@@ -1173,7 +1442,11 @@ PTHEME_PROPERTY MSSTYLES_FindProperty(PTHEME_CLASS tc, int iPartId, int iStateId
     else if(iPartId != 0)
         iPartId = 0;
     else
+    {
+        TRACE("%s::%s: property %d (type %d) not found\n", debugstr_w(tc->szAppName), debugstr_w(tc->szClassName),
+              iPropertyId, iPropertyPrimitive);
         return NULL;
+    }
 
     if((tp = MSSTYLES_FindProperty(tc, iPartId, iStateId, iPropertyPrimitive, iPropertyId)))
         return tp;
@@ -1181,7 +1454,7 @@ PTHEME_PROPERTY MSSTYLES_FindProperty(PTHEME_CLASS tc, int iPartId, int iStateId
 }
 
 /* Prepare a bitmap to be used for alpha blending */
-static BOOL prepare_alpha (HBITMAP bmp, BOOL* hasAlpha, BOOL *hasDefaultTransparentColour)
+static BOOL prepare_alpha (HBITMAP bmp, BOOL premultiplied, BOOL* hasAlpha, BOOL *hasDefaultTransparentColour)
 {
     DIBSECTION dib;
     int n, stride;
@@ -1288,7 +1561,7 @@ static BOOL prepare_alpha (HBITMAP bmp, BOOL* hasAlpha, BOOL *hasDefaultTranspar
             *hasDefaultTransparentColour = TRUE;
     }
 
-    if (!*hasAlpha)
+    if (!*hasAlpha || premultiplied)
         return TRUE;
 
     p = dib.dsBm.bmBits;
@@ -1304,6 +1577,38 @@ static BOOL prepare_alpha (HBITMAP bmp, BOOL* hasAlpha, BOOL *hasDefaultTranspar
     }
 
     return TRUE;
+}
+
+/* Load a picture of a compiled theme; name is "#" and the resource id. The alpha is already premultiplied. */
+static HBITMAP load_png(HMODULE module, const WCHAR *name)
+{
+    png_image image = {.version = PNG_IMAGE_VERSION};
+    BITMAPINFO info = {{sizeof(info.bmiHeader)}};
+    const void *data;
+    HBITMAP bitmap;
+    DWORD size;
+    void *bits;
+
+    if (!(data = get_theme_resource(module, L"IMAGE", MAKEINTRESOURCEW(wcstoul(name + 1, NULL, 10)), &size)) ||
+        !png_image_begin_read_from_memory(&image, data, size))
+    {
+        WARN("can't read picture %s: %s\n", debugstr_w(name), debugstr_a(image.message));
+        return 0;
+    }
+    image.format = PNG_FORMAT_BGRA;
+    info.bmiHeader.biWidth = image.width;
+    info.bmiHeader.biHeight = image.height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    if ((bitmap = CreateDIBSection(0, &info, DIB_RGB_COLORS, &bits, NULL, 0)) &&
+        !png_image_finish_read(&image, NULL, bits, -(int)(image.width * 4), NULL))
+    {
+        WARN("can't read picture %s: %s\n", debugstr_w(name), debugstr_a(image.message));
+        DeleteObject(bitmap);
+        bitmap = 0;
+    }
+    png_image_free(&image);
+    return bitmap;
 }
 
 HBITMAP MSSTYLES_LoadBitmap (PTHEME_CLASS tc, LPCWSTR lpFilename, BOOL* hasAlpha, BOOL *hasDefaultTransparentColour)
@@ -1337,8 +1642,9 @@ HBITMAP MSSTYLES_LoadBitmap (PTHEME_CLASS tc, LPCWSTR lpFilename, BOOL* hasAlpha
     }
     /* Not found? Load from resources */
     img = malloc(sizeof(*img));
-    img->image = LoadImageW(tc->hTheme, szFile, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
-    prepare_alpha (img->image, hasAlpha, &has_default);
+    if (tc->tf->compiled) img->image = load_png(tc->hTheme, szFile);
+    else img->image = LoadImageW(tc->hTheme, szFile, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
+    prepare_alpha (img->image, tc->tf->compiled, hasAlpha, &has_default);
     img->hasAlpha = *hasAlpha;
     img->hasDefaultTransparentColour = has_default;
     if (hasDefaultTransparentColour)
