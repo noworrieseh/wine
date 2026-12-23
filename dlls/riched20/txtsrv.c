@@ -459,6 +459,20 @@ HRESULT __thiscall fnTextSrv_OnTxPropertyBitsChange( ITextServices *iface, DWORD
         if (SUCCEEDED( hr )) repaint = TRUE;
     }
 
+    if (mask & TXTBIT_CHARFORMATCHANGE)
+    {
+        const CHARFORMATW *host_format;
+
+        if (ITextHost_TxGetCharFormat( services->editor->texthost, &host_format ) == S_OK && host_format)
+        {
+            CHARFORMAT2W format = {.cbSize = sizeof(format)};
+
+            cfany_to_cf2w( &format, (const CHARFORMAT2W *)host_format );
+            ME_SetDefaultCharFormat( services->editor, &format );
+        }
+        repaint = TRUE;
+    }
+
     if (mask & TXTBIT_USEPASSWORD)
     {
         if (bits & TXTBIT_USEPASSWORD) ITextHost_TxGetPasswordChar( services->editor->texthost, &services->editor->password_char );
