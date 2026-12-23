@@ -1106,6 +1106,39 @@ static BOOL load_theme_string(PTHEME_FILE tf, UINT id, WCHAR *buffer, int count)
     return LoadStringW(tf->hStrings, id, buffer, count) != 0;
 }
 
+static int CALLBACK font_exists_proc(const LOGFONTW *font, const TEXTMETRICW *metrics, DWORD type, LPARAM param)
+{
+    *(BOOL *)param = TRUE;
+    return 0;
+}
+
+/* Use the system font when the font of the theme, normally Segoe UI, isn't installed. Another font
+ * under that name would be a problem for explorer, which expects certain glyphs in it. */
+static void replace_missing_font(WCHAR *value, DWORD count)
+{
+    static WCHAR last_name[LF_FACESIZE], last_replacement[LF_FACESIZE];
+    WCHAR *rest = wcschr(value, ','), attributes[64];
+    NONCLIENTMETRICSW metrics = {sizeof(metrics)};
+    LOGFONTW font = {.lfCharSet = DEFAULT_CHARSET};
+    BOOL exists = FALSE;
+    HDC hdc;
+
+    if (!rest || rest - value >= LF_FACESIZE || wcslen(rest) >= ARRAY_SIZE(attributes)) return;
+    lstrcpynW(font.lfFaceName, value, rest - value + 1);
+    if (lstrcmpiW(font.lfFaceName, last_name))
+    {
+        hdc = CreateCompatibleDC(NULL);
+        EnumFontFamiliesExW(hdc, &font, font_exists_proc, (LPARAM)&exists, 0);
+        DeleteDC(hdc);
+        wcscpy(last_name, font.lfFaceName);
+        wcscpy(last_replacement, font.lfFaceName);
+        if (!exists && SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof(metrics), &metrics, 0))
+            wcscpy(last_replacement, metrics.lfMessageFont.lfFaceName);
+    }
+    wcscpy(attributes, rest);
+    swprintf(value, count, L"%s%s", last_replacement, attributes);
+}
+
 /* Write a property of a compiled theme in the way that a theme ini has it. */
 static BOOL format_compiled_property(PTHEME_FILE tf, const struct compiled_property *prop, WCHAR *buffer, DWORD count)
 {
@@ -1120,6 +1153,9 @@ static BOOL format_compiled_property(PTHEME_FILE tf, const struct compiled_prope
             swprintf(buffer, count, L"#%d", prop->resource_id);
             return TRUE;
         case TMT_FONT:
+            if (!load_theme_string(tf, prop->resource_id, buffer, count)) return FALSE;
+            replace_missing_font(buffer, count);
+            return TRUE;
         case TMT_STRING:
         case TMT_RECT:
         case TMT_BOOL:
