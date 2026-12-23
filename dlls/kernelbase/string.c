@@ -1458,7 +1458,7 @@ DWORD WINAPI SHTruncateString(char *str, DWORD size)
 
 HRESULT WINAPI SHLoadIndirectString(const WCHAR *src, WCHAR *dst, UINT dst_len, void **reserved)
 {
-    WCHAR *dllname = NULL;
+    WCHAR *dllname = NULL, path[MAX_PATH];
     HMODULE hmod = NULL;
     HRESULT hr = E_FAIL;
 
@@ -1467,6 +1467,7 @@ HRESULT WINAPI SHLoadIndirectString(const WCHAR *src, WCHAR *dst, UINT dst_len, 
     if (src[0] == '@')
     {
         WCHAR *index_str;
+        DWORD size;
         int index;
 
         dst[0] = 0;
@@ -1479,7 +1480,8 @@ HRESULT WINAPI SHLoadIndirectString(const WCHAR *src, WCHAR *dst, UINT dst_len, 
         index_str++;
         index = wcstol(index_str, NULL, 10);
 
-        hmod = LoadLibraryW(dllname);
+        if (!(size = ExpandEnvironmentStringsW(dllname, path, ARRAY_SIZE(path))) || size > ARRAY_SIZE(path)) goto end;
+        hmod = LoadLibraryW(path);
         if (!hmod) goto end;
 
         if (index < 0)
