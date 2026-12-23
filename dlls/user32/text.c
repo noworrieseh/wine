@@ -734,7 +734,7 @@ static const WCHAR *TEXT_NextLineW( HDC hdc, const WCHAR *str, int *count,
             int before, len_ellipsis;
             TEXT_Ellipsify (hdc, dest + seg_j, maxl-seg_j, &j_in_seg,
                             max_seg_width, &size, modstr, &before, &len_ellipsis);
-            if (before > pellip->before)
+            if (before > pellip->before + pellip->len)
             {
                 /* We must have done a path ellipsis too */
                 pellip->after = before - pellip->before - pellip->len;
@@ -742,15 +742,15 @@ static const WCHAR *TEXT_NextLineW( HDC hdc, const WCHAR *str, int *count,
             }
             else
             {
-                /* If we are here after a path ellipsification it must be
-                 * because even the ellipsis itself didn't fit.
+                /* The text ends at or before the path ellipsis, if there was
+                 * one; what followed that is gone. A part of it may be left
+                 * in front of the new one.
                  */
-                assert (pellip->under == 0 && pellip->after == 0);
-                pellip->before = before;
                 pellip->len = len_ellipsis;
-                /* pellip->after remains as zero as does
-                 * pellip->under
-                 */
+                if (before > pellip->before) pellip->len += before - pellip->before;
+                else pellip->before = before;
+                pellip->under = 0;
+                pellip->after = 0;
             }
             ellipsified = 1;
         }

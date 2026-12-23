@@ -1015,10 +1015,38 @@ static void test_CharToOem_OemToChar(void)
     }
 }
 
+static void test_DrawText_ellipsis(void)
+{
+    static const UINT formats[] =
+    {
+        DT_PATH_ELLIPSIS | DT_END_ELLIPSIS,
+        DT_PATH_ELLIPSIS | DT_WORD_ELLIPSIS,
+        DT_PATH_ELLIPSIS | DT_END_ELLIPSIS | DT_NOPREFIX,
+    };
+    HDC hdc = CreateCompatibleDC(0);
+    unsigned int i;
+    int width, ret;
+
+    /* a path that doesn't even fit with an ellipsis for its directories gets another one */
+    for (i = 0; i < ARRAY_SIZE(formats); i++)
+    {
+        for (width = 0; width < 200; width += 3)
+        {
+            WCHAR text[64] = L"C:\\Windows\\Web\\some & long f&ile name.jpg";
+            RECT rect = { 0, 0, width, 100 };
+
+            ret = DrawTextW(hdc, text, -1, &rect, DT_SINGLELINE | DT_MODIFYSTRING | formats[i]);
+            ok(ret > 0, "format %#x, width %d: got %d\n", formats[i], width, ret);
+        }
+    }
+    DeleteDC(hdc);
+}
+
 START_TEST(text)
 {
     test_TabbedText();
     test_DrawTextCalcRect();
     test_DrawState();
     test_CharToOem_OemToChar();
+    test_DrawText_ellipsis();
 }
