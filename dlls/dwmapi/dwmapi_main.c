@@ -27,6 +27,7 @@
 #include "winbase.h"
 #include "wingdi.h"
 #include "winuser.h"
+#include "winreg.h"
 #include "dwmapi.h"
 #include "wine/debug.h"
 
@@ -368,12 +369,82 @@ HRESULT WINAPI DwmSetIconicThumbnail(HWND hwnd, HBITMAP hbmp, DWORD flags)
     return S_OK;
 };
 
+struct colorization_params
+{
+    DWORD color;
+    DWORD afterglow;
+    DWORD color_balance;
+    DWORD afterglow_balance;
+    DWORD blur_balance;
+    DWORD glass_attribute;
+    BOOL opaque;
+};
+
+static const WCHAR dwm_key[] = L"Software\\Microsoft\\Windows\\DWM";
+
+/* where the user's colors are stored, in the order of the structure */
+static const WCHAR * const colorization_values[] =
+{
+    L"ColorizationColor", L"ColorizationAfterglow", L"ColorizationColorBalance", L"ColorizationAfterglowBalance",
+    L"ColorizationBlurBalance", L"ColorizationGlassAttribute", L"ColorizationOpaqueBlend",
+};
+
 /**********************************************************************
  *           DwmpGetColorizationParameters         (DWMAPI.@)
  */
-HRESULT WINAPI DwmpGetColorizationParameters(void *params)
+HRESULT WINAPI DwmpGetColorizationParameters(struct colorization_params *params)
 {
-    FIXME("(%p) stub\n", params);
+    static const struct colorization_params defaults = { 0xc40078d7, 0xc40078d7, 8, 43, 49, 0, FALSE };
+    unsigned int i;
+
+    TRACE("(%p)\n", params);
+
+    *params = defaults;
+    for (i = 0; i < ARRAY_SIZE(colorization_values); i++)
+    {
+        DWORD value, size = sizeof(value);
+
+        if (!RegGetValueW(HKEY_CURRENT_USER, dwm_key, colorization_values[i], RRF_RT_REG_DWORD, NULL, &value, &size))
+            ((DWORD *)params)[i] = value;
+    }
+    return S_OK;
+}
+
+/**********************************************************************
+ *           DwmpSetColorizationParameters         (DWMAPI.131)
+ */
+HRESULT WINAPI DwmpSetColorizationParameters(const struct colorization_params *params, DWORD unknown)
+{
+    unsigned int i;
+
+    TRACE("(%p %#lx)\n", params, unknown);
+
+    for (i = 0; i < ARRAY_SIZE(colorization_values); i++)
+        RegSetKeyValueW(HKEY_CURRENT_USER, dwm_key, colorization_values[i], REG_DWORD, (const DWORD *)params + i, sizeof(DWORD));
+    SendNotifyMessageW(HWND_BROADCAST, WM_DWMCOLORIZATIONCOLORCHANGED, params->color, params->opaque);
+    return S_OK;
+}
+
+/**********************************************************************
+ *           DwmpIsCompositionCapable         (DWMAPI.106)
+ *
+ * The first result is probably about the session, the second about the display.
+ */
+HRESULT WINAPI DwmpIsCompositionCapable(BOOL *session, BOOL *display)
+{
+    TRACE("(%p %p)\n", session, display);
+
+    if (session) *session = TRUE;
+    if (display) *display = TRUE;
+    return S_OK;
+}
+
+/**********************************************************************
+ *           DwmpGetGlobalState         (DWMAPI.107)
+ */
+HRESULT WINAPI DwmpGetGlobalState(void *state)
+{
+    FIXME("(%p) stub\n", state);
     return E_NOTIMPL;
 }
 

@@ -4,8 +4,8 @@
 103 stub -noname DwmpRestartComposition
 104 stub -noname DwmpSetColorizationColor
 105 stub -noname DwmpStartOrStopFlip3D
-# 106 stub -noname DwmpIsCompositionCapable
-107 stub -noname DwmpGetGlobalState
+106 stdcall -noname DwmpIsCompositionCapable(ptr ptr)
+107 stdcall -noname DwmpGetGlobalState(ptr)
 108 stub -noname DwmpEnableRedirection
 109 stub -noname DwmpOpenGraphicsStream
 110 stub -noname DwmpCloseGraphicsStream
@@ -24,7 +24,7 @@
 128 stub DwmpDxgiIsThreadDesktopComposited
 129 stub -noname DwmpDxgiDisableRedirection
 130 stub -noname DwmpDxgiEnableRedirection
-# 131 stub -noname DwmpSetColorizationParameters
+131 stdcall -noname DwmpSetColorizationParameters(ptr long)
 132 stub -noname DwmpGetCompositionTimingInfoEx
 133 stub DwmpDxUpdateWindowRedirectionBltSurface
 134 stub -noname DwmpDxSetContentHostingInformation
