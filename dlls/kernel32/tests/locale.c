@@ -8774,6 +8774,119 @@ static void test_EnumDateFormatsExEx(void)
        "EnumDateFormatsExEx failed, error %#lx.\n", error);
 }
 
+static void test_calendar_dates(void)
+{
+    static const struct
+    {
+        CALID calendar;
+        SYSTEMTIME st;
+        UINT era, year, dow;
+    }
+    convert_tests[] =
+    {
+        { CAL_GREGORIAN, { 2026, 12, 0, 22, 19, 30, 15, 250 }, 1, 2026, 2 },
+        { CAL_GREGORIAN, { 2000, 2, 0, 29 }, 1, 2000, 2 },
+        { CAL_GREGORIAN, { 1, 1, 0, 1 }, 1, 1, 1 },
+        { CAL_GREGORIAN, { 9999, 12, 0, 31 }, 1, 9999, 5 },
+        { CAL_THAI, { 2026, 12, 0, 22 }, 1, 2569, 2 },
+        { CAL_TAIWAN, { 2026, 12, 0, 22 }, 1, 115, 2 },
+    };
+    static const struct
+    {
+        UINT year, month, day, hour;
+        CALDATETIME_DATEUNIT unit;
+        INT amount;
+        UINT new_year, new_month, new_day, new_hour;
+    }
+    adjust_tests[] =
+    {
+        { 2026, 12, 31, 23, HourUnit, 1, 2027, 1, 1, 0 },
+        { 2027, 1, 1, 0, HourUnit, -1, 2026, 12, 31, 23 },
+        { 2026, 12, 31, 5, DayUnit, 1, 2027, 1, 1, 5 },
+        { 2024, 3, 1, 5, DayUnit, -1, 2024, 2, 29, 5 },
+        { 2026, 12, 22, 5, WeekUnit, 2, 2027, 1, 5, 5 },
+        { 2026, 1, 31, 5, MonthUnit, 1, 2026, 2, 28, 5 },
+        { 2026, 1, 15, 5, MonthUnit, -1, 2025, 12, 15, 5 },
+        { 2024, 2, 29, 5, YearUnit, 1, 2025, 2, 28, 5 },
+        { 2026, 12, 22, 5, SecondUnit, 19 * 3600, 2026, 12, 23, 0 },
+    };
+    BOOL (WINAPI *pAdjustCalendarDate)(CALDATETIME *, CALDATETIME_DATEUNIT, INT);
+    BOOL (WINAPI *pConvertCalDateTimeToSystemTime)(const CALDATETIME *, SYSTEMTIME *);
+    BOOL (WINAPI *pConvertSystemTimeToCalDateTime)(const SYSTEMTIME *, CALID, CALDATETIME *);
+    BOOL (WINAPI *pGetCalendarSupportedDateRange)(CALID, CALDATETIME *, CALDATETIME *);
+    BOOL (WINAPI *pUpdateCalendarDayOfWeek)(CALDATETIME *);
+    HMODULE module = GetModuleHandleA( "kernel32.dll" );
+    CALDATETIME date, date2;
+    SYSTEMTIME st;
+    BOOL ret;
+    int i;
+
+    pAdjustCalendarDate = (void *)GetProcAddress( module, "AdjustCalendarDate" );
+    pConvertCalDateTimeToSystemTime = (void *)GetProcAddress( module, "ConvertCalDateTimeToSystemTime" );
+    pConvertSystemTimeToCalDateTime = (void *)GetProcAddress( module, "ConvertSystemTimeToCalDateTime" );
+    pGetCalendarSupportedDateRange = (void *)GetProcAddress( module, "GetCalendarSupportedDateRange" );
+    pUpdateCalendarDayOfWeek = (void *)GetProcAddress( module, "UpdateCalendarDayOfWeek" );
+    if (!pAdjustCalendarDate)
+    {
+        win_skip( "calendar functions are not available\n" );
+        return;
+    }
+
+    for (i = 0; i < ARRAY_SIZE(convert_tests); i++)
+    {
+        winetest_push_context( "%d", i );
+        memset( &date, 0xcc, sizeof(date) );
+        ret = pConvertSystemTimeToCalDateTime( &convert_tests[i].st, convert_tests[i].calendar, &date );
+        ok( ret, "got error %lu\n", GetLastError() );
+        ok( date.CalId == convert_tests[i].calendar, "got calendar %lu\n", date.CalId );
+        ok( date.Era == convert_tests[i].era, "got era %u\n", date.Era );
+        ok( date.Year == convert_tests[i].year, "got year %u\n", date.Year );
+        ok( date.Month == convert_tests[i].st.wMonth, "got month %u\n", date.Month );
+        ok( date.Day == convert_tests[i].st.wDay, "got day %u\n", date.Day );
+        date.DayOfWeek = 0xcccccccc;
+        ret = pUpdateCalendarDayOfWeek( &date );
+        ok( ret, "got error %lu\n", GetLastError() );
+        ok( date.DayOfWeek < 7, "got day of week %u\n", date.DayOfWeek );
+        memset( &st, 0xcc, sizeof(st) );
+        ret = pConvertCalDateTimeToSystemTime( &date, &st );
+        ok( ret, "got error %lu\n", GetLastError() );
+        ok( st.wDayOfWeek == convert_tests[i].dow, "got day of week %u\n", st.wDayOfWeek );
+        st.wDayOfWeek = 0;
+        ok( !memcmp( &st, &convert_tests[i].st, sizeof(st) ), "got %u-%u-%u %u:%u:%u.%u\n",
+            st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, st.wMilliseconds );
+        winetest_pop_context();
+    }
+
+    for (i = 0; i < ARRAY_SIZE(adjust_tests); i++)
+    {
+        winetest_push_context( "%d", i );
+        memset( &st, 0, sizeof(st) );
+        st.wYear  = adjust_tests[i].year;
+        st.wMonth = adjust_tests[i].month;
+        st.wDay   = adjust_tests[i].day;
+        st.wHour  = adjust_tests[i].hour;
+        ret = pConvertSystemTimeToCalDateTime( &st, CAL_GREGORIAN, &date );
+        ok( ret, "got error %lu\n", GetLastError() );
+        ret = pAdjustCalendarDate( &date, adjust_tests[i].unit, adjust_tests[i].amount );
+        ok( ret, "got error %lu\n", GetLastError() );
+        ok( date.Year == adjust_tests[i].new_year && date.Month == adjust_tests[i].new_month &&
+            date.Day == adjust_tests[i].new_day && date.Hour == adjust_tests[i].new_hour,
+            "got %u-%u-%u %u:00\n", date.Year, date.Month, date.Day, date.Hour );
+        winetest_pop_context();
+    }
+
+    memset( &st, 0, sizeof(st) );
+    st.wYear = 2026;
+    st.wMonth = 2;
+    st.wDay = 29;
+    ok( !pConvertSystemTimeToCalDateTime( &st, CAL_GREGORIAN, &date ), "invalid date accepted\n" );
+
+    ret = pGetCalendarSupportedDateRange( CAL_GREGORIAN, &date, &date2 );
+    ok( ret, "got error %lu\n", GetLastError() );
+    ok( date.Year == 1 && date.Month == 1 && date.Day == 1, "got %u-%u-%u\n", date.Year, date.Month, date.Day );
+    ok( date2.Year == 9999 && date2.Month == 12 && date2.Day == 31, "got %u-%u-%u\n", date2.Year, date2.Month, date2.Day );
+}
+
 START_TEST(locale)
 {
   char **argv;
@@ -8855,4 +8968,5 @@ START_TEST(locale)
 
   /* Run this test at the end */
   test_EnumDateFormatsExEx();
+  test_calendar_dates();
 }

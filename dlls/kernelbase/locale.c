@@ -8648,3 +8648,525 @@ int WINAPI GetTimeFormatEx( const WCHAR *name, DWORD flags, const SYSTEMTIME *sy
     TRACE( "(%s,%lx,%p,%s,%p,%d)\n", debugstr_w(name), flags, systime, debugstr_w(format), buffer, len );
     return get_time_format( locale, flags, systime, format, buffer, len );
 }
+
+/***********************************************************************
+ *	GetDurationFormatEx   (kernelbase.@)
+ */
+INT WINAPI GetDurationFormatEx( const WCHAR *locale, DWORD flags, const SYSTEMTIME *time, ULONGLONG duration,
+                                const WCHAR *format, WCHAR *buffer, INT len )
+{
+    WCHAR default_format[80], result[256];
+    ULONGLONG days = 0, hours = 0, minutes = 0, seconds, fraction;
+    const WCHAR *p;
+    unsigned int pos = 0, i;
+
+    TRACE( "%s %#lx %p %s %s %p %d\n", debugstr_w(locale), flags, time, wine_dbgstr_longlong(duration),
+           debugstr_w(format), buffer, len );
+
+    if (len < 0 || (len && !buffer))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return 0;
+    }
+    if (flags & ~LOCALE_NOUSEROVERRIDE)
+    {
+        SetLastError( ERROR_INVALID_FLAGS );
+        return 0;
+    }
+    if (!format)
+    {
+        if (!GetLocaleInfoEx( locale, LOCALE_SDURATION | flags, default_format, ARRAY_SIZE(default_format) )) return 0;
+        format = default_format;
+    }
+    if (time) duration = ((((ULONGLONG)time->wDay * 24 + time->wHour) * 60 + time->wMinute) * 60 + time->wSecond) * 1000
+                          * 10000 + (ULONGLONG)time->wMilliseconds * 10000;
+
+    /* the largest unit of the format gets all of the time above it */
+    fraction = duration % 10000000;
+    seconds = duration / 10000000;
+    for (p = format; *p; p++)
+    {
+        if (*p == '\'')
+        {
+            for (p++; *p && *p != '\''; p++) ;
+            if (!*p) break;
+        }
+        else if (*p == 'd') days = 1;
+        else if (*p == 'h' || *p == 'H') hours = 1;
+        else if (*p == 'm') minutes = 1;
+    }
+    if (days) { days = seconds / 86400; seconds %= 86400; }
+    if (hours) { hours = seconds / 3600; seconds %= 3600; }
+    if (minutes) { minutes = seconds / 60; seconds %= 60; }
+
+    for (p = format; *p && pos < ARRAY_SIZE(result) - 24; )
+    {
+        ULONGLONG value;
+        WCHAR c = *p;
+        int count = 1;
+
+        if (c == '\'')
+        {
+            for (p++; *p && pos < ARRAY_SIZE(result) - 24; p++)
+            {
+                if (*p == '\'' && *++p != '\'') break;
+                result[pos++] = *p;
+            }
+            continue;
+        }
+        while (p[count] == c) count++;
+        switch (c)
+        {
+        case 'd': value = days; break;
+        case 'h':
+        case 'H': value = hours; break;
+        case 'm': value = minutes; break;
+        case 's': value = seconds; break;
+        case 'f':
+            for (i = 0, value = fraction; i < min( count, 9 ); i++)
+            {
+                result[pos++] = '0' + value / 1000000;
+                value = value % 1000000 * 10;
+            }
+            p += count;
+            continue;
+        default:
+            result[pos++] = c;
+            p++;
+            continue;
+        }
+        pos += swprintf( result + pos, 24, L"%0*I64u", min( count, 9 ), value );
+        p += count;
+    }
+    result[pos++] = 0;
+
+    if (!len) return pos;
+    if (pos > len)
+    {
+        SetLastError( ERROR_INSUFFICIENT_BUFFER );
+        return 0;
+    }
+    memcpy( buffer, result, pos * sizeof(WCHAR) );
+    return pos;
+}
+
+
+/* year of the Gregorian calendar, for the calendars that only count the years differently */
+static BOOL get_gregorian_year( CALID calendar, UINT era, UINT year, UINT *ret )
+{
+    /* first year minus one of the Japanese eras, the oldest one is era 1 */
+    static const UINT japanese_eras[] = { 1867, 1911, 1925, 1988, 2018 };
+
+    switch (calendar)
+    {
+    case CAL_GREGORIAN:
+    case CAL_GREGORIAN_US:
+    case CAL_GREGORIAN_ME_FRENCH:
+    case CAL_GREGORIAN_ARABIC:
+    case CAL_GREGORIAN_XLIT_ENGLISH:
+    case CAL_GREGORIAN_XLIT_FRENCH:
+        *ret = year;
+        break;
+    case CAL_JAPAN:
+        if (!era) era = ARRAY_SIZE(japanese_eras);
+        if (era > ARRAY_SIZE(japanese_eras)) return FALSE;
+        *ret = year + japanese_eras[era - 1];
+        break;
+    case CAL_TAIWAN:
+        *ret = year + 1911;
+        break;
+    case CAL_KOREA:
+        *ret = year - 2333;
+        break;
+    case CAL_THAI:
+        *ret = year - 543;
+        break;
+    default:
+        FIXME( "calendar %#lx not supported\n", calendar );
+        return FALSE;
+    }
+    return *ret >= 1 && *ret <= 9999;
+}
+
+
+/***********************************************************************
+ *	IsCalendarLeapYear   (kernelbase.@)
+ */
+BOOL WINAPI IsCalendarLeapYear( CALID calendar, UINT year, UINT era )
+{
+    TRACE( "%#lx %u %u\n", calendar, year, era );
+
+    if (!get_gregorian_year( calendar, era, year, &year ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    return !(year % 4) && (year % 100 || !(year % 400));
+}
+
+
+/* days since January 1 of the year 1, in the Gregorian calendar */
+static INT get_day_number( UINT year, UINT month, UINT day )
+{
+    static const WORD month_days[] = { 0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334 };
+    UINT prev = year - 1;
+    BOOL leap = !(year % 4) && (year % 100 || !(year % 400));
+
+    return prev * 365 + prev / 4 - prev / 100 + prev / 400 + month_days[month - 1] + (month > 2 && leap) + day - 1;
+}
+
+static UINT get_days_in_month( UINT year, UINT month )
+{
+    static const BYTE days[] = { 31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 };
+
+    if (month == 2 && !(year % 4) && (year % 100 || !(year % 400))) return 29;
+    return days[month - 1];
+}
+
+static void set_day_number( INT number, UINT *year, UINT *month, UINT *day )
+{
+    *year = number / 366 + 1;
+    while (get_day_number( *year + 1, 1, 1 ) <= number) (*year)++;
+    *month = 1;
+    while (*month < 12 && get_day_number( *year, *month + 1, 1 ) <= number) (*month)++;
+    *day = number - get_day_number( *year, *month, 1 ) + 1;
+}
+
+/* get the Gregorian year of a date and check all its fields */
+static BOOL check_calendar_date( const CALDATETIME *date, UINT *year )
+{
+    return get_gregorian_year( date->CalId, date->Era, date->Year, year ) &&
+           date->Month >= 1 && date->Month <= 12 &&
+           date->Day >= 1 && date->Day <= get_days_in_month( *year, date->Month ) &&
+           date->Hour < 24 && date->Minute < 60 && date->Second < 60 && date->Tick < 10000000;
+}
+
+/* set the date fields from a day number */
+static BOOL set_calendar_date( CALDATETIME *date, INT number )
+{
+    /* first days of the Japanese eras */
+    static const struct { WORD year; BYTE month, day; } japanese_eras[] =
+    {
+        { 1868, 9, 8 }, { 1912, 7, 30 }, { 1926, 12, 25 }, { 1989, 1, 8 }, { 2019, 5, 1 }
+    };
+    UINT year, month, day, first, era;
+
+    if (number < 0 || number >= get_day_number( 10000, 1, 1 )) return FALSE;
+    set_day_number( number, &year, &month, &day );
+
+    if (date->CalId == CAL_JAPAN)
+    {
+        for (era = ARRAY_SIZE(japanese_eras); era; era--)
+            if (get_day_number( japanese_eras[era - 1].year, japanese_eras[era - 1].month,
+                                japanese_eras[era - 1].day ) <= number) break;
+        if (!era) return FALSE;
+    }
+    else era = 1;
+
+    /* the first year of the era */
+    if (!get_gregorian_year( date->CalId, era, 5000, &first )) return FALSE;
+    if (year + 5000 <= first) return FALSE;
+
+    date->Era       = era;
+    date->Year      = year + 5000 - first;
+    date->Month     = month;
+    date->Day       = day;
+    date->DayOfWeek = (number + 1) % 7;
+    return TRUE;
+}
+
+
+/***********************************************************************
+ *	AdjustCalendarDate   (kernelbase.@)
+ */
+BOOL WINAPI AdjustCalendarDate( CALDATETIME *date, CALDATETIME_DATEUNIT unit, INT amount )
+{
+    static const LONGLONG day_ticks = (LONGLONG)24 * 60 * 60 * 10000000;
+    CALDATETIME new_date;
+    LONGLONG ticks, days;
+    INT months;
+    UINT year;
+
+    TRACE( "%p %u %d\n", date, unit, amount );
+
+    if (!date || !check_calendar_date( date, &year )) goto invalid;
+
+    new_date = *date;
+    days = get_day_number( year, date->Month, date->Day );
+    ticks = ((date->Hour * 60 + date->Minute) * 60 + date->Second) * (LONGLONG)10000000 + date->Tick;
+
+    switch (unit)
+    {
+    case YearUnit:
+    case MonthUnit:
+        if (amount > 120000 || amount < -120000) goto invalid;
+        months = (year - 1) * 12 + date->Month - 1 + (unit == YearUnit ? amount * 12 : amount);
+        if (months < 0 || months >= 9999 * 12) goto invalid;
+        year = months / 12 + 1;
+        /* the last day, if the new month is shorter */
+        days = get_day_number( year, months % 12 + 1, min( date->Day, get_days_in_month( year, months % 12 + 1 )));
+        break;
+    case WeekUnit:
+        days += (LONGLONG)amount * 7;
+        break;
+    case DayUnit:
+        days += amount;
+        break;
+    case HourUnit:
+        ticks += amount * (LONGLONG)60 * 60 * 10000000;
+        break;
+    case MinuteUnit:
+        ticks += amount * (LONGLONG)60 * 10000000;
+        break;
+    case SecondUnit:
+        ticks += amount * (LONGLONG)10000000;
+        break;
+    case TickUnit:
+        ticks += amount;
+        break;
+    default:
+        goto invalid;
+    }
+
+    days += ticks / day_ticks;
+    ticks %= day_ticks;
+    if (ticks < 0)
+    {
+        ticks += day_ticks;
+        days--;
+    }
+    if (days < 0 || days > 4000000 || !set_calendar_date( &new_date, days )) goto invalid;
+
+    new_date.Tick = ticks % 10000000;
+    ticks /= 10000000;
+    new_date.Second = ticks % 60;
+    new_date.Minute = ticks / 60 % 60;
+    new_date.Hour   = ticks / 3600;
+    *date = new_date;
+    return TRUE;
+
+invalid:
+    SetLastError( ERROR_INVALID_PARAMETER );
+    return FALSE;
+}
+
+
+/***********************************************************************
+ *	ConvertCalDateTimeToSystemTime   (kernelbase.@)
+ */
+BOOL WINAPI ConvertCalDateTimeToSystemTime( const CALDATETIME *date, SYSTEMTIME *time )
+{
+    UINT year;
+
+    TRACE( "%p %p\n", date, time );
+
+    if (!date || !time || !check_calendar_date( date, &year ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    time->wYear         = year;
+    time->wMonth        = date->Month;
+    time->wDay          = date->Day;
+    time->wDayOfWeek    = (get_day_number( year, date->Month, date->Day ) + 1) % 7;
+    time->wHour         = date->Hour;
+    time->wMinute       = date->Minute;
+    time->wSecond       = date->Second;
+    time->wMilliseconds = date->Tick / 10000;
+    return TRUE;
+}
+
+
+/***********************************************************************
+ *	ConvertSystemTimeToCalDateTime   (kernelbase.@)
+ */
+BOOL WINAPI ConvertSystemTimeToCalDateTime( const SYSTEMTIME *time, CALID calendar, CALDATETIME *date )
+{
+    CALDATETIME new_date = { calendar };
+
+    TRACE( "%p %#lx %p\n", time, calendar, date );
+
+    if (!time || !date || time->wYear < 1 || time->wYear > 9999 || time->wMonth < 1 || time->wMonth > 12 ||
+        time->wDay < 1 || time->wDay > get_days_in_month( time->wYear, time->wMonth ) ||
+        time->wHour > 23 || time->wMinute > 59 || time->wSecond > 59 || time->wMilliseconds > 999 ||
+        !set_calendar_date( &new_date, get_day_number( time->wYear, time->wMonth, time->wDay )))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    new_date.Hour   = time->wHour;
+    new_date.Minute = time->wMinute;
+    new_date.Second = time->wSecond;
+    new_date.Tick   = time->wMilliseconds * 10000;
+    *date = new_date;
+    return TRUE;
+}
+
+
+/***********************************************************************
+ *	GetCalendarDaysInMonth   (kernelbase.@)
+ */
+BOOL WINAPI GetCalendarDaysInMonth( CALID calendar, UINT era, UINT year, UINT month, UINT *days )
+{
+    TRACE( "%#lx %u %u %u %p\n", calendar, era, year, month, days );
+
+    if (!days || month < 1 || month > 12 || !get_gregorian_year( calendar, era, year, &year ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    *days = get_days_in_month( year, month );
+    return TRUE;
+}
+
+
+/***********************************************************************
+ *	GetCalendarDifferenceInDays   (kernelbase.@)
+ */
+BOOL WINAPI GetCalendarDifferenceInDays( const CALDATETIME *start, const CALDATETIME *end, INT *diff )
+{
+    UINT start_year, end_year;
+
+    TRACE( "%p %p %p\n", start, end, diff );
+
+    if (!start || !end || !diff || !check_calendar_date( start, &start_year ) || !check_calendar_date( end, &end_year ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    *diff = get_day_number( end_year, end->Month, end->Day ) - get_day_number( start_year, start->Month, start->Day );
+    return TRUE;
+}
+
+
+/***********************************************************************
+ *	GetCalendarMonthsInYear   (kernelbase.@)
+ */
+BOOL WINAPI GetCalendarMonthsInYear( CALID calendar, UINT era, UINT year, UINT *months )
+{
+    TRACE( "%#lx %u %u %p\n", calendar, era, year, months );
+
+    if (!months || !get_gregorian_year( calendar, era, year, &year ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    *months = 12;
+    return TRUE;
+}
+
+
+/***********************************************************************
+ *	GetCalendarSupportedDateRange   (kernelbase.@)
+ */
+BOOL WINAPI GetCalendarSupportedDateRange( CALID calendar, CALDATETIME *min_date, CALDATETIME *max_date )
+{
+    CALDATETIME first = { calendar }, last = { calendar };
+    INT number = 0;
+
+    TRACE( "%#lx %p %p\n", calendar, min_date, max_date );
+
+    if (calendar == CAL_JAPAN) number = get_day_number( 1868, 9, 8 );
+    else if (calendar == CAL_TAIWAN) number = get_day_number( 1912, 1, 1 );
+
+    if (!min_date || !max_date || !set_calendar_date( &first, number ) ||
+        !set_calendar_date( &last, get_day_number( 9999, 12, 31 )))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    last.Hour = 23;
+    last.Minute = last.Second = 59;
+    last.Tick = 9999999;
+    *min_date = first;
+    *max_date = last;
+    return TRUE;
+}
+
+
+/***********************************************************************
+ *	IsValidCalDateTime   (kernelbase.@)
+ */
+BOOL WINAPI IsValidCalDateTime( const CALDATETIME *date )
+{
+    UINT year;
+
+    TRACE( "%p\n", date );
+
+    return date && check_calendar_date( date, &year );
+}
+
+
+/***********************************************************************
+ *	UpdateCalendarDayOfWeek   (kernelbase.@)
+ */
+BOOL WINAPI UpdateCalendarDayOfWeek( CALDATETIME *date )
+{
+    UINT year;
+
+    TRACE( "%p\n", date );
+
+    if (!date || !check_calendar_date( date, &year ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    date->DayOfWeek = (get_day_number( year, date->Month, date->Day ) + 1) % 7;
+    return TRUE;
+}
+
+
+/***********************************************************************
+ *	CompareCalendarDates   (kernelbase.@)
+ */
+BOOL WINAPI CompareCalendarDates( const CALDATETIME *date1, const CALDATETIME *date2, INT *result )
+{
+    UINT year1, year2;
+
+    TRACE( "%p %p %p\n", date1, date2, result );
+
+    if (!date1 || !date2 || !result ||
+        !get_gregorian_year( date1->CalId, date1->Era, date1->Year, &year1 ) ||
+        !get_gregorian_year( date2->CalId, date2->Era, date2->Year, &year2 ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+#define CMP(a,b) if ((a) != (b)) { *result = (a) < (b) ? -1 : 1; return TRUE; }
+    CMP( year1, year2 )
+    CMP( date1->Month, date2->Month )
+    CMP( date1->Day, date2->Day )
+    CMP( date1->Hour, date2->Hour )
+    CMP( date1->Minute, date2->Minute )
+    CMP( date1->Second, date2->Second )
+    CMP( date1->Tick, date2->Tick )
+#undef CMP
+    *result = 0;
+    return TRUE;
+}
+
+
+/***********************************************************************
+ *	GetCalendarDateFormatEx   (kernelbase.@)
+ */
+BOOL WINAPI GetCalendarDateFormatEx( const WCHAR *locale, DWORD flags, const CALDATETIME *datetime,
+                                     const WCHAR *format, WCHAR *buffer, INT len )
+{
+    SYSTEMTIME st = {0};
+    UINT year;
+
+    TRACE( "%s %#lx %p %s %p %d\n", debugstr_w(locale), flags, datetime, debugstr_w(format), buffer, len );
+
+    if (!datetime || !get_gregorian_year( datetime->CalId, datetime->Era, datetime->Year, &year ))
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    st.wYear   = year;
+    st.wMonth  = datetime->Month;
+    st.wDay    = datetime->Day;
+    st.wHour   = datetime->Hour;
+    st.wMinute = datetime->Minute;
+    st.wSecond = datetime->Second;
+    return GetDateFormatEx( locale, flags, &st, format, buffer, len, NULL ) != 0;
+}

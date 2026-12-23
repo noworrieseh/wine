@@ -29,6 +29,7 @@
 # @ stub AddScopedPolicyIDAce
 @ stdcall AddVectoredContinueHandler(long ptr) ntdll.RtlAddVectoredContinueHandler
 @ stdcall AddVectoredExceptionHandler(long ptr) ntdll.RtlAddVectoredExceptionHandler
+@ stdcall AdjustCalendarDate(ptr long long)
 @ stdcall AdjustTokenGroups(long long ptr long ptr ptr)
 @ stdcall AdjustTokenPrivileges(long long ptr long ptr ptr)
 @ stdcall AllocConsole()
@@ -154,6 +155,7 @@
 @ stdcall CloseThreadpoolWait(ptr) ntdll.TpReleaseWait
 @ stdcall CloseThreadpoolWork(ptr) ntdll.TpReleaseWork
 # @ stub CommitStateAtom
+@ stdcall CompareCalendarDates(ptr ptr ptr)
 @ stdcall CompareFileTime(ptr ptr)
 @ stdcall CompareObjectHandles(ptr ptr)
 @ stdcall CompareStringA(long long str long str long)
@@ -163,9 +165,11 @@
 @ stdcall ConnectNamedPipe(long ptr)
 @ stdcall ContinueDebugEvent(long long long)
 @ stdcall ConvertAuxiliaryCounterToPerformanceCounter(int64 ptr ptr)
+@ stdcall ConvertCalDateTimeToSystemTime(ptr ptr)
 @ stdcall ConvertDefaultLocale(long)
 @ stdcall ConvertFiberToThread()
 @ stdcall ConvertPerformanceCounterToAuxiliaryCounter(int64 ptr ptr)
+@ stdcall ConvertSystemTimeToCalDateTime(ptr long ptr)
 @ stdcall ConvertThreadToFiber(ptr)
 @ stdcall ConvertThreadToFiberEx(ptr long)
 @ stdcall ConvertToAutoInheritPrivateObjectSecurity(ptr ptr ptr ptr long ptr)
@@ -435,8 +439,13 @@
 @ stdcall GetCPInfoExW(long long ptr)
 # @ stub GetCachedSigningLevel
 @ stub GetCalendar
+@ stdcall GetCalendarDateFormatEx(wstr long ptr wstr ptr long)
+@ stdcall GetCalendarDaysInMonth(long long long long ptr)
+@ stdcall GetCalendarDifferenceInDays(ptr ptr ptr)
 @ stdcall GetCalendarInfoEx(wstr long ptr long ptr long ptr)
 @ stdcall GetCalendarInfoW(long long long ptr long ptr)
+@ stdcall GetCalendarMonthsInYear(long long long ptr)
+@ stdcall GetCalendarSupportedDateRange(long ptr ptr)
 @ stdcall GetCommConfig(long ptr ptr)
 @ stdcall GetCommMask(long ptr)
 @ stdcall GetCommModemStatus(long ptr)
@@ -520,7 +529,7 @@
 @ stdcall GetDiskSpaceInformationW(wstr ptr)
 @ stdcall GetDriveTypeA(str)
 @ stdcall GetDriveTypeW(wstr)
-# @ stub GetDurationFormatEx
+@ stdcall GetDurationFormatEx(wstr long ptr int64 wstr ptr long)
 @ stdcall GetDynamicTimeZoneInformation(ptr)
 @ stdcall GetDynamicTimeZoneInformationEffectiveYears(ptr ptr ptr)
 # @ stub GetEffectivePackageStatusForUser
@@ -881,6 +890,7 @@
 # @ stub InvalidateAppModelVersionCache
 @ stub InvalidateTzSpecificCache
 @ stdcall IsApiSetImplemented(str)
+@ stdcall IsCalendarLeapYear(long long long)
 @ stdcall IsCharAlphaA(long)
 @ stdcall IsCharAlphaNumericA(long)
 @ stdcall IsCharAlphaNumericW(long)
@@ -917,6 +927,7 @@
 # @ stub IsTimeZoneRedirectionEnabled
 @ stdcall IsTokenRestricted(long)
 @ stdcall IsValidAcl(ptr)
+@ stdcall IsValidCalDateTime(ptr)
 @ stdcall IsValidCodePage(long)
 @ stdcall IsValidLanguageGroup(long long)
 @ stdcall IsValidLocale(long long)
@@ -1677,6 +1688,7 @@
 @ stdcall UnregisterWaitEx(long long)
 # @ stub UnsubscribeEdpEnabledStateChange
 # @ stub UnsubscribeStateChangeNotification
+@ stdcall UpdateCalendarDayOfWeek(ptr)
 # @ stub UpdatePackageStatus
 # @ stub UpdatePackageStatusForUser
 @ stdcall UpdateProcThreadAttribute(ptr long long ptr long ptr ptr)

@@ -527,3 +527,20 @@ INT WINAPI GetGeoInfoA(GEOID geoid, GEOTYPE geotype, LPSTR data, int data_len, L
     if (!GetGeoInfoW( geoid, geotype, buffer, ARRAY_SIZE(buffer), lang )) return 0;
     return WideCharToMultiByte( CP_ACP, 0, buffer, -1, data, data_len, NULL, NULL );
 }
+
+/* Non-Gregorian calendar helpers (CALDATETIME); not supported. */
+#define CAL_STUB(name) \
+BOOL WINAPI name(void) \
+{ \
+    FIXME( "stub\n" ); \
+    SetLastError( ERROR_CALL_NOT_IMPLEMENTED ); \
+    return FALSE; \
+}
+CAL_STUB(GetCalendarDateFormat)
+CAL_STUB(GetCalendarWeekNumber)
+
+/* NLS uses Monday = 0, Win32 uses Sunday = 0. */
+int WINAPI ConvertNLSDayOfWeekToWin32DayOfWeek( DWORD day )
+{
+    return (day + 1) % 7;
+}
