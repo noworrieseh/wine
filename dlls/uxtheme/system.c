@@ -48,6 +48,7 @@ ATOM atDialogThemeEnabled;
 static DWORD dwThemeAppProperties = STAP_ALLOW_NONCLIENT | STAP_ALLOW_CONTROLS;
 static ATOM atWindowTheme;
 static ATOM atSubAppName;
+static ATOM atDarkMode;
 static ATOM atSubIdList;
 
 static BOOL bThemeActive = FALSE;
@@ -515,6 +516,7 @@ void UXTHEME_InitSystem(HINSTANCE hInst)
 {
     atWindowTheme        = GlobalAddAtomW(L"ux_theme");
     atSubAppName         = GlobalAddAtomW(L"ux_subapp");
+    atDarkMode           = GlobalAddAtomW(L"ux_darkmode");
     atSubIdList          = GlobalAddAtomW(L"ux_subidlst");
     atDialogThemeEnabled = GlobalAddAtomW(L"ux_dialogtheme");
 
@@ -529,6 +531,7 @@ void UXTHEME_UninitSystem(void)
 
     GlobalDeleteAtom(atWindowTheme);
     GlobalDeleteAtom(atSubAppName);
+    GlobalDeleteAtom(atDarkMode);
     GlobalDeleteAtom(atSubIdList);
     GlobalDeleteAtom(atDialogThemeEnabled);
 }
@@ -648,7 +651,7 @@ static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT
             pszUseClassList = pszClassList;
 
         if (pszUseClassList)
-            hTheme = MSSTYLES_OpenThemeClass(pszAppName, pszUseClassList, dpi);
+            hTheme = MSSTYLES_OpenThemeClass(pszAppName, pszUseClassList, dpi, is_dark_theme_wanted(hwnd));
     }
     if(IsWindow(hwnd))
         SetPropW(hwnd, (LPCWSTR)MAKEINTATOM(atWindowTheme), hTheme);
@@ -1304,24 +1307,38 @@ BOOLEAN WINAPI ShouldAppsUseDarkMode(void)
     return !light_theme;
 }
 
+static int preferred_app_mode;
+
 /**********************************************************************
  *      AllowDarkModeForWindow                          (UXTHEME.133)
  *
+ * RETURNS
+ *     The previous state. Explorer restores it later.
  */
 BOOLEAN WINAPI AllowDarkModeForWindow(HWND hwnd, BOOLEAN allow)
 {
-    FIXME("%p %d: stub\n", hwnd, allow);
-    return FALSE;
+    BOOLEAN ret = GetPropW(hwnd, (const WCHAR *)MAKEINTATOM(atDarkMode)) != 0;
+
+    TRACE("%p %d\n", hwnd, allow);
+
+    if (allow) SetPropW(hwnd, (const WCHAR *)MAKEINTATOM(atDarkMode), ULongToHandle(1));
+    else RemovePropW(hwnd, (const WCHAR *)MAKEINTATOM(atDarkMode));
+    return ret;
 }
 
 /**********************************************************************
  *      SetPreferredAppMode                             (UXTHEME.135)
  *
+ * PARAMS
+ *     app_mode [I] 0: light, 1: as the user has chosen for apps, 2: dark, 3: light
+ *
+ * RETURNS
+ *     The previous mode.
  */
 int WINAPI SetPreferredAppMode(int app_mode)
 {
-    FIXME("%d: stub\n", app_mode);
-    return 0;
+    TRACE("%d\n", app_mode);
+    return InterlockedExchange((LONG *)&preferred_app_mode, app_mode);
 }
 
 /**********************************************************************
@@ -1334,13 +1351,36 @@ void WINAPI FlushMenuThemes(void)
 }
 
 /**********************************************************************
+ *      IsDarkModeAllowedForApp                         (UXTHEME.139)
+ *
+ */
+BOOLEAN WINAPI IsDarkModeAllowedForApp(void)
+{
+    return preferred_app_mode == 1 || preferred_app_mode == 2;
+}
+
+/**********************************************************************
  *      IsDarkModeAllowedForWindow                        (UXTHEME.137)
  *
+ * This doesn't depend on what the user has chosen; callers check
+ * ShouldAppsUseDarkMode separately.
  */
 BOOLEAN WINAPI IsDarkModeAllowedForWindow(HWND hwnd)
 {
-    FIXME("%p: stub\n", hwnd);
-    return FALSE;
+    return IsDarkModeAllowedForApp() && GetPropW(hwnd, (const WCHAR *)MAKEINTATOM(atDarkMode));
+}
+
+/* Whether to use the dark versions of theme classes. A class that is opened without a window is dark
+ * too. On Control Panel pages, which are always light, that makes some text white on white, as in Windows. */
+BOOL is_dark_theme_wanted(HWND hwnd)
+{
+    HIGHCONTRASTW contrast = {sizeof(contrast)};
+
+    if (!IsDarkModeAllowedForApp()) return FALSE;
+    if (hwnd && !IsDarkModeAllowedForWindow(hwnd)) return FALSE;
+    if (preferred_app_mode != 2 && !ShouldAppsUseDarkMode()) return FALSE;
+    return !SystemParametersInfoW(SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0) ||
+           !(contrast.dwFlags & HCF_HIGHCONTRASTON);
 }
 
 /* a few of the more than 1200 color types */
@@ -1410,15 +1450,6 @@ const WCHAR ** WINAPI GetImmersiveColorNamedTypeByIndex(UINT index)
 {
     FIXME("%u: stub\n", index);
     return NULL;
-}
-
-/**********************************************************************
- *      IsDarkModeAllowedForApp                         (UXTHEME.139)
- */
-BOOLEAN WINAPI IsDarkModeAllowedForApp(void)
-{
-    TRACE("\n");
-    return FALSE;
 }
 
 /**********************************************************************

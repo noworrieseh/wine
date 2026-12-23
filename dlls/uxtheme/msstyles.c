@@ -1370,6 +1370,27 @@ static void parse_app_class_name(LPCWSTR name, LPWSTR app_name, LPWSTR class_nam
         lstrcpynW(class_name, name, MAX_THEME_CLASS_NAME);
 }
 
+/* Find a class, or the class without an application name. A dark window gets the dark
+ * version when there is one: DarkMode::Class, or DarkMode_App::Class with an application name. */
+static PTHEME_CLASS find_class_for_window(PTHEME_FILE tf, const WCHAR *app_name, const WCHAR *class_name, BOOL dark)
+{
+    WCHAR dark_name[MAX_THEME_APP_NAME + 16];
+    PTHEME_CLASS cls;
+
+    if (app_name && !*app_name) app_name = NULL;
+    if (app_name)
+    {
+        if (dark)
+        {
+            swprintf(dark_name, ARRAY_SIZE(dark_name), L"DarkMode_%s", app_name);
+            if ((cls = MSSTYLES_FindClass(tf, dark_name, class_name))) return cls;
+        }
+        if ((cls = MSSTYLES_FindClass(tf, app_name, class_name))) return cls;
+    }
+    else if (dark && (cls = MSSTYLES_FindClass(tf, L"DarkMode", class_name))) return cls;
+    return MSSTYLES_FindClass(tf, NULL, class_name);
+}
+
 /***********************************************************************
  *      MSSTYLES_OpenThemeClass
  *
@@ -1380,8 +1401,9 @@ static void parse_app_class_name(LPCWSTR name, LPWSTR app_name, LPWSTR class_nam
  *                         to a particular application
  *     pszClassList        List of requested classes, semicolon delimited
  *     dpi                 DPI for theme parts
+ *     dark                Prefer the dark versions of the classes
  */
-PTHEME_CLASS MSSTYLES_OpenThemeClass(LPCWSTR pszAppName, LPCWSTR pszClassList, UINT dpi)
+PTHEME_CLASS MSSTYLES_OpenThemeClass(LPCWSTR pszAppName, LPCWSTR pszClassList, UINT dpi, BOOL dark)
 {
     PTHEME_CLASS cls = NULL;
     WCHAR buf[MAX_THEME_APP_NAME + MAX_THEME_CLASS_NAME];
@@ -1411,9 +1433,7 @@ PTHEME_CLASS MSSTYLES_OpenThemeClass(LPCWSTR pszAppName, LPCWSTR pszClassList, U
         if (szAppName[0] && pszAppName)
             return NULL;
 
-        cls = MSSTYLES_FindClass(tfActiveTheme, szAppName[0] ? szAppName : pszAppName, szClassName);
-        /* Fall back to default class if the specified subclass is not found */
-        if (!cls) cls = MSSTYLES_FindClass(tfActiveTheme, NULL, szClassName);
+        cls = find_class_for_window(tfActiveTheme, szAppName[0] ? szAppName : pszAppName, szClassName, dark);
 
         if(cls) break;
     }
@@ -1424,9 +1444,7 @@ PTHEME_CLASS MSSTYLES_OpenThemeClass(LPCWSTR pszAppName, LPCWSTR pszClassList, U
         if (szAppName[0] && pszAppName)
             return NULL;
 
-        cls = MSSTYLES_FindClass(tfActiveTheme, szAppName[0] ? szAppName : pszAppName, szClassName);
-        /* Fall back to default class if the specified subclass is not found */
-        if (!cls) cls = MSSTYLES_FindClass(tfActiveTheme, NULL, szClassName);
+        cls = find_class_for_window(tfActiveTheme, szAppName[0] ? szAppName : pszAppName, szClassName, dark);
     }
     if(cls) {
         TRACE("Opened app %s, class %s from list %s\n", debugstr_w(cls->szAppName), debugstr_w(cls->szClassName), debugstr_w(pszClassList));

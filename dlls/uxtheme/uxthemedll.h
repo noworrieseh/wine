@@ -123,4 +123,6 @@ LRESULT WINAPI UXTHEME_ScrollbarWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 /* Full alpha blending */
 #define ALPHABLEND_FULL             2
 
+BOOL is_dark_theme_wanted(HWND hwnd);
+
 #endif /* __WINE_UXTHEMEDLL_H */
