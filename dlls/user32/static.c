@@ -425,7 +425,7 @@ LRESULT StaticWndProc_common( HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM lParam
             if (style == SS_ETCHEDHORZ || style == SS_ETCHEDVERT)
             {
                 RECT rc;
-                GetClientRect(hwnd, &rc);
+                GetWindowRect(hwnd, &rc);
                 if (style == SS_ETCHEDHORZ)
                     rc.bottom = rc.top;
                 else

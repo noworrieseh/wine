@@ -539,7 +539,7 @@ static LRESULT CALLBACK STATIC_WindowProc( HWND hwnd, UINT uMsg, WPARAM wParam, 
 
             if (style == SS_ETCHEDHORZ || style == SS_ETCHEDVERT) {
                 RECT rc;
-                GetClientRect(hwnd, &rc);
+                GetWindowRect(hwnd, &rc);
                 if (style == SS_ETCHEDHORZ)
                     rc.bottom = rc.top;
                 else

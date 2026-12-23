@@ -6175,7 +6175,8 @@ HWND WINAPI NtUserCreateWindowEx( DWORD ex_style, UNICODE_STRING *class_name,
     /* check for wraparound */
     if (cs.x > 0x7fffffff - cx) new_rects.window.right = 0x7fffffff;
     if (cs.y > 0x7fffffff - cy) new_rects.window.bottom = 0x7fffffff;
-    new_rects.client = new_rects.window;
+    /* there is no client area before WM_NCCALCSIZE */
+    SetRectEmpty( &new_rects.client );
 
     surface = get_window_surface( hwnd, SWP_NOZORDER | SWP_NOACTIVATE, FALSE, &new_rects, &surface_rect );
     if (!apply_window_pos( hwnd, 0, SWP_NOZORDER | SWP_NOACTIVATE, surface, &new_rects, NULL ))

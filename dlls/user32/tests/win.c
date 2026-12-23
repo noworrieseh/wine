@@ -6757,6 +6757,53 @@ static LRESULT CALLBACK winsizes_wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM
     }
 }
 
+static LRESULT WINAPI create_client_rect_proc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam)
+{
+    RECT rect;
+
+    if (msg == WM_NCCREATE || msg == WM_NCCALCSIZE || msg == WM_CREATE)
+    {
+        GetWindowRect(hwnd, &rect);
+        ok(rect.right - rect.left == 200 && rect.bottom - rect.top == 100, "msg %#x: got window rect %s\n",
+           msg, wine_dbgstr_rect(&rect));
+        GetClientRect(hwnd, &rect);
+        if (msg == WM_CREATE)
+            ok(!IsRectEmpty(&rect), "msg %#x: got client rect %s\n", msg, wine_dbgstr_rect(&rect));
+        else
+            ok(IsRectEmpty(&rect), "msg %#x: got client rect %s\n", msg, wine_dbgstr_rect(&rect));
+    }
+    return DefWindowProcA(hwnd, msg, wparam, lparam);
+}
+
+/* the client area is empty until WM_NCCALCSIZE has been processed */
+static void test_client_rect_on_create(void)
+{
+    static const DWORD styles[] = {WS_POPUP, WS_OVERLAPPEDWINDOW, WS_CHILD, WS_CHILD | WS_BORDER | WS_VSCROLL};
+    WNDCLASSA cls = {0};
+    HWND parent, hwnd;
+    unsigned int i;
+
+    cls.lpfnWndProc = create_client_rect_proc;
+    cls.hInstance = GetModuleHandleA(NULL);
+    cls.lpszClassName = "create_client_rect";
+    ok(!!RegisterClassA(&cls), "RegisterClass failed, error %lu.\n", GetLastError());
+    parent = CreateWindowA("static", NULL, WS_POPUP, 100, 100, 500, 300, 0, 0, 0, NULL);
+    ok(!!parent, "CreateWindow failed, error %lu.\n", GetLastError());
+
+    for (i = 0; i < ARRAY_SIZE(styles); i++)
+    {
+        winetest_push_context("style %#lx", styles[i]);
+        hwnd = CreateWindowA(cls.lpszClassName, NULL, styles[i], 10, 20, 200, 100,
+                             (styles[i] & WS_CHILD) ? parent : 0, 0, 0, NULL);
+        ok(!!hwnd, "CreateWindow failed, error %lu.\n", GetLastError());
+        DestroyWindow(hwnd);
+        winetest_pop_context();
+    }
+
+    DestroyWindow(parent);
+    UnregisterClassA(cls.lpszClassName, cls.hInstance);
+}
+
 static void test_CreateWindow(void)
 {
     WNDCLASSA cls;
@@ -14927,6 +14974,7 @@ START_TEST(win)
     test_FlashWindowEx();
 
     test_CreateWindow();
+    test_client_rect_on_create();
     test_parent_owner();
     test_enum_thread_windows();
     test_thread_exit_destroy();
