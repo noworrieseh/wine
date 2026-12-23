@@ -117,17 +117,45 @@ static BOOL in_remote_virtual_desktop(void)
  * desktop window).  wineserver uses that window's desktop as the input
  * desktop, and win32u then finds the child under the point.  Can be called
  * from the Cocoa main thread.
+ *
+ * While a button is held, everything goes to the window where it was pressed,
+ * as macOS does for separate windows.  Otherwise a window that is dragged
+ * loses the mouse as soon as the pointer gets ahead of it.
+ *
+ * When the foreground thread has captured the mouse, it goes to the window
+ * with the capture: wineserver only looks at the capture of the thread that
+ * owns the window we pass.  Without this, a click on a window of another
+ * thread doesn't close an open menu.
  */
-bool macdrv_map_desktop_host_input(HWND *hwnd, int *x, int *y)
+bool macdrv_map_desktop_host_input(HWND *hwnd, UINT flags, int *x, int *y)
 {
+    static const UINT button_down = MOUSEEVENTF_LEFTDOWN | MOUSEEVENTF_RIGHTDOWN | MOUSEEVENTF_MIDDLEDOWN | MOUSEEVENTF_XDOWN;
+    static const UINT button_up = MOUSEEVENTF_LEFTUP | MOUSEEVENTF_RIGHTUP | MOUSEEVENTF_MIDDLEUP | MOUSEEVENTF_XUP;
+    static HWND pressed_hwnd;
+    static UINT pressed;  /* MOUSEEVENTF_*DOWN flags of the buttons that are held */
     WineWindow *host = desktop_host_window;
+    GUITHREADINFO info = { .cbSize = sizeof(info) };
     HWND hit;
 
     if (!host || !desktop_host_hwnd || *hwnd != desktop_host_hwnd) return false;
 
     *x -= desktop_host_origin.x;
     *y -= desktop_host_origin.y;
-    if ((hit = macdrv_desktop_child_view_hwnd_at_point(host, CGPointMake(*x, *y)))) *hwnd = hit;
+    if ((flags & button_down) && !(pressed & ~flags)) pressed = 0; /* in case we missed a release */
+    if (pressed && NtUserIsWindow(pressed_hwnd)) *hwnd = pressed_hwnd;
+    else if (NtUserGetGUIThreadInfo(0, &info) && info.hwndCapture)
+    {
+        *hwnd = info.hwndCapture;
+        if (flags & button_down) pressed_hwnd = *hwnd;
+    }
+    else
+    {
+        if ((hit = macdrv_desktop_child_view_hwnd_at_point(host, CGPointMake(*x, *y)))) *hwnd = hit;
+        if (flags & button_down) pressed_hwnd = *hwnd;
+    }
+
+    pressed |= flags & button_down;
+    pressed &= ~((flags & button_up) >> 1);
     return true;
 }
 

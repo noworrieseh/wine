@@ -274,7 +274,7 @@ extern bool macdrv_client_surface_acquire_metal_swapchain(struct macdrv_client_s
 extern bool macdrv_is_virtual_desktop(void);
 extern bool macdrv_is_desktop_host(void);
 extern bool macdrv_forward_cursor_to_desktop_host(CFStringRef name, bool hidden);
-extern bool macdrv_map_desktop_host_input(HWND *hwnd, int *x, int *y);
+extern bool macdrv_map_desktop_host_input(HWND *hwnd, UINT flags, int *x, int *y);
 extern struct macdrv_win_data *get_win_data(HWND hwnd);
 extern void release_win_data(struct macdrv_win_data *data);
 extern void hide_client_view(HWND hwnd);

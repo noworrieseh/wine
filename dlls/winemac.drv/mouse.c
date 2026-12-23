@@ -132,7 +132,7 @@ void macdrv_send_mouse_input(HWND hwnd, UINT flags, int x, int y,
 
     /* events on the virtual desktop host: make them desktop-relative and let
      * wineserver find the window under the cursor */
-    if ((flags & MOUSEEVENTF_ABSOLUTE) && macdrv_map_desktop_host_input(&hwnd, &x, &y) &&
+    if ((flags & MOUSEEVENTF_ABSOLUTE) && macdrv_map_desktop_host_input(&hwnd, flags, &x, &y) &&
         (flags & ~(MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_MOVE)))
         TRACE("desktop host button flags %#x at (%d,%d) -> %p\n", flags, x, y, hwnd);
 
