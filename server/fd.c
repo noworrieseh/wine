@@ -2840,6 +2840,30 @@ void default_fd_set_file_info( struct fd *fd, struct async *async, unsigned int 
     }
 }
 
+/* request an opportunistic lock
+ *
+ * The request stays pending as long as the lock is held. Other opens of the file never break it, so only
+ * the levels where the holder has nothing to write back are granted. */
+static void request_oplock( struct fd *fd, struct async *async )
+{
+    const REQUEST_OPLOCK_INPUT_BUFFER *input = get_req_data();
+
+    if (get_req_data_size() < sizeof(*input) || input->StructureVersion != REQUEST_OPLOCK_CURRENT_VERSION ||
+        !(input->Flags & REQUEST_OPLOCK_INPUT_FLAG_REQUEST))
+    {
+        set_error( STATUS_INVALID_PARAMETER );
+        return;
+    }
+    if (!is_fd_overlapped( fd ) || !(input->RequestedOplockLevel & OPLOCK_LEVEL_CACHE_READ) ||
+        (input->RequestedOplockLevel & OPLOCK_LEVEL_CACHE_WRITE))
+    {
+        set_error( STATUS_OPLOCK_NOT_GRANTED );
+        return;
+    }
+    fd_queue_async( fd, async, ASYNC_TYPE_WAIT );
+    set_error( STATUS_PENDING );
+}
+
 /* default ioctl() routine */
 void default_fd_ioctl( struct fd *fd, ioctl_code_t code, struct async *async )
 {
@@ -2855,6 +2879,10 @@ void default_fd_ioctl( struct fd *fd, ioctl_code_t code, struct async *async )
 
     case FSCTL_DELETE_REPARSE_POINT:
         delete_reparse_point( fd, async );
+        break;
+
+    case FSCTL_REQUEST_OPLOCK:
+        request_oplock( fd, async );
         break;
 
     default:

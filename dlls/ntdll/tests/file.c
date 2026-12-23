@@ -7610,6 +7610,51 @@ static void test_root_directory(void)
     NtClose( symlink );
 }
 
+static void test_oplock(void)
+{
+    REQUEST_OPLOCK_INPUT_BUFFER input = { REQUEST_OPLOCK_CURRENT_VERSION, sizeof(input) };
+    BYTE output[24];
+    WCHAR path[MAX_PATH], name[MAX_PATH];
+    OVERLAPPED ov = {0};
+    HANDLE file, file2;
+    DWORD ret, size;
+
+    GetTempPathW( ARRAY_SIZE(path), path );
+    GetTempFileNameW( path, L"opl", 0, name );
+
+    file = CreateFileW( name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL,
+                        OPEN_EXISTING, FILE_FLAG_OVERLAPPED, 0 );
+    ok( file != INVALID_HANDLE_VALUE, "got error %lu\n", GetLastError() );
+    ov.hEvent = CreateEventW( NULL, TRUE, FALSE, NULL );
+
+    input.RequestedOplockLevel = OPLOCK_LEVEL_CACHE_READ | OPLOCK_LEVEL_CACHE_HANDLE;
+    input.Flags = REQUEST_OPLOCK_INPUT_FLAG_REQUEST;
+    SetLastError( 0xdeadbeef );
+    ret = DeviceIoControl( file, FSCTL_REQUEST_OPLOCK, &input, sizeof(input), output, sizeof(output), &size, &ov );
+    ok( !ret, "succeeded\n" );
+    ok( GetLastError() == ERROR_IO_PENDING, "got error %lu\n", GetLastError() );
+    ret = WaitForSingleObject( ov.hEvent, 50 );
+    ok( ret == WAIT_TIMEOUT, "got %lu\n", ret );
+
+    /* another reader doesn't break it */
+    file2 = CreateFileW( name, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, 0, 0 );
+    ok( file2 != INVALID_HANDLE_VALUE, "got error %lu\n", GetLastError() );
+    ret = WaitForSingleObject( ov.hEvent, 50 );
+    ok( ret == WAIT_TIMEOUT, "got %lu\n", ret );
+    CloseHandle( file2 );
+
+    CloseHandle( file );
+    ret = WaitForSingleObject( ov.hEvent, 1000 );
+    ok( !ret, "got %lu\n", ret );
+    ok( ov.Internal == STATUS_OPLOCK_HANDLE_CLOSED, "got %#Ix\n", ov.Internal );
+
+    /* the file isn't open any more */
+    file = CreateFileW( name, GENERIC_READ | DELETE, 0, NULL, OPEN_EXISTING, FILE_FLAG_DELETE_ON_CLOSE, 0 );
+    ok( file != INVALID_HANDLE_VALUE, "got error %lu\n", GetLastError() );
+    CloseHandle( file );
+    CloseHandle( ov.hEvent );
+}
+
 START_TEST(file)
 {
     HMODULE hkernel32 = GetModuleHandleA("kernel32.dll");
@@ -7693,4 +7738,5 @@ START_TEST(file)
     test_file_map_large_size();
     test_find_file();
     test_root_directory();
+    test_oplock();
 }

@@ -81,6 +81,7 @@ static struct object *file_lookup_name( struct object *obj, struct unicode_str *
 static struct object *file_open_file( struct object *obj, unsigned int access,
                                       unsigned int sharing, unsigned int options );
 static struct list *file_get_kernel_obj_list( struct object *obj );
+static int file_close_handle( struct object *obj, struct process *process, obj_handle_t handle );
 static void file_destroy( struct object *obj );
 
 static enum server_fd_type file_get_fd_type( struct fd *fd );
@@ -98,6 +99,7 @@ static const struct object_ops file_ops =
     .lookup_name         = file_lookup_name,
     .open_file           = file_open_file,
     .get_kernel_obj_list = file_get_kernel_obj_list,
+    .close_handle        = file_close_handle,
     .destroy             = file_destroy,
 };
 
@@ -549,6 +551,15 @@ static struct list *file_get_kernel_obj_list( struct object *obj )
 {
     struct file *file = (struct file *)obj;
     return &file->kernel_object;
+}
+
+static int file_close_handle( struct object *obj, struct process *process, obj_handle_t handle )
+{
+    struct file *file = (struct file *)obj;
+
+    /* a pending oplock request would keep the file open */
+    if (obj->handle_count == 1 && file->fd) fd_async_wake_up( file->fd, ASYNC_TYPE_WAIT, STATUS_OPLOCK_HANDLE_CLOSED );
+    return async_close_obj_handle( obj, process, handle );
 }
 
 static void file_destroy( struct object *obj )
