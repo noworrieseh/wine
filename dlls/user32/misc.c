@@ -1077,7 +1077,13 @@ BOOL WINAPI InheritWindowMonitor( HWND hwnd, HWND from )
  */
 BOOL WINAPI IsThreadDesktopComposited(void)
 {
-    return FALSE;
+    RTL_OSVERSIONINFOEXW version = {.dwOSVersionInfoSize = sizeof(version)};
+
+    TRACE( "\n" );
+
+    /* the same answer as DwmIsCompositionEnabled() in dwmapi */
+    if (RtlGetVersion( &version )) return FALSE;
+    return version.dwMajorVersion > 6 || (version.dwMajorVersion == 6 && version.dwMinorVersion >= 3);
 }
 
 /* touch, gesture and GDI-scaling ordinals of the native shell: none of it exists here */
