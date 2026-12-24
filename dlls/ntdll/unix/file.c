@@ -184,6 +184,8 @@ typedef struct
 
 #define SAMBA_XATTR_DOS_ATTRIB  XATTR_USER_PREFIX "DOSATTRIB"
 #define XATTR_ATTRIBS_MASK      (FILE_ATTRIBUTE_HIDDEN|FILE_ATTRIBUTE_SYSTEM)
+/* for files, the read-only attribute is in the mode; a directory's contents can still be changed */
+#define XATTR_DIR_ATTRIBS_MASK  (XATTR_ATTRIBS_MASK|FILE_ATTRIBUTE_READONLY)
 
 #define XATTR_REPARSE XATTR_USER_PREFIX "WINEREPARSE"
 
@@ -1331,7 +1333,7 @@ static inline ULONG get_file_attributes( const struct stat *st )
 
 
 /* decode the xattr-stored DOS attributes */
-static int parse_samba_dos_attrib_data( char *data, int len )
+static int parse_samba_dos_attrib_data( char *data, int len, const struct stat *st )
 {
     char *end;
     int val;
@@ -1340,7 +1342,7 @@ static int parse_samba_dos_attrib_data( char *data, int len )
     {
         data[len] = 0;
         val = strtol( data, &end, 16 );
-        if (!*end) return val & XATTR_ATTRIBS_MASK;
+        if (!*end) return val & (S_ISDIR( st->st_mode ) ? XATTR_DIR_ATTRIBS_MASK : XATTR_ATTRIBS_MASK);
     }
     else
     {
@@ -1394,7 +1396,7 @@ static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,
 
     attr_len = xattr_fget( fd, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data)-1 );
     if (attr_len != -1)
-        *attr |= parse_samba_dos_attrib_data( attr_data, attr_len );
+        *attr |= parse_samba_dos_attrib_data( attr_data, attr_len, st );
     else
     {
         if (errno == ENOTSUP) return ret;
@@ -1413,8 +1415,13 @@ static int fd_get_file_info( HANDLE handle, int fd, unsigned int options,
 
 static int fd_set_dos_attrib( int fd, UINT attr, BOOL force_set )
 {
-    /* we only store the HIDDEN and SYSTEM attributes */
-    attr &= XATTR_ATTRIBS_MASK;
+    struct stat st;
+
+    /* we only store the HIDDEN and SYSTEM attributes, and READONLY for directories */
+    if ((attr & FILE_ATTRIBUTE_READONLY) && !fstat( fd, &st ) && S_ISDIR( st.st_mode ))
+        attr &= XATTR_DIR_ATTRIBS_MASK;
+    else
+        attr &= XATTR_ATTRIBS_MASK;
     if (force_set || attr != 0)
     {
         /* encode the attributes in Samba 3 ASCII format. Samba 4 has extended
@@ -1434,12 +1441,9 @@ static NTSTATUS fd_set_file_info( int fd, UINT attr, BOOL force_set_xattr )
     struct stat st;
 
     if (fstat( fd, &st ) == -1) return errno_to_status( errno );
-    if (attr & FILE_ATTRIBUTE_READONLY)
+    if ((attr & FILE_ATTRIBUTE_READONLY) && !S_ISDIR( st.st_mode ))
     {
-        if (S_ISDIR( st.st_mode))
-            WARN("FILE_ATTRIBUTE_READONLY ignored for directory.\n");
-        else
-            st.st_mode &= ~0222; /* clear write permission bits */
+        st.st_mode &= ~0222; /* clear write permission bits */
     }
     else
     {
@@ -1511,7 +1515,7 @@ static int get_file_info( const char *path, struct stat *st, ULONG *attr, ULONG 
 
     attr_len = xattr_get( path, SAMBA_XATTR_DOS_ATTRIB, attr_data, sizeof(attr_data)-1 );
     if (attr_len != -1)
-        *attr |= parse_samba_dos_attrib_data( attr_data, attr_len );
+        *attr |= parse_samba_dos_attrib_data( attr_data, attr_len, st );
     else
     {
         if (is_hidden_file( path ))
@@ -4912,7 +4916,7 @@ NTSTATUS WINAPI NtSetInformationFile( HANDLE handle, IO_STATUS_BLOCK *io,
             if (atime.QuadPart || mtime.QuadPart)
                 status = set_file_times( fd, &mtime, &atime );
 
-            if (status == STATUS_SUCCESS)
+            if (status == STATUS_SUCCESS && info->FileAttributes)  /* 0 means no change */
                 status = fd_set_file_info( fd, info->FileAttributes,
                                            unix_name && is_hidden_file( unix_name ));
 

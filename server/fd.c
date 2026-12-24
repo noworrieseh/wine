@@ -1941,6 +1941,8 @@ static int open_file_or_dir( const char *name, unsigned int access, int flags, m
     return fd;
 }
 
+static int is_dir_readonly( int unix_fd );
+
 /* open() wrapper that returns a struct fd with no fd user set */
 struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_name,
                     mode_t *mode, unsigned int access, unsigned int sharing,
@@ -2089,7 +2091,8 @@ struct fd *open_fd( struct fd *root, const char *name, struct unicode_str nt_nam
         /* can't unlink files if we don't have permission to access */
         if ((options & FILE_DELETE_ON_CLOSE) &&
             (disposition == FILE_OPEN || disposition == FILE_OVERWRITE) &&
-            !(st.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH)) &&
+            (!(st.st_mode & (S_IWUSR | S_IWGRP | S_IWOTH)) ||
+             (S_ISDIR( st.st_mode ) && is_dir_readonly( fd->unix_fd ))) &&
             !(fd->unix_name && is_symlink( fd->unix_name )))
         {
             set_error( STATUS_CANNOT_DELETE );
@@ -2429,6 +2432,7 @@ static void unmount_device( dev_t dev )
 #endif
 
 #define XATTR_REPARSE XATTR_USER_PREFIX "WINEREPARSE"
+#define XATTR_DOS_ATTRIB XATTR_USER_PREFIX "DOSATTRIB"
 
 static int xattr_fset( int filedes, const char *name, const void *value, size_t size )
 {
@@ -2462,6 +2466,17 @@ static int xattr_fget( int filedes, const char *name, void *value, size_t size )
     errno = ENOSYS;
     return -1;
 #endif
+}
+
+/* check for the read-only attribute of a directory, which ntdll stores in the Samba format */
+static int is_dir_readonly( int unix_fd )
+{
+    char data[65];
+    int len = xattr_fget( unix_fd, XATTR_DOS_ATTRIB, data, sizeof(data) - 1 );
+
+    if (len <= 2 || data[0] != '0' || data[1] != 'x') return 0;
+    data[len] = 0;
+    return (strtoul( data, NULL, 16 ) & FILE_ATTRIBUTE_READONLY) != 0;
 }
 
 static int xattr_fremove( int filedes, const char *name )
@@ -2869,6 +2884,11 @@ static void set_fd_disposition( struct fd *fd, unsigned int flags )
         }
         else if (S_ISDIR( st.st_mode ))  /* can't remove non-empty directories */
         {
+            if (!(flags & FILE_DISPOSITION_IGNORE_READONLY_ATTRIBUTE) && is_dir_readonly( fd->unix_fd ))
+            {
+                set_error( STATUS_CANNOT_DELETE );
+                return;
+            }
             switch (is_dir_empty( fd->unix_fd ))
             {
             case -1:

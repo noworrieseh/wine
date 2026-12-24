@@ -582,6 +582,130 @@ static void test_CreateDirectory_root(void)
     SetCurrentDirectoryA(curdir);
 }
 
+static void test_readonly_directory(void)
+{
+    static const struct { DWORD set, get; } attrs[] =
+    {
+        { FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_READONLY },
+        { FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_HIDDEN },
+        { FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM,
+          FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM },
+        { FILE_ATTRIBUTE_NORMAL, 0 },
+        { FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_READONLY },
+    };
+    static const DWORD mask = ~FILE_ATTRIBUTE_NOT_CONTENT_INDEXED;
+    char dir[MAX_PATH], dir2[MAX_PATH], file[MAX_PATH + 20];
+    FILE_BASIC_INFO info;
+    WIN32_FIND_DATAA data;
+    unsigned int i;
+    HANDLE handle;
+    DWORD ret;
+
+    GetTempPathA( ARRAY_SIZE(dir), dir );
+    strcpy( dir2, dir );
+    strcat( dir, "wine_readonly" );
+    strcat( dir2, "wine_readonly2" );
+    sprintf( file, "%s\\file", dir );
+
+    ret = CreateDirectoryA( dir, NULL );
+    ok( ret, "CreateDirectory failed: %lu\n", GetLastError() );
+    ret = GetFileAttributesA( dir ) & mask;
+    ok( ret == FILE_ATTRIBUTE_DIRECTORY, "got %#lx\n", ret );
+
+    for (i = 0; i < ARRAY_SIZE(attrs); i++)
+    {
+        winetest_push_context( "%u", i );
+        ret = SetFileAttributesA( dir, attrs[i].set );
+        ok( ret, "SetFileAttributes failed: %lu\n", GetLastError() );
+        ret = GetFileAttributesA( dir ) & mask;
+        ok( ret == (attrs[i].get | FILE_ATTRIBUTE_DIRECTORY), "got %#lx\n", ret );
+        handle = FindFirstFileA( dir, &data );
+        ok( handle != INVALID_HANDLE_VALUE, "FindFirstFile failed: %lu\n", GetLastError() );
+        FindClose( handle );
+        ret = data.dwFileAttributes & mask;
+        ok( ret == (attrs[i].get | FILE_ATTRIBUTE_DIRECTORY), "got %#lx\n", ret );
+        handle = CreateFileA( dir, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL, OPEN_EXISTING,
+                              FILE_FLAG_BACKUP_SEMANTICS, 0 );
+        ok( handle != INVALID_HANDLE_VALUE, "CreateFile failed: %lu\n", GetLastError() );
+        ret = GetFileInformationByHandleEx( handle, FileBasicInfo, &info, sizeof(info) );
+        ok( ret, "GetFileInformationByHandleEx failed: %lu\n", GetLastError() );
+        ret = info.FileAttributes & mask;
+        ok( ret == (attrs[i].get | FILE_ATTRIBUTE_DIRECTORY), "got %#lx\n", ret );
+        CloseHandle( handle );
+        winetest_pop_context();
+    }
+
+    /* setting the time doesn't change the attributes */
+    for (i = 0; i < 2; i++)
+    {
+        const DWORD set = FILE_ATTRIBUTE_HIDDEN | FILE_ATTRIBUTE_SYSTEM | (i ? 0 : FILE_ATTRIBUTE_READONLY);
+        const char *name = i ? file : dir;
+        FILETIME time = { 0, 0x01d00000 }, time2;
+
+        winetest_push_context( "%s", i ? "file" : "directory" );
+        if (i)
+        {
+            handle = CreateFileA( file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, 0 );
+            ok( handle != INVALID_HANDLE_VALUE, "CreateFile failed: %lu\n", GetLastError() );
+            CloseHandle( handle );
+        }
+        ret = SetFileAttributesA( name, set );
+        ok( ret, "SetFileAttributes failed: %lu\n", GetLastError() );
+        handle = CreateFileA( name, FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                              NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0 );
+        ok( handle != INVALID_HANDLE_VALUE, "CreateFile failed: %lu\n", GetLastError() );
+        ret = SetFileTime( handle, NULL, NULL, &time );
+        ok( ret, "SetFileTime failed: %lu\n", GetLastError() );
+        ret = GetFileTime( handle, NULL, NULL, &time2 );
+        ok( ret, "GetFileTime failed: %lu\n", GetLastError() );
+        ok( !CompareFileTime( &time, &time2 ), "got time %#lx %#lx\n", time2.dwHighDateTime, time2.dwLowDateTime );
+        CloseHandle( handle );
+        ret = GetFileAttributesA( name );
+        ok( (ret & set) == set, "got %#lx\n", ret );
+        ret = SetFileAttributesA( name, i ? FILE_ATTRIBUTE_NORMAL : FILE_ATTRIBUTE_READONLY );
+        ok( ret, "SetFileAttributes failed: %lu\n", GetLastError() );
+        winetest_pop_context();
+    }
+
+    /* the contents can be changed */
+    handle = CreateFileA( file, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, 0 );
+    ok( handle != INVALID_HANDLE_VALUE, "CreateFile failed: %lu\n", GetLastError() );
+    CloseHandle( handle );
+
+    SetLastError( 0xdeadbeef );
+    ret = RemoveDirectoryA( dir );
+    ok( !ret, "RemoveDirectory succeeded\n" );
+    ok( GetLastError() == ERROR_ACCESS_DENIED, "got error %lu\n", GetLastError() );
+
+    ret = DeleteFileA( file );
+    ok( ret, "DeleteFile failed: %lu\n", GetLastError() );
+
+    /* it can be renamed */
+    ret = MoveFileA( dir, dir2 );
+    ok( ret, "MoveFile failed: %lu\n", GetLastError() );
+    ret = GetFileAttributesA( dir2 ) & mask;
+    ok( ret == (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_DIRECTORY), "got %#lx\n", ret );
+
+    /* but not removed */
+    SetLastError( 0xdeadbeef );
+    ret = RemoveDirectoryA( dir2 );
+    ok( !ret, "RemoveDirectory succeeded\n" );
+    ok( GetLastError() == ERROR_ACCESS_DENIED, "got error %lu\n", GetLastError() );
+    SetLastError( 0xdeadbeef );
+    handle = CreateFileA( dir2, DELETE, 0, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_DELETE_ON_CLOSE, 0 );
+    ok( handle == INVALID_HANDLE_VALUE, "CreateFile succeeded\n" );
+    ok( GetLastError() == ERROR_ACCESS_DENIED, "got error %lu\n", GetLastError() );
+    if (handle != INVALID_HANDLE_VALUE) CloseHandle( handle );
+    ret = GetFileAttributesA( dir2 ) & mask;
+    ok( ret == (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_DIRECTORY), "got %#lx\n", ret );
+
+    ret = SetFileAttributesA( dir2, FILE_ATTRIBUTE_NORMAL );
+    ok( ret, "SetFileAttributes failed: %lu\n", GetLastError() );
+    ret = RemoveDirectoryA( dir2 );
+    ok( ret, "RemoveDirectory failed: %lu\n", GetLastError() );
+    RemoveDirectoryA( dir );
+}
+
 START_TEST(directory)
 {
     init();
@@ -601,4 +725,5 @@ START_TEST(directory)
     test_RemoveDirectoryW();
 
     test_SetCurrentDirectoryA();
+    test_readonly_directory();
 }
