@@ -1161,6 +1161,7 @@ static BOOL format_compiled_property(PTHEME_FILE tf, const struct compiled_prope
         switch (prop->type)
         {
         case TMT_FILENAME:
+        case TMT_DISKSTREAM:
             swprintf(buffer, count, L"#%d", prop->resource_id);
             return TRUE;
         case TMT_FONT:
@@ -1688,8 +1689,8 @@ static BOOL prepare_alpha (HBITMAP bmp, BOOL premultiplied, BOOL* hasAlpha, BOOL
     return TRUE;
 }
 
-/* Load a picture of a compiled theme; name is "#" and the resource id. The alpha is already premultiplied. */
-static HBITMAP load_png(HMODULE module, const WCHAR *name)
+/* Load a picture of a compiled theme; name is "#" and the resource id. */
+static HBITMAP load_png(HMODULE module, const WCHAR *type, const WCHAR *name)
 {
     png_image image = {.version = PNG_IMAGE_VERSION};
     BITMAPINFO info = {{sizeof(info.bmiHeader)}};
@@ -1698,7 +1699,7 @@ static HBITMAP load_png(HMODULE module, const WCHAR *name)
     DWORD size;
     void *bits;
 
-    if (!(data = get_theme_resource(module, L"IMAGE", MAKEINTRESOURCEW(wcstoul(name + 1, NULL, 10)), &size)) ||
+    if (!(data = get_theme_resource(module, type, MAKEINTRESOURCEW(wcstoul(name + 1, NULL, 10)), &size)) ||
         !png_image_begin_read_from_memory(&image, data, size))
     {
         WARN("can't read picture %s: %s\n", debugstr_w(name), debugstr_a(image.message));
@@ -1739,7 +1740,7 @@ HBITMAP MSSTYLES_LoadBitmap (PTHEME_CLASS tc, LPCWSTR lpFilename, BOOL* hasAlpha
     img = tc->tf->images;
     while (img)
     {
-        if (lstrcmpiW (szFile, img->name) == 0)
+        if (!img->isAtlas && lstrcmpiW (szFile, img->name) == 0)
         {
             TRACE ("found %p %s: %p\n", img, debugstr_w (img->name), img->image);
             *hasAlpha = img->hasAlpha;
@@ -1750,8 +1751,8 @@ HBITMAP MSSTYLES_LoadBitmap (PTHEME_CLASS tc, LPCWSTR lpFilename, BOOL* hasAlpha
         img = img->next;
     }
     /* Not found? Load from resources */
-    img = malloc(sizeof(*img));
-    if (tc->tf->compiled) img->image = load_png(tc->hTheme, szFile);
+    img = calloc(1, sizeof(*img));
+    if (tc->tf->compiled) img->image = load_png(tc->hTheme, L"IMAGE", szFile); /* with premultiplied alpha */
     else img->image = LoadImageW(tc->hTheme, szFile, IMAGE_BITMAP, 0, 0, LR_CREATEDIBSECTION);
     prepare_alpha (img->image, tc->tf->compiled, hasAlpha, &has_default);
     img->hasAlpha = *hasAlpha;
@@ -1764,6 +1765,43 @@ HBITMAP MSSTYLES_LoadBitmap (PTHEME_CLASS tc, LPCWSTR lpFilename, BOOL* hasAlpha
     tc->tf->images = img;
     TRACE ("new %p %s: %p\n", img, debugstr_w (img->name), img->image);
     return img->image;
+}
+
+/* The picture with all parts of a class, if it has one; TMT_ATLASRECT is the place of a part in it. Its alpha
+ * isn't premultiplied in the file, but in the bitmap. */
+HBITMAP MSSTYLES_LoadAtlas(PTHEME_CLASS tc)
+{
+    BOOL has_alpha, has_default;
+    PTHEME_PROPERTY prop;
+    PTHEME_IMAGE img;
+    WCHAR name[20];
+
+    if (!(prop = MSSTYLES_FindProperty(tc, 0, 0, TMT_DISKSTREAM, TMT_DISKSTREAM))) return 0;
+    lstrcpynW(name, prop->lpValue, min(prop->dwValueLen + 1, ARRAY_SIZE(name)));
+
+    for (img = tc->tf->images; img; img = img->next)
+        if (img->isAtlas && !wcscmp(img->name, name)) return img->image;
+
+    if (!(img = calloc(1, sizeof(*img)))) return 0;
+    img->image = load_png(tc->hTheme, L"STREAM", name);
+    prepare_alpha(img->image, FALSE, &has_alpha, &has_default);
+    img->isAtlas = TRUE;
+    wcscpy(img->name, name);
+    img->next = tc->tf->images;
+    tc->tf->images = img;
+    return img->image;
+}
+
+/* The stream is a resource of the theme file, which the caller has opened */
+HRESULT MSSTYLES_GetPropertyStream(PTHEME_PROPERTY tp, HMODULE module, void **stream, DWORD *size)
+{
+    const void *data;
+
+    if (!module) return E_INVALIDARG;
+    if (!(data = get_theme_resource(module, L"STREAM", MAKEINTRESOURCEW(wcstoul(tp->lpValue + 1, NULL, 10)), size)))
+        return HRESULT_FROM_WIN32(GetLastError());
+    *stream = (void *)data;
+    return S_OK;
 }
 
 static BOOL MSSTYLES_GetNextLong(LPCWSTR lpStringStart, LPCWSTR lpStringEnd, LPCWSTR *lpValEnd, LONG *value)

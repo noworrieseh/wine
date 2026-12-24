@@ -69,6 +69,7 @@ typedef struct _THEME_IMAGE {
     HBITMAP image;
     unsigned int hasAlpha : 1;
     unsigned int hasDefaultTransparentColour : 1;
+    unsigned int isAtlas : 1;
     
     struct _THEME_IMAGE *next;
 } THEME_IMAGE, *PTHEME_IMAGE;
@@ -110,6 +111,8 @@ PTHEME_PARTSTATE MSSTYLES_FindPartState(PTHEME_CLASS tc, int iPartId, int iState
 PTHEME_PROPERTY MSSTYLES_FindProperty(PTHEME_CLASS tc, int iPartId, int iStateId, int iPropertyPrimitive, int iPropertyId);
 PTHEME_PROPERTY MSSTYLES_FindMetric(int iPropertyPrimitive, int iPropertyId);
 HBITMAP MSSTYLES_LoadBitmap(PTHEME_CLASS tc, LPCWSTR lpFilename, BOOL* hasAlpha, BOOL *hasDefaultTransparentColour);
+HBITMAP MSSTYLES_LoadAtlas(PTHEME_CLASS tc);
+HRESULT MSSTYLES_GetPropertyStream(PTHEME_PROPERTY tp, HMODULE module, void **stream, DWORD *size);
 
 HRESULT MSSTYLES_GetPropertyBool(PTHEME_PROPERTY tp, BOOL *pfVal);
 HRESULT MSSTYLES_GetPropertyColor(PTHEME_PROPERTY tp, COLORREF *pColor);

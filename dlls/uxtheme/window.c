@@ -77,10 +77,23 @@ struct frame_colors
     COLORREF back;     /* title bar and frame */
     COLORREF text;     /* title and buttons */
     COLORREF border;   /* line around the window */
+    /* for themes without pictures of the title bar buttons: */
     COLORREF pressed;  /* behind a button that is held down */
     COLORREF close;    /* the same for the close button */
     COLORREF grayed;   /* a disabled button */
 };
+
+static BYTE blend_channel(BYTE color, BYTE back, int percent)
+{
+    return (color * percent + back * (100 - percent) + 50) / 100;
+}
+
+static COLORREF blend_color(COLORREF color, COLORREF back, int percent)
+{
+    return RGB(blend_channel(GetRValue(color), GetRValue(back), percent),
+               blend_channel(GetGValue(color), GetGValue(back), percent),
+               blend_channel(GetBValue(color), GetBValue(back), percent));
+}
 
 /* The user can choose the accent color for title bars and borders. We only use it for borders. */
 static BOOL is_border_colored(void)
@@ -110,13 +123,15 @@ static COLORREF get_accent_border_color(void)
 /* The only place that knows the colors of frames and title bars. Returns FALSE for system colors, else the
  * whole frame has the same color.
  *
- * In Windows 10 the compositor draws the frame, in colors that are neither in the theme nor in the system
- * colors. We do the same for themes that were made for it. dwmapi sets the property for a dark window.
+ * In Windows 10 the compositor draws the frame, and not in system colors. We do the same for themes that were
+ * made for it. dwmapi sets the property for a dark window. The buttons are in the theme, see draw_atlas_button.
  *
  * The colors were measured on Windows 10. The line around a window is translucent there: 25 (dark: 38) plus a
  * third of what is behind it. Ours is the result on a medium gray. */
 static BOOL get_frame_colors(HWND hwnd, BOOL active, struct frame_colors *colors)
 {
+    static const COLORREF close = RGB(232, 17, 35);
+
     if (!GetIsImmersiveColorUsingHighContrast(0))
     {
         if (GetPropW(hwnd, L"__wine_dwm_dark_mode"))
@@ -124,9 +139,8 @@ static BOOL get_frame_colors(HWND hwnd, BOOL active, struct frame_colors *colors
             colors->back = active ? RGB(0, 0, 0) : RGB(43, 43, 43);
             colors->text = active ? RGB(255, 255, 255) : RGB(127, 127, 127);
             colors->border = !active ? RGB(107, 107, 107) : is_border_colored() ? get_accent_border_color() : RGB(82, 82, 82);
-            colors->pressed = RGB(51, 51, 51);
-            colors->close = RGB(139, 10, 20);
-            colors->grayed = RGB(50, 50, 50);
+            colors->pressed = colors->grayed = blend_color(colors->text, colors->back, 20);
+            colors->close = blend_color(close, colors->back, 60);
             return TRUE;
         }
         if (MSSTYLES_IsCompiledTheme())
@@ -134,9 +148,8 @@ static BOOL get_frame_colors(HWND hwnd, BOOL active, struct frame_colors *colors
             colors->back = RGB(255, 255, 255);
             colors->text = active ? RGB(0, 0, 0) : RGB(153, 153, 153);
             colors->border = !active ? RGB(107, 107, 107) : is_border_colored() ? get_accent_border_color() : RGB(69, 69, 69);
-            colors->pressed = RGB(204, 204, 204);
-            colors->close = RGB(241, 112, 122);
-            colors->grayed = RGB(204, 204, 204);
+            colors->pressed = colors->grayed = blend_color(colors->text, colors->back, 20);
+            colors->close = blend_color(close, colors->back, 60);
             return TRUE;
         }
     }
@@ -146,7 +159,7 @@ static BOOL get_frame_colors(HWND hwnd, BOOL active, struct frame_colors *colors
     colors->border = GetSysColor(active ? COLOR_ACTIVEBORDER : COLOR_INACTIVEBORDER);
     colors->pressed = RGB(GetRValue(colors->back) * 4 / 5, GetGValue(colors->back) * 4 / 5,
                           GetBValue(colors->back) * 4 / 5);
-    colors->close = RGB(241, 112, 122);
+    colors->close = blend_color(close, RGB(255, 255, 255), 60);
     colors->grayed = GetSysColor(COLOR_GRAYTEXT);
     return FALSE;
 }
@@ -160,6 +173,188 @@ COLORREF get_frame_color(HWND hwnd)
     return colors.back;
 }
 
+/* Parts of the class DWMWindow. Symbols have four sizes, for 96, 120, 144 and 192 dpi. All are pictures with the
+ * states of a button from top to bottom: normal, hot, pushed, disabled. */
+enum dwm_window_part
+{
+    DWMWP_BUTTONACTIVECAPTION      = 3,
+    DWMWP_BUTTONACTIVECAPTIONEND   = 5,  /* the button at the left end */
+    DWMWP_BUTTONACTIVECLOSE        = 7,
+    DWMWP_BUTTONACTIVECLOSEALONE   = 9,
+    DWMWP_BUTTONCLOSEGLYPH96       = 11,
+    DWMWP_BUTTONMAXGLYPH96         = 19,
+    DWMWP_BUTTONMINGLYPH96         = 23,
+    DWMWP_BUTTONRESTOREGLYPH96     = 27,
+    DWMWP_SMALLBUTTONACTIVECLOSE   = 36,
+    DWMWP_SMALLBUTTONCLOSEGLYPH96  = 38,
+    DWMWP_BUTTONCLOSEGLYPH96DARK   = 64, /* for dark windows, that is, light symbols */
+    DWMWP_BUTTONMAXGLYPH96DARK     = 72,
+    DWMWP_BUTTONMINGLYPH96DARK     = 76,
+    DWMWP_BUTTONRESTOREGLYPH96DARK = 80,
+    DWMWP_SMALLBUTTONCLOSEGLYPH96DARK = 84,
+    DWMWP_BUTTONACTIVECAPTIONDARK    = 88,
+    DWMWP_BUTTONACTIVECAPTIONENDDARK = 90,
+};
+
+/* the place of a picture for a state in the atlas */
+static BOOL get_atlas_rect(HTHEME theme, int part, int state, RECT *rect)
+{
+    int count = 1, height;
+
+    if (FAILED(GetThemeRect(theme, part, state, TMT_ATLASRECT, rect))) return FALSE;
+    GetThemeInt(theme, part, state, TMT_IMAGECOUNT, &count);
+    height = (rect->bottom - rect->top) / max(count, 1);
+    rect->top += (min(state, count) - 1) * height;
+    rect->bottom = rect->top + height;
+    return !IsRectEmpty(rect);
+}
+
+/* The pictures have transparent edges. Get their size from the picture for the state "hot". */
+static void get_transparent_edges(HBITMAP atlas, const RECT *rect, RECT *edges)
+{
+    int x, y, left = rect->right, top = rect->bottom, right = rect->left, bottom = rect->top;
+    const DWORD *row;
+    DIBSECTION dib;
+
+    SetRectEmpty(edges);
+    if (GetObjectW(atlas, sizeof(dib), &dib) != sizeof(dib) || dib.dsBm.bmBitsPixel != 32) return;
+    if (rect->left < 0 || rect->top < 0 || rect->right > dib.dsBm.bmWidth || rect->bottom > dib.dsBm.bmHeight) return;
+
+    for (y = rect->top; y < rect->bottom; y++)
+    {
+        row = (const DWORD *)dib.dsBm.bmBits + (dib.dsBm.bmHeight - 1 - y) * dib.dsBm.bmWidth;
+        for (x = rect->left; x < rect->right; x++)
+        {
+            if (!(row[x] >> 24)) continue;
+            left = min(left, x);
+            right = max(right, x + 1);
+            top = min(top, y);
+            bottom = y + 1;
+        }
+    }
+    if (left < right) SetRect(edges, left - rect->left, top - rect->top, rect->right - right, rect->bottom - bottom);
+}
+
+/* draw a part, with corners and edges that aren't stretched */
+static void draw_atlas_part(HTHEME theme, HDC hdc, HDC atlas_dc, int part, int state, const RECT *dst, BYTE opacity)
+{
+    BLENDFUNCTION blend = {AC_SRC_OVER, 0, opacity, AC_SRC_ALPHA};
+    int src_x[4], src_y[4], dst_x[4], dst_y[4], x, y;
+    MARGINS margins = {0};
+    RECT src;
+
+    if (!get_atlas_rect(theme, part, state, &src)) return;
+    GetThemeMargins(theme, NULL, part, state, TMT_SIZINGMARGINS, NULL, &margins);
+
+    src_x[0] = src.left;
+    src_x[1] = src.left + margins.cxLeftWidth;
+    src_x[2] = src.right - margins.cxRightWidth;
+    src_x[3] = src.right;
+    src_y[0] = src.top;
+    src_y[1] = src.top + margins.cyTopHeight;
+    src_y[2] = src.bottom - margins.cyBottomHeight;
+    src_y[3] = src.bottom;
+    dst_x[0] = dst->left;
+    dst_x[1] = dst->left + margins.cxLeftWidth;
+    dst_x[2] = max(dst_x[1], dst->right - margins.cxRightWidth);
+    dst_x[3] = dst->right;
+    dst_y[0] = dst->top;
+    dst_y[1] = dst->top + margins.cyTopHeight;
+    dst_y[2] = max(dst_y[1], dst->bottom - margins.cyBottomHeight);
+    dst_y[3] = dst->bottom;
+
+    for (y = 0; y < 3; y++)
+        for (x = 0; x < 3; x++)
+            if (dst_x[x] < dst_x[x + 1] && dst_y[y] < dst_y[y + 1] && src_x[x] < src_x[x + 1] && src_y[y] < src_y[y + 1])
+                GdiAlphaBlend(hdc, dst_x[x], dst_y[y], dst_x[x + 1] - dst_x[x], dst_y[y + 1] - dst_y[y],
+                              atlas_dc, src_x[x], src_y[y], src_x[x + 1] - src_x[x], src_y[y + 1] - src_y[y], blend);
+}
+
+/* Draw a title bar button with the pictures of the theme. rect is the visible part of the button. Returns FALSE
+ * when the theme has none. */
+static BOOL draw_atlas_button(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE type, const RECT *rect, BOOL down,
+                              BOOL grayed, BOOL active)
+{
+    static SRWLOCK lock = SRWLOCK_INIT; /* the bitmap can only be selected into one DC at a time */
+    int part, glyph, dpi = GetDpiForWindow(hwnd), state = grayed ? CBS_DISABLED : down ? CBS_PUSHED : CBS_NORMAL;
+    BOOL dark = !!GetPropW(hwnd, L"__wine_dwm_dark_mode");
+    BYTE opacity = active || down ? 255 : 102; /* measured, it isn't in the theme */
+    struct frame_colors colors;
+    RECT src, edges, dst;
+    HGDIOBJ old_bitmap;
+    HBITMAP atlas;
+    HTHEME theme;
+    HBRUSH brush;
+    HDC atlas_dc;
+
+    if (!get_frame_colors(hwnd, active, &colors)) return FALSE;
+
+    switch (type)
+    {
+    case WINDOW_CLOSE_BUTTON:
+        part = GetWindowLongW(hwnd, GWL_STYLE) & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX) ? DWMWP_BUTTONACTIVECLOSE
+                                                                                   : DWMWP_BUTTONACTIVECLOSEALONE;
+        glyph = dark ? DWMWP_BUTTONCLOSEGLYPH96DARK : DWMWP_BUTTONCLOSEGLYPH96;
+        break;
+    case WINDOW_SMALL_CLOSE_BUTTON:
+        part = DWMWP_SMALLBUTTONACTIVECLOSE;
+        glyph = dark ? DWMWP_SMALLBUTTONCLOSEGLYPH96DARK : DWMWP_SMALLBUTTONCLOSEGLYPH96;
+        break;
+    case WINDOW_MIN_BUTTON:
+        part = dark ? DWMWP_BUTTONACTIVECAPTIONENDDARK : DWMWP_BUTTONACTIVECAPTIONEND;
+        glyph = dark ? DWMWP_BUTTONMINGLYPH96DARK : DWMWP_BUTTONMINGLYPH96;
+        break;
+    case WINDOW_MAX_BUTTON:
+        part = dark ? DWMWP_BUTTONACTIVECAPTIONDARK : DWMWP_BUTTONACTIVECAPTION;
+        glyph = dark ? DWMWP_BUTTONMAXGLYPH96DARK : DWMWP_BUTTONMAXGLYPH96;
+        break;
+    case WINDOW_RESTORE_BUTTON:
+        /* the minimize button of a minimized window becomes this one, too */
+        part = GetWindowLongW(hwnd, GWL_STYLE) & WS_MINIMIZE ? DWMWP_BUTTONACTIVECAPTIONEND : DWMWP_BUTTONACTIVECAPTION;
+        if (dark) part += DWMWP_BUTTONACTIVECAPTIONDARK - DWMWP_BUTTONACTIVECAPTION;
+        glyph = dark ? DWMWP_BUTTONRESTOREGLYPH96DARK : DWMWP_BUTTONRESTOREGLYPH96;
+        break;
+    default:
+        return FALSE;
+    }
+    if (!active) part++; /* the inactive parts follow the active ones */
+    glyph += dpi >= 192 ? 3 : dpi >= 144 ? 2 : dpi >= 120 ? 1 : 0;
+
+    if (!(theme = OpenThemeDataForDpi(NULL, L"DWMWindow", dpi))) return FALSE;
+    AcquireSRWLockExclusive(&lock);
+    if (!(atlas = MSSTYLES_LoadAtlas(theme)) || !get_atlas_rect(theme, part, CBS_HOT, &src) ||
+            !(atlas_dc = CreateCompatibleDC(hdc)))
+    {
+        ReleaseSRWLockExclusive(&lock);
+        CloseThemeData(theme);
+        return FALSE;
+    }
+    old_bitmap = SelectObject(atlas_dc, atlas);
+
+    brush = CreateSolidBrush(colors.back);
+    FillRect(hdc, rect, brush);
+    DeleteObject(brush);
+
+    get_transparent_edges(atlas, &src, &edges);
+    SetRect(&dst, rect->left - edges.left, rect->top - edges.top, rect->right + edges.right, rect->bottom + edges.bottom);
+    draw_atlas_part(theme, hdc, atlas_dc, part, state, &dst, opacity);
+
+    if (get_atlas_rect(theme, glyph, state, &src))
+    {
+        dst.left = (rect->left + rect->right - (src.right - src.left)) / 2;
+        dst.top = (rect->top + rect->bottom - (src.bottom - src.top)) / 2;
+        dst.right = dst.left + src.right - src.left;
+        dst.bottom = dst.top + src.bottom - src.top;
+        draw_atlas_part(theme, hdc, atlas_dc, glyph, state, &dst, opacity);
+    }
+
+    SelectObject(atlas_dc, old_bitmap);
+    DeleteDC(atlas_dc);
+    ReleaseSRWLockExclusive(&lock);
+    CloseThemeData(theme);
+    return TRUE;
+}
+
 /* the flat title bar buttons of Windows 10 */
 static void draw_title_button(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE type, const RECT *rect,
                               BOOL down, BOOL grayed, BOOL active)
@@ -169,6 +364,8 @@ static void draw_title_button(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE typ
     COLORREF color, back_color;
     HPEN pen, old_pen;
     HBRUSH brush;
+
+    if (draw_atlas_button(hwnd, hdc, type, rect, down, grayed, active)) return;
 
     get_frame_colors(hwnd, active, &colors);
     back_color = colors.back;
@@ -227,44 +424,6 @@ static void draw_title_button(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE typ
     DeleteObject(SelectObject(hdc, old_pen));
 }
 
-/* The close button of a tool window: a colored square of 19 pixels with a small cross. The rectangle is the
- * space for the cross, 11 pixels. */
-static void draw_small_close_button(HWND hwnd, HDC hdc, const RECT *rect, BOOL down, BOOL grayed, BOOL active)
-{
-    static const BYTE cross[5] = {0x1b, 0x0e, 0x04, 0x0e, 0x1b};
-    BOOL dark = !!GetPropW(hwnd, L"__wine_dwm_dark_mode");
-    int width = rect->right - rect->left, unit = max(1, width / 11), edge = MulDiv(width, 4, 11), i, j;
-    COLORREF color = RGB(255, 255, 255), back = RGB(199, 80, 80);
-    RECT square = *rect, dot;
-    HBRUSH brush;
-
-    if (down) back = RGB(153, 61, 61);
-    else if (!active)
-    {
-        back = dark ? RGB(39, 39, 39) : RGB(229, 229, 229);
-        color = dark ? RGB(125, 125, 125) : RGB(239, 239, 239);
-    }
-    else if (grayed) color = RGB(227, 168, 168);
-
-    InflateRect(&square, edge, edge);
-    brush = CreateSolidBrush(back);
-    FillRect(hdc, &square, brush);
-    DeleteObject(brush);
-
-    brush = CreateSolidBrush(color);
-    for (i = 0; i < 5; i++)
-        for (j = 0; j < 5; j++)
-        {
-            if (!(cross[i] & (1 << j))) continue;
-            dot.left = (rect->left + rect->right - 5 * unit) / 2 + j * unit;
-            dot.top = (rect->top + rect->bottom - 5 * unit) / 2 + i * unit;
-            dot.right = dot.left + unit;
-            dot.bottom = dot.top + unit;
-            FillRect(hdc, &dot, brush);
-        }
-    DeleteObject(brush);
-}
-
 /* returns FALSE for a button that win32u has to draw */
 BOOL WINAPI UXTHEME_NonClientButtonDraw(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE type,
                                         RECT rect, BOOL down, BOOL grayed, BOOL active)
@@ -273,9 +432,11 @@ BOOL WINAPI UXTHEME_NonClientButtonDraw(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTO
 
     if (type == WINDOW_SMALL_CLOSE_BUTTON)
     {
-        if (!MSSTYLES_IsCompiledTheme() || GetIsImmersiveColorUsingHighContrast(0)) return FALSE;
-        draw_small_close_button(hwnd, hdc, &rect, down, grayed, active);
-        return TRUE;
+        /* the rectangle is the space for the cross, 11 of 19 pixels */
+        int edge = MulDiv(rect.right - rect.left, 4, 11);
+
+        InflateRect(&rect, edge, edge);
+        return draw_atlas_button(hwnd, hdc, type, &rect, down, grayed, active);
     }
 
     theme = OpenThemeDataForDpi(NULL, L"Window", GetDpiForWindow(hwnd));

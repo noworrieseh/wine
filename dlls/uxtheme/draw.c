@@ -2188,9 +2188,15 @@ HRESULT WINAPI GetThemeBitmap(HTHEME hTheme, int iPartId, int iStateId,
 HRESULT WINAPI GetThemeStream(HTHEME hTheme, int iPartId, int iStateId, int iPropId,
                               void **ppvStream, DWORD *pcbStream, HINSTANCE hInst)
 {
-    FIXME("(%p,%d,%d,%d,%p,%p,%p) stub\n", hTheme, iPartId, iStateId, iPropId, ppvStream, pcbStream, hInst);
+    PTHEME_PROPERTY tp;
 
-    return E_NOTIMPL;
+    TRACE("(%p,%d,%d,%d,%p,%p,%p)\n", hTheme, iPartId, iStateId, iPropId, ppvStream, pcbStream, hInst);
+
+    if (!hTheme) return E_HANDLE;
+    if (!ppvStream || !pcbStream) return E_POINTER;
+    if (!(tp = MSSTYLES_FindProperty(hTheme, iPartId, iStateId, TMT_DISKSTREAM, iPropId)))
+        return E_PROP_ID_UNSUPPORTED;
+    return MSSTYLES_GetPropertyStream(tp, hInst, ppvStream, pcbStream);
 }
 
 /* compute part size for "borderfill" backgrounds */

@@ -2971,6 +2971,44 @@ static void test_DrawThemeEdge(void)
     DestroyWindow(hwnd);
 }
 
+static void test_GetThemeStream(void)
+{
+    WCHAR file[MAX_PATH];
+    HMODULE module;
+    void *stream;
+    HTHEME theme;
+    HRESULT hr;
+    DWORD size;
+    RECT rect;
+
+    if (!(theme = OpenThemeData(NULL, L"DWMWindow")))
+    {
+        skip("No DWMWindow class in the theme.\n");
+        return;
+    }
+    hr = GetCurrentThemeName(file, ARRAY_SIZE(file), NULL, 0, NULL, 0);
+    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+    module = LoadLibraryExW(file, NULL, LOAD_LIBRARY_AS_DATAFILE);
+    ok(!!module, "Failed to load %s.\n", wine_dbgstr_w(file));
+
+    stream = NULL;
+    size = 0;
+    hr = GetThemeStream(theme, 0, 0, TMT_DISKSTREAM, &stream, &size, NULL);
+    ok(hr == E_INVALIDARG, "Got unexpected hr %#lx.\n", hr);
+    ok(!stream && !size, "Got %p, size %lu.\n", stream, size);
+
+    hr = GetThemeStream(theme, 0, 0, TMT_DISKSTREAM, &stream, &size, module);
+    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+    ok(size > 8 && !memcmp(stream, "\x89PNG", 4), "Got no picture, size %lu.\n", size);
+
+    hr = GetThemeRect(theme, 3 /* BUTTONACTIVECAPTION */, 1, TMT_ATLASRECT, &rect);
+    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+    ok(!IsRectEmpty(&rect), "Got unexpected rect %s.\n", wine_dbgstr_rect(&rect));
+
+    FreeLibrary(module);
+    CloseThemeData(theme);
+}
+
 static int text_callback_count;
 
 static int WINAPI draw_text_callback(HDC hdc, WCHAR *text, int count, RECT *rect, UINT flags, LPARAM lparam)
@@ -3205,6 +3243,7 @@ START_TEST(system)
     test_OpenThemeFile();
     test_GetCurrentThemeName();
     test_GetThemePartSize();
+    test_GetThemeStream();
     test_CloseThemeData();
     test_buffered_paint();
     test_GetThemeIntList();
