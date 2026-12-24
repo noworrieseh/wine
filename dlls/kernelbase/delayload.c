@@ -51,7 +51,6 @@ enum failure
     FAIL_NOT_IMPLEMENTED,  /* returns this error code, which the caller expects */
     FAIL_ZERO,             /* FALSE, NULL, or no result; sets the last error */
     FAIL_MINUS_ONE,        /* INVALID_HANDLE_VALUE, INSTALLSTATE_UNKNOWN; sets the last error */
-    FAIL_TRUE,             /* TRUE means that a check has nothing against it */
 };
 
 static LONG_PTR WINAPI return_hresult(void)
@@ -86,11 +85,6 @@ static LONG_PTR WINAPI return_minus_one(void)
     return -1;
 }
 
-static LONG_PTR WINAPI return_true(void)
-{
-    return TRUE;
-}
-
 static void *const failure_functions[] =
 {
     return_hresult,
@@ -99,7 +93,6 @@ static void *const failure_functions[] =
     return_not_implemented,
     return_zero,
     return_minus_one,
-    return_true,
 };
 
 struct optional_function
@@ -115,7 +108,6 @@ static const struct optional_function optional_functions[] =
     { "AppXFreeMemory", FAIL_ZERO },
     { "AppXGetPackageCapabilities", FAIL_HRESULT },
     { "AppXGetPackageSid", FAIL_HRESULT },
-    { "ApphelpCheckExe", FAIL_TRUE },
     { "AttachVirtualDisk", FAIL_WIN32 },
     { "Bcp47IsValid", FAIL_HRESULT },
     { "CfAbortOperation", FAIL_HRESULT },

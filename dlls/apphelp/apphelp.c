@@ -39,6 +39,13 @@ typedef DWORD TAGID;
 /* FIXME: don't know where to place that define */
 #define TAGID_NULL 0x0
 
+/* FALSE stops the program. There is no database of programs with known problems, so none is stopped. */
+BOOL WINAPI ApphelpCheckExe( LPCWSTR path, BOOL apphelp, BOOL shim, BOOL use_module )
+{
+    TRACE("(%s, %d, %d, %d)\n", debugstr_w(path), apphelp, shim, use_module);
+    return TRUE;
+}
+
 BOOL WINAPI ApphelpCheckInstallShieldPackage( void* ptr, LPCWSTR path )
 {
     FIXME("stub: %p %s\n", ptr, debugstr_w(path));

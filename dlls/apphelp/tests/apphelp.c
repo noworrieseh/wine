@@ -90,6 +90,23 @@ static void test_ApphelpCheckShellObject(void)
     }
 }
 
+static void test_ApphelpCheckExe(void)
+{
+    static const WCHAR *paths[] = { L"C:\\windows\\system32\\notepad.exe", L"C:\\windows\\win.ini", L"C:\\does_not_exist.exe" };
+    BOOL (WINAPI *pApphelpCheckExe)(LPCWSTR, BOOL, BOOL, BOOL);
+    unsigned int i, j;
+
+    pApphelpCheckExe = (void *)GetProcAddress(hdll, "ApphelpCheckExe");
+    if (!pApphelpCheckExe)
+    {
+        win_skip("ApphelpCheckExe not available\n");
+        return;
+    }
+    for (i = 0; i < ARRAY_SIZE(paths); i++)
+        for (j = 0; j < 4; j++)
+            ok(pApphelpCheckExe(paths[i], j & 1, j >> 1, FALSE) == TRUE, "%s %u failed\n", wine_dbgstr_w(paths[i]), j);
+}
+
 START_TEST(apphelp)
 {
 
@@ -101,4 +118,5 @@ START_TEST(apphelp)
     pApphelpCheckShellObject = (void *) GetProcAddress(hdll, "ApphelpCheckShellObject");
 
     test_ApphelpCheckShellObject();
+    test_ApphelpCheckExe();
 }
