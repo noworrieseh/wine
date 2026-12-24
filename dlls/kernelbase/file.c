@@ -285,6 +285,7 @@ static NTSTATUS find_actctx_dllpath( const WCHAR *name, WCHAR **path )
 {
     ACTIVATION_CONTEXT_ASSEMBLY_DETAILED_INFORMATION *info;
     ACTCTX_SECTION_KEYED_DATA data;
+    const UNICODE_STRING *image;
     UNICODE_STRING nameW;
     NTSTATUS status;
     SIZE_T needed, size = 1024;
@@ -349,6 +350,23 @@ static NTSTATUS find_actctx_dllpath( const WCHAR *name, WCHAR **path )
         status = STATUS_SXS_KEY_NOT_FOUND;
         goto done;
     }
+
+    /* a directory <program>.local\<assembly> replaces the assembly in winsxs, see ntdll */
+    image = &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
+    needed = image->Length + sizeof(L".Local\\") + info->ulAssemblyDirectoryNameLength + sizeof(WCHAR);
+    if (!(*path = p = RtlAllocateHeap( GetProcessHeap(), 0, needed )))
+    {
+        status = STATUS_NO_MEMORY;
+        goto done;
+    }
+    swprintf( p, needed / sizeof(WCHAR), L"%.*s.Local\\%s", (int)(image->Length / sizeof(WCHAR)), image->Buffer,
+              info->lpAssemblyDirectoryName );
+    if (RtlDoesFileExists_U( p ))
+    {
+        lstrcatW( p, L"\\" );
+        goto done;
+    }
+    RtlFreeHeap( GetProcessHeap(), 0, p );
 
     needed = sizeof(L"C:\\windows\\winsxs\\") + info->ulAssemblyDirectoryNameLength + sizeof(WCHAR);
 

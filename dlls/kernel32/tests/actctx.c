@@ -4767,6 +4767,128 @@ static void test_RtlActivateActivationContextUnsafeFast(void)
     ReleaseActCtx(context1);
 }
 
+/* a directory <program>.local\<assembly> replaces the assembly in winsxs */
+static const char *local_manifest =
+    "<assembly xmlns=\"urn:schemas-microsoft-com:asm.v1\" manifestVersion=\"1.0\"><dependency><dependentAssembly>"
+    "<assemblyIdentity type=\"win32\" name=\"Microsoft.Windows.Common-Controls\" version=\"6.0.0.0\" "
+    "processorArchitecture=\"*\" publicKeyToken=\"6595b64144ccf1df\" language=\"*\"/>"
+    "</dependentAssembly></dependency></assembly>";
+
+static void find_comctl32_v6( WCHAR search[MAX_PATH], WCHAR loaded[MAX_PATH] )
+{
+    ULONG_PTR cookie;
+    HMODULE module;
+    HANDLE handle;
+    BOOL ret;
+
+    create_manifest_file( "local.manifest", local_manifest, -1, NULL, NULL );
+    handle = test_create( "local.manifest" );
+    DeleteFileA( "local.manifest" );
+    ok( handle != INVALID_HANDLE_VALUE, "CreateActCtx failed: %lu\n", GetLastError() );
+    ret = ActivateActCtx( handle, &cookie );
+    ok( ret, "ActivateActCtx failed: %lu\n", GetLastError() );
+    search[0] = loaded[0] = 0;
+    SearchPathW( NULL, L"comctl32.dll", NULL, MAX_PATH, search, NULL );
+    if ((module = LoadLibraryW( L"comctl32.dll" ))) GetModuleFileNameW( module, loaded, MAX_PATH );
+    if (module) FreeLibrary( module );
+    DeactivateActCtx( 0, cookie );
+    ReleaseActCtx( handle );
+}
+
+static void test_local_dir_child( const char *mode )
+{
+    WCHAR search[MAX_PATH], loaded[MAX_PATH], expect[MAX_PATH], exe[MAX_PATH];
+    HMODULE module;
+    WCHAR *p;
+
+    GetModuleFileNameW( NULL, exe, ARRAY_SIZE(exe) );
+    lstrcatW( exe, L".Local\\" );
+    find_comctl32_v6( search, loaded );
+    ok( !wcsnicmp( search, exe, wcslen( exe )), "SearchPath got %s\n", debugstr_w(search) );
+    if (!strcmp( mode, "local_empty" ))
+    {
+        ok( !loaded[0], "loaded %s\n", debugstr_w(loaded) );
+        return;
+    }
+    ok( !wcsicmp( loaded, search ), "loaded %s, expected %s\n", debugstr_w(loaded), debugstr_w(search) );
+
+    /* not for a full path */
+    GetWindowsDirectoryW( expect, ARRAY_SIZE(expect) );
+    lstrcatW( expect, L"\\winsxs\\" );
+    if (wcsnicmp( search, exe, wcslen( exe ))) return;
+    lstrcatW( expect, search + wcslen( exe ));
+    module = LoadLibraryW( expect );
+    ok( module != NULL, "failed to load %s: %lu\n", debugstr_w(expect), GetLastError() );
+    GetModuleFileNameW( module, loaded, ARRAY_SIZE(loaded) );
+    ok( !wcsicmp( loaded, expect ), "loaded %s, expected %s\n", debugstr_w(loaded), debugstr_w(expect) );
+    FreeLibrary( module );
+
+    /* not for modules that are not in an assembly */
+    p = wcsrchr( search, '\\' );
+    lstrcpyW( p, L"\\version.dll" );
+    ok( GetFileAttributesW( search ) != INVALID_FILE_ATTRIBUTES, "%s is missing\n", debugstr_w(search) );
+    module = LoadLibraryW( L"version.dll" );
+    GetModuleFileNameW( module, loaded, ARRAY_SIZE(loaded) );
+    ok( wcsicmp( loaded, search ), "loaded %s\n", debugstr_w(loaded) );
+    FreeLibrary( module );
+}
+
+static void test_local_dir(void)
+{
+    WCHAR search[MAX_PATH], loaded[MAX_PATH], local[MAX_PATH], dir[MAX_PATH], file[MAX_PATH], version[MAX_PATH], src[MAX_PATH];
+    static const char *modes[] = { "local_empty", "local" };
+    PROCESS_INFORMATION pi;
+    char cmdline[MAX_PATH + 40], **argv;
+    unsigned int i;
+    WCHAR *p;
+    BOOL ret;
+
+    winetest_get_mainargs( &argv );
+    find_comctl32_v6( search, loaded );
+    ok( !wcsicmp( loaded, search ), "loaded %s, expected %s\n", debugstr_w(loaded), debugstr_w(search) );
+    if (!(p = wcsrchr( search, '\\' ))) return;
+    *p = 0;
+
+    GetModuleFileNameW( NULL, local, ARRAY_SIZE(local) );
+    lstrcatW( local, L".local" );
+    if (!CreateDirectoryW( local, NULL ))
+    {
+        skip( "can't create %s: %lu\n", debugstr_w(local), GetLastError() );
+        return;
+    }
+    swprintf( dir, ARRAY_SIZE(dir), L"%s%s", local, wcsrchr( search, '\\' ));
+    ret = CreateDirectoryW( dir, NULL );
+    ok( ret, "CreateDirectory failed: %lu\n", GetLastError() );
+    swprintf( file, ARRAY_SIZE(file), L"%s\\comctl32.dll", dir );
+    swprintf( version, ARRAY_SIZE(version), L"%s\\version.dll", dir );
+
+    for (i = 0; i < ARRAY_SIZE(modes); i++)
+    {
+        STARTUPINFOA si = { sizeof(si) };
+
+        if (i)
+        {
+            ret = CopyFileW( loaded, file, FALSE );
+            ok( ret, "CopyFile failed: %lu\n", GetLastError() );
+            GetSystemDirectoryW( src, ARRAY_SIZE(src) );
+            lstrcatW( src, L"\\version.dll" );
+            ret = CopyFileW( src, version, FALSE );
+            ok( ret, "CopyFile failed: %lu\n", GetLastError() );
+        }
+        sprintf( cmdline, "\"%s\" %s %s", argv[0], argv[1], modes[i] );
+        ret = CreateProcessA( NULL, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi );
+        ok( ret, "CreateProcess failed: %lu\n", GetLastError() );
+        wait_child_process( &pi );
+        CloseHandle( pi.hThread );
+        CloseHandle( pi.hProcess );
+    }
+    DeleteFileW( file );
+    DeleteFileW( version );
+    RemoveDirectoryW( dir );
+    ret = RemoveDirectoryW( local );
+    ok( ret, "RemoveDirectory failed: %lu\n", GetLastError() );
+}
+
 START_TEST(actctx)
 {
     int argc;
@@ -4783,6 +4905,12 @@ START_TEST(actctx)
 
     if(argc > 2 && !strcmp(argv[2], "manifest1")) {
         test_app_manifest();
+        return;
+    }
+
+    if (argc > 2 && !strncmp(argv[2], "local", 5))
+    {
+        test_local_dir_child( argv[2] );
         return;
     }
 
@@ -4809,4 +4937,5 @@ START_TEST(actctx)
     test_RtlQueryInformationActiveActivationContext();
     test_RtlActivateActivationContextUnsafeFast();
     for (int i = 1; i <= 6; i++) run_child_process_two_dll(i);
+    test_local_dir();
 }

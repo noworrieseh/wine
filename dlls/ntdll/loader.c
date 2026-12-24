@@ -2958,6 +2958,36 @@ static NTSTATUS build_dlldata_path( LPCWSTR libname, ACTCTX_SECTION_KEYED_DATA *
 
 
 /***********************************************************************
+ *	get_local_assembly_dir
+ *
+ * A directory <program>.local\<assembly> replaces the assembly in winsxs for the program.
+ * It only has to exist, the DLL is not looked up in winsxs when it is missing there.
+ */
+static WCHAR *get_local_assembly_dir( const WCHAR *assembly, ULONG assembly_len, ULONG extra_len )
+{
+    static const WCHAR localW[] = L".Local\\";
+    const UNICODE_STRING *image = &NtCurrentTeb()->Peb->ProcessParameters->ImagePathName;
+    WCHAR *path, *p;
+
+    if (!(path = p = RtlAllocateHeap( GetProcessHeap(), 0, image->Length + sizeof(localW) + assembly_len +
+                                      sizeof(WCHAR) + extra_len ))) return NULL;
+    memcpy( p, image->Buffer, image->Length );
+    p += image->Length / sizeof(WCHAR);
+    wcscpy( p, localW );
+    p += wcslen( p );
+    memcpy( p, assembly, assembly_len );
+    p[assembly_len / sizeof(WCHAR)] = 0;
+    if (RtlDoesFileExists_U( path ))
+    {
+        wcscat( path, L"\\" );
+        return path;
+    }
+    RtlFreeHeap( GetProcessHeap(), 0, path );
+    return NULL;
+}
+
+
+/***********************************************************************
  *	find_actctx_dll
  *
  * Find the full path (if any) of the dll from the activation context.
@@ -3044,6 +3074,13 @@ static NTSTATUS find_actctx_dll( LPCWSTR libname, LPWSTR *fullname )
     if (!info->lpAssemblyDirectoryName)
     {
         status = STATUS_SXS_KEY_NOT_FOUND;
+        goto done;
+    }
+
+    if ((*fullname = get_local_assembly_dir( info->lpAssemblyDirectoryName, info->ulAssemblyDirectoryNameLength,
+                                             nameW.Length )))
+    {
+        wcscat( *fullname, libname );
         goto done;
     }
 
