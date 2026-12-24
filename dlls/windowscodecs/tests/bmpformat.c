@@ -1129,6 +1129,13 @@ static void test_componentinfo(void)
                         ok(SUCCEEDED(hr), "MatchesPattern failed, hr=%lx\n", hr);
                         ok(boolresult, "pattern not matched\n");
 
+                        hr = IWICBitmapDecoderInfo_MatchesPattern(decoderinfo, bmpstream, NULL);
+                        ok(hr == E_INVALIDARG, "MatchesPattern returned %lx\n", hr);
+                        boolresult = 0xdead;
+                        hr = IWICBitmapDecoderInfo_MatchesPattern(decoderinfo, NULL, &boolresult);
+                        ok(hr == E_INVALIDARG, "MatchesPattern returned %lx\n", hr);
+                        ok(boolresult == 0xdead, "result was changed to %x\n", boolresult);
+
                         IStream_Release(bmpstream);
                     }
 
@@ -1159,6 +1166,11 @@ static void test_createfromstream(void)
         &IID_IWICImagingFactory, (void**)&factory);
     ok(SUCCEEDED(hr), "CoCreateInstance failed, hr=%lx\n", hr);
     if (FAILED(hr)) return;
+
+    decoder = (void *)0xdead;
+    hr = IWICImagingFactory_CreateDecoderFromStream(factory, NULL, NULL, WICDecodeMetadataCacheOnDemand, &decoder);
+    ok(hr == E_INVALIDARG, "CreateDecoderFromStream returned %lx\n", hr);
+    ok(decoder == (void *)0xdead, "decoder was changed to %p\n", decoder);
 
     hbmpdata = GlobalAlloc(GMEM_MOVEABLE, sizeof(testbmp_1bpp));
     ok(hbmpdata != 0, "GlobalAlloc failed\n");

@@ -196,6 +196,8 @@ static HRESULT WINAPI ImagingFactory_CreateDecoderFromStream(
     TRACE("(%p,%p,%s,%u,%p)\n", iface, pIStream, debugstr_guid(pguidVendor),
         metadataOptions, ppIDecoder);
 
+    if (!pIStream || !ppIDecoder) return E_INVALIDARG;
+
     if (pguidVendor)
         res = find_decoder(pIStream, pguidVendor, metadataOptions, &decoder);
     if (!decoder)

@@ -473,6 +473,8 @@ static HRESULT WINAPI BitmapDecoderInfo_MatchesPattern(IWICBitmapDecoderInfo *if
 
     TRACE("(%p,%p,%p)\n", iface, pIStream, pfMatches);
 
+    if (!pIStream || !pfMatches) return E_INVALIDARG;
+
     for (i=0; i < This->pattern_count; i++)
     {
         if (datasize < This->patterns[i].Length)
