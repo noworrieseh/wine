@@ -149,6 +149,11 @@ static HRESULT update_client_rect( struct text_services *services, const RECT *c
     return S_OK;
 }
 
+static BOOL equal_size( const RECT *a, const RECT *b )
+{
+    return a->right - a->left == b->right - b->left && a->bottom - a->top == b->bottom - b->top;
+}
+
 DEFINE_THISCALL_WRAPPER(fnTextSrv_TxDraw,52)
 HRESULT __thiscall fnTextSrv_TxDraw( ITextServices *iface, DWORD aspect, LONG index, void *aspect_info,
                                                      DVTARGETDEVICE *td, HDC draw, HDC target,
@@ -159,7 +164,8 @@ HRESULT __thiscall fnTextSrv_TxDraw( ITextServices *iface, DWORD aspect, LONG in
     struct text_services *services = impl_from_ITextServices( iface );
     HRESULT hr;
     HDC dc = draw;
-    BOOL rewrap = FALSE;
+    BOOL rewrap = FALSE, restore = bounds && services->editor->in_place_active;
+    RECT old_rect = services->editor->rcFormat;
 
     TRACE( "%p: aspect %ld, %ld, %p, %p, draw %p, target %p, bounds %s, mf_bounds %s, update %s, %p, %ld, view %ld\n",
            services, aspect, index, aspect_info, td, draw, target, wine_dbgstr_rect( (RECT *)bounds ),
@@ -172,7 +178,7 @@ HRESULT __thiscall fnTextSrv_TxDraw( ITextServices *iface, DWORD aspect, LONG in
 
     hr = update_client_rect( services, (RECT *)bounds );
     if (FAILED( hr )) return hr;
-    if (hr == S_OK) rewrap = TRUE;
+    if (hr == S_OK) rewrap = !restore || !equal_size( &old_rect, &services->editor->rcFormat );
 
     if (!dc && services->editor->in_place_active)
         dc = ITextHost_TxGetDC( services->editor->texthost );
@@ -188,6 +194,17 @@ HRESULT __thiscall fnTextSrv_TxDraw( ITextServices *iface, DWORD aspect, LONG in
         ITextHost_TxNotify( services->editor->texthost, EN_UPDATE, NULL );
 
     editor_draw( services->editor, dc, update );
+
+    /* An active control stays where it is, only this drawing uses the bounds */
+    if (restore)
+    {
+        services->editor->rcFormat = old_rect;
+        if (rewrap)
+        {
+            editor_mark_rewrap_all( services->editor );
+            wrap_marked_paras_dc( services->editor, dc, FALSE );
+        }
+    }
 
     if (!draw) ITextHost_TxReleaseDC( services->editor->texthost, dc );
     return S_OK;

@@ -927,6 +927,66 @@ static void test_TxDraw(void)
     ITextHost_Release(host);
 }
 
+static POINTL get_char_pos( ITextServices *txtserv )
+{
+    POINTL pt = {-1000, -1000};
+    LRESULT result;
+
+    ITextServices_TxSendMessage( txtserv, EM_POSFROMCHAR, (WPARAM)&pt, 0, &result );
+    return pt;
+}
+
+static void test_TxDraw_bounds(void)
+{
+    static const LONG views[] = {TXTVIEW_ACTIVE, TXTVIEW_INACTIVE};
+    static const RECT rects[] = {{0, 0, 200, 100}, {0, 0, 80, 40}, {30, 40, 230, 140}};
+    RECT client = {10, 20, 210, 120};
+    ITextHostTestImpl *host_impl;
+    ITextServices *txtserv;
+    ITextHost *host;
+    POINTL old, pt;
+    HRESULT hr;
+    HDC hdc;
+    int i, j;
+
+    if (!init_texthost( &txtserv, &host )) return;
+    host_impl = impl_from_ITextHost( host );
+    host_impl->window = CreateWindowExA( 0, "static", NULL, WS_POPUP | WS_VISIBLE, 0, 0, 400, 400, 0, 0, 0, NULL );
+    host_impl->client_rect = client;
+    host_impl->props = TXTBIT_MULTILINE | TXTBIT_RICHTEXT | TXTBIT_WORDWRAP;
+    ITextServices_OnTxPropertyBitsChange( txtserv, TXTBIT_CLIENTRECTCHANGE | TXTBIT_MULTILINE | TXTBIT_RICHTEXT | TXTBIT_WORDWRAP,
+                                          host_impl->props );
+    hr = ITextServices_TxSetText( txtserv, L"Wine" );
+    ok( hr == S_OK, "got %08lx\n", hr );
+    hdc = GetDC( host_impl->window );
+
+    hr = ITextServices_OnTxInPlaceActivate( txtserv, &client );
+    ok( hr == S_OK, "got %08lx\n", hr );
+    old = get_char_pos( txtserv );
+    ok( old.x == client.left && old.y == client.top, "got %ld,%ld\n", old.x, old.y );
+
+    /* the bounds don't move a control that is active in place */
+    for (i = 0; i < ARRAY_SIZE(views); i++)
+    {
+        for (j = 0; j < ARRAY_SIZE(rects); j++)
+        {
+            hr = ITextServices_TxDraw( txtserv, DVASPECT_CONTENT, 0, NULL, NULL, hdc, NULL, (RECTL *)&rects[j], NULL,
+                                       NULL, NULL, 0, views[i] );
+            ok( hr == S_OK, "got %08lx\n", hr );
+            pt = get_char_pos( txtserv );
+            ok( pt.x == old.x && pt.y == old.y, "view %ld rect %s: got %ld,%ld\n", views[i],
+                wine_dbgstr_rect( &rects[j] ), pt.x, pt.y );
+        }
+    }
+    hr = ITextServices_OnTxInPlaceDeactivate( txtserv );
+    ok( hr == S_OK, "got %08lx\n", hr );
+
+    ReleaseDC( host_impl->window, hdc );
+    ITextServices_Release( txtserv );
+    DestroyWindow( host_impl->window );
+    ITextHost_Release( host );
+}
+
 DEFINE_GUID(expected_iid_itextservices, 0x8d33f740, 0xcf58, 0x11ce, 0xa8, 0x9d, 0x00, 0xaa, 0x00, 0x6c, 0xad, 0xc5);
 DEFINE_GUID(expected_iid_itexthost, 0x13e670f4,0x1a5a,0x11cf,0xab,0xeb,0x00,0xaa,0x00,0xb6,0x5e,0xa1);
 DEFINE_GUID(expected_iid_itexthost2, 0x13e670f5,0x1a5a,0x11cf,0xab,0xeb,0x00,0xaa,0x00,0xb6,0x5e,0xa1);
@@ -1484,6 +1544,7 @@ START_TEST( txtsrv )
         test_TxSetText();
         test_TxGetNaturalSize();
         test_TxDraw();
+        test_TxDraw_bounds();
         test_QueryInterface();
         test_default_format();
         test_TxGetScroll();
