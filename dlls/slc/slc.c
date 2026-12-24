@@ -60,3 +60,64 @@ HRESULT WINAPI SLGetWindowsInformationDWORD(LPCWSTR lpszValueName, LPDWORD pdwVa
 
     return status ? E_FAIL : S_OK;
 }
+
+/***********************************************************************
+ *      SLRegisterWindowsEvent (SLC.@)
+ *
+ * FIXME: there is no licensing service that could signal the event.
+ */
+HRESULT WINAPI SLRegisterWindowsEvent( const WCHAR *event_id, HANDLE event )
+{
+    FIXME( "(%s, %p) stub\n", debugstr_w(event_id), event );
+
+    if (!event_id || !event) return E_INVALIDARG;
+    return E_NOTIMPL;
+}
+
+/***********************************************************************
+ *      SLUnregisterWindowsEvent (SLC.@)
+ */
+HRESULT WINAPI SLUnregisterWindowsEvent( const WCHAR *event_id, HANDLE event )
+{
+    FIXME( "(%s, %p) stub\n", debugstr_w(event_id), event );
+
+    if (!event_id || !event) return E_INVALIDARG;
+    return E_NOTIMPL;
+}
+
+/***********************************************************************
+ *      SLRegisterEvent (SLC.@)
+ *
+ * FIXME: there is no licensing service that could signal the event.
+ */
+HRESULT WINAPI SLRegisterEvent( HSLC handle, const WCHAR *event_id, const SLID *app, HANDLE event )
+{
+    FIXME( "(%p, %s, %s, %p) stub\n", handle, debugstr_w(event_id), wine_dbgstr_guid(app), event );
+
+    if (!event_id || !app || !event) return E_INVALIDARG;
+    return E_NOTIMPL;
+}
+
+/***********************************************************************
+ *      SLUnregisterEvent (SLC.@)
+ */
+HRESULT WINAPI SLUnregisterEvent( HSLC handle, const WCHAR *event_id, const SLID *app, HANDLE event )
+{
+    FIXME( "(%p, %s, %s, %p) stub\n", handle, debugstr_w(event_id), wine_dbgstr_guid(app), event );
+
+    if (!event_id || !event) return E_INVALIDARG;
+    return E_NOTIMPL;
+}
+
+/***********************************************************************
+ *      SLIsWindowsGenuineLocal (SLC.@)
+ *
+ * There is no licence to check, so no state is reported.
+ */
+HRESULT WINAPI SLIsWindowsGenuineLocal( DWORD *state )
+{
+    FIXME( "(%p) stub\n", state );
+
+    if (!state) return E_INVALIDARG;
+    return E_NOTIMPL;
+}

@@ -61,7 +61,84 @@ static void test_SLGetWindowsInformationDWORD(void)
 }
 
 
+static void test_SLRegisterWindowsEvent(void)
+{
+    static const WCHAR policy_changed[] = L"msft:rm/event/policychanged";
+    HRESULT (WINAPI *pSLRegisterWindowsEvent)( const WCHAR *, HANDLE );
+    HRESULT (WINAPI *pSLUnregisterWindowsEvent)( const WCHAR *, HANDLE );
+    HANDLE event;
+    HRESULT hr;
+
+    pSLRegisterWindowsEvent = (void *)GetProcAddress( LoadLibraryW( L"slc.dll" ), "SLRegisterWindowsEvent" );
+    pSLUnregisterWindowsEvent = (void *)GetProcAddress( GetModuleHandleW( L"slc.dll" ), "SLUnregisterWindowsEvent" );
+    if (!pSLRegisterWindowsEvent)
+    {
+        win_skip( "SLRegisterWindowsEvent is missing\n" );
+        return;
+    }
+
+    event = CreateEventW( NULL, FALSE, FALSE, NULL );
+    hr = pSLRegisterWindowsEvent( NULL, event );
+    ok( hr == E_INVALIDARG, "got %#lx\n", hr );
+    hr = pSLRegisterWindowsEvent( policy_changed, NULL );
+    ok( hr == E_INVALIDARG, "got %#lx\n", hr );
+    hr = pSLRegisterWindowsEvent( policy_changed, event );
+    todo_wine ok( hr == S_OK, "got %#lx\n", hr );
+    hr = pSLUnregisterWindowsEvent( policy_changed, event );
+    todo_wine ok( hr == S_OK, "got %#lx\n", hr );
+    CloseHandle( event );
+}
+
+static void test_SLRegisterEvent(void)
+{
+    static const WCHAR state_changed[] = L"msft:rm/event/licensingstatechanged";
+    static const GUID windows = {0x55c92734, 0xd682, 0x4d71, {0x98, 0x3e, 0xd6, 0xec, 0x3f, 0x16, 0x05, 0x9f}};
+    HRESULT (WINAPI *pSLRegisterEvent)( void *, const WCHAR *, const GUID *, HANDLE );
+    HRESULT (WINAPI *pSLUnregisterEvent)( void *, const WCHAR *, const GUID *, HANDLE );
+    HRESULT (WINAPI *pSLIsWindowsGenuineLocal)( DWORD * );
+    HMODULE module = GetModuleHandleW( L"slc.dll" );
+    HANDLE event;
+    DWORD state;
+    HRESULT hr;
+
+    pSLRegisterEvent = (void *)GetProcAddress( module, "SLRegisterEvent" );
+    pSLUnregisterEvent = (void *)GetProcAddress( module, "SLUnregisterEvent" );
+    pSLIsWindowsGenuineLocal = (void *)GetProcAddress( module, "SLIsWindowsGenuineLocal" );
+    if (!pSLRegisterEvent || !pSLIsWindowsGenuineLocal)
+    {
+        win_skip( "SLRegisterEvent is missing\n" );
+        return;
+    }
+
+    event = CreateEventW( NULL, FALSE, FALSE, NULL );
+    hr = pSLRegisterEvent( NULL, NULL, &windows, event );
+    ok( hr == E_INVALIDARG, "got %#lx\n", hr );
+    hr = pSLRegisterEvent( NULL, state_changed, NULL, event );
+    ok( hr == E_INVALIDARG, "got %#lx\n", hr );
+    hr = pSLRegisterEvent( NULL, state_changed, &windows, NULL );
+    ok( hr == E_INVALIDARG, "got %#lx\n", hr );
+    hr = pSLRegisterEvent( NULL, state_changed, &windows, event );
+    todo_wine ok( hr == S_OK, "got %#lx\n", hr );
+    hr = pSLUnregisterEvent( NULL, NULL, &windows, event );
+    ok( hr == E_INVALIDARG, "got %#lx\n", hr );
+    hr = pSLUnregisterEvent( NULL, state_changed, &windows, NULL );
+    ok( hr == E_INVALIDARG, "got %#lx\n", hr );
+    hr = pSLUnregisterEvent( NULL, state_changed, &windows, event );
+    todo_wine ok( hr == S_OK, "got %#lx\n", hr );
+    CloseHandle( event );
+
+    hr = pSLIsWindowsGenuineLocal( NULL );
+    ok( hr == E_INVALIDARG, "got %#lx\n", hr );
+    state = 0xdeadbeef;
+    hr = pSLIsWindowsGenuineLocal( &state );
+    todo_wine ok( hr == S_OK, "got %#lx\n", hr );
+    if (hr == S_OK) ok( state <= 3, "got %lu\n", state );
+    else ok( state == 0xdeadbeef, "got %lu\n", state );
+}
+
 START_TEST(slc)
 {
     test_SLGetWindowsInformationDWORD();
+    test_SLRegisterWindowsEvent();
+    test_SLRegisterEvent();
 }

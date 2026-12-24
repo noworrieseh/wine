@@ -30,12 +30,13 @@
 @ stub SLInstallLicense
 @ stub SLInstallProofOfPurchase
 @ stub SLInstallSAMLicense
+@ stdcall SLIsWindowsGenuineLocal(ptr)
 @ stdcall SLOpen(ptr) sppc.SLOpen
 @ stub SLReArmWindows
-@ stub SLRegisterEvent
-@ stub SLRegisterWindowsEvent
+@ stdcall SLRegisterEvent(ptr wstr ptr ptr)
+@ stdcall SLRegisterWindowsEvent(wstr ptr)
 @ stub SLUninstallLicense
 @ stub SLUninstallProofOfPurchase
 @ stub SLUninstallSAMLicense
-@ stub SLUnregisterEvent
-@ stub SLUnregisterWindowsEvent
+@ stdcall SLUnregisterEvent(ptr wstr ptr ptr)
+@ stdcall SLUnregisterWindowsEvent(wstr ptr)
