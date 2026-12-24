@@ -1201,6 +1201,8 @@ static BOOL format_compiled_property(PTHEME_FILE tf, const struct compiled_prope
     case TMT_SIZE:
     case TMT_POSITION:
     case TMT_RECT:
+    case TMT_HC_COLORLIST:
+    case TMT_HC_COLOR:
         break;
     default:
         return FALSE;
@@ -1461,6 +1463,64 @@ PTHEME_CLASS MSSTYLES_OpenThemeClass(LPCWSTR pszAppName, LPCWSTR pszClassList, U
         cls->dpi = dpi;
     }
     return cls;
+}
+
+/* With high contrast Windows 10 takes the frames of windows from a second theme file, aerolite.msstyles, which is
+ * next to the usual one. */
+PTHEME_CLASS MSSTYLES_OpenHighContrastClass(const WCHAR *name, UINT dpi)
+{
+    static SRWLOCK lock = SRWLOCK_INIT;
+    static PTHEME_FILE theme;
+    static BOOL opened;
+    WCHAR path[MAX_PATH], *file;
+    PTHEME_CLASS cls = NULL;
+
+    if (!MSSTYLES_IsCompiledTheme()) return NULL;
+
+    AcquireSRWLockExclusive(&lock);
+    if (!opened)
+    {
+        opened = TRUE;
+        wcscpy(path, tfActiveTheme->szThemeFile);
+        if ((file = wcsrchr(path, '\\')) && file - path + 1 + ARRAY_SIZE(L"aerolite.msstyles") <= ARRAY_SIZE(path))
+        {
+            wcscpy(file + 1, L"aerolite.msstyles");
+            if (SUCCEEDED(MSSTYLES_OpenThemeFile(path, NULL, NULL, &theme)) && theme->compiled)
+                MSSTYLES_ParseCompiledTheme(theme, FALSE);
+        }
+    }
+    if (theme && theme->compiled && (cls = MSSTYLES_FindClass(theme, NULL, name)))
+    {
+        cls->tf = theme;
+        InterlockedIncrement(&cls->tf->refcount);
+        InterlockedIncrement(&cls->refcount);
+        cls->dpi = dpi;
+    }
+    ReleaseSRWLockExclusive(&lock);
+    return cls;
+}
+
+BOOL MSSTYLES_GetHighContrastColor(PTHEME_CLASS tc, int part, int state, int type, int property, int index, COLORREF *color)
+{
+    static const BYTE colors[] =
+    {
+        COLOR_ACTIVECAPTION, COLOR_CAPTIONTEXT, COLOR_BTNFACE, COLOR_BTNTEXT, COLOR_DESKTOP, COLOR_GRAYTEXT, COLOR_HOTLIGHT,
+        COLOR_INACTIVECAPTION, COLOR_INACTIVECAPTIONTEXT, COLOR_HIGHLIGHT, COLOR_HIGHLIGHTTEXT, COLOR_WINDOW, COLOR_WINDOWTEXT,
+    };
+    PTHEME_PROPERTY prop = MSSTYLES_FindProperty(tc, part, state, type, property);
+    const WCHAR *pos, *end;
+    int value;
+
+    if (!prop) return FALSE;
+    pos = prop->lpValue;
+    end = pos + prop->dwValueLen;
+    do
+    {
+        if (!MSSTYLES_GetNextInteger(pos, end, &pos, &value)) return FALSE;
+    } while (index--);
+    if (value < 0 || value >= ARRAY_SIZE(colors)) return FALSE;
+    *color = GetSysColor(colors[value]);
+    return TRUE;
 }
 
 /***********************************************************************

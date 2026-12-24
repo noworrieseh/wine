@@ -29,6 +29,14 @@
 
 #define DEFAULT_TRANSPARENT_COLOR RGB(255, 0, 255)
 
+/* Types and properties of Windows 10 for high contrast. The names aren't documented. The values say which system
+ * color to use, see MSSTYLES_GetHighContrastColor. */
+#define TMT_HC_COLORLIST 240
+#define TMT_HC_COLOR     241
+#define TMT_HC_IMAGE     5103 /* for each picture two: the edge and the inside */
+#define TMT_HC_GLYPH     5105 /* for each picture one */
+#define TMT_HC_TEXT      5112
+
 typedef struct _THEME_PROPERTY {
     int iPrimitiveType;
     int iPropertyId;
@@ -100,6 +108,7 @@ void MSSTYLES_CloseThemeFile(PTHEME_FILE tf);
 HRESULT MSSTYLES_SetActiveTheme(PTHEME_FILE tf, BOOL setMetrics);
 BOOL MSSTYLES_IsCompiledTheme(void);
 PTHEME_CLASS MSSTYLES_OpenThemeClass(LPCWSTR pszAppName, LPCWSTR pszClassList, UINT dpi, BOOL dark);
+PTHEME_CLASS MSSTYLES_OpenHighContrastClass(const WCHAR *name, UINT dpi);
 HRESULT MSSTYLES_CloseThemeClass(PTHEME_CLASS tc);
 BOOL MSSTYLES_LookupProperty(LPCWSTR pszPropertyName, int *dwPrimitive, int *dwId);
 BOOL MSSTYLES_LookupEnum(LPCWSTR pszValueName, int dwEnum, int *dwValue);
@@ -112,6 +121,7 @@ PTHEME_PROPERTY MSSTYLES_FindProperty(PTHEME_CLASS tc, int iPartId, int iStateId
 PTHEME_PROPERTY MSSTYLES_FindMetric(int iPropertyPrimitive, int iPropertyId);
 HBITMAP MSSTYLES_LoadBitmap(PTHEME_CLASS tc, LPCWSTR lpFilename, BOOL* hasAlpha, BOOL *hasDefaultTransparentColour);
 HBITMAP MSSTYLES_LoadAtlas(PTHEME_CLASS tc);
+BOOL MSSTYLES_GetHighContrastColor(PTHEME_CLASS tc, int part, int state, int type, int property, int index, COLORREF *color);
 HRESULT MSSTYLES_GetPropertyStream(PTHEME_PROPERTY tp, HMODULE module, void **stream, DWORD *size);
 
 HRESULT MSSTYLES_GetPropertyBool(PTHEME_PROPERTY tp, BOOL *pfVal);

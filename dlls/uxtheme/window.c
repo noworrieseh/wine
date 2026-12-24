@@ -82,6 +82,7 @@ struct frame_colors
     COLORREF text;     /* title and buttons */
     COLORREF border;   /* line around the window */
     BOOL light_text;   /* white title and buttons */
+    BOOL high_contrast;
     /* for themes without pictures of the title bar buttons: */
     COLORREF pressed;  /* behind a button that is held down */
     COLORREF close;    /* the same for the close button */
@@ -142,58 +143,6 @@ static COLORREF get_accent_border_color(void)
 #undef MIX
 }
 
-/* The only place that knows the colors of frames and title bars. Returns FALSE for system colors.
- *
- * In Windows 10 the compositor draws the frame, and not in system colors. We do the same for themes that were
- * made for it. dwmapi sets the property for a dark window. The buttons are in the theme, see draw_atlas_button.
- *
- * The colors are measured on Windows 10. White, black and 0x2b2b2b don't change with any setting and are not
- * in the theme. The line around a window is translucent there; ours is the result on a medium gray. */
-static BOOL get_frame_colors(HWND hwnd, BOOL active, struct frame_colors *colors)
-{
-    static const COLORREF white = RGB(255, 255, 255), black = RGB(0, 0, 0), dark_inactive = RGB(43, 43, 43);
-    static const COLORREF line_light = RGB(69, 69, 69), line_dark = RGB(82, 82, 82), line_inactive = RGB(107, 107, 107);
-    static const COLORREF close = RGB(232, 17, 35);
-    BOOL dark = !!GetPropW(hwnd, L"__wine_dwm_dark_mode");
-
-    if ((dark || MSSTYLES_IsCompiledTheme()) && !GetIsImmersiveColorUsingHighContrast(0))
-    {
-        BOOL colored = is_title_colored();
-
-        colors->side = !dark ? white : active ? black : dark_inactive;
-        colors->back = colored ? get_title_color(active, colors->side) : colors->side;
-        /* text and buttons only depend on the brightness of the title bar */
-        colors->light_text = 2 * GetRValue(colors->back) + 5 * GetGValue(colors->back) + GetBValue(colors->back) <= 1024;
-        colors->text = blend_color(colors->light_text ? white : black, colors->back, active ? 100 : INACTIVE_PERCENT);
-        if (!active) colors->border = line_inactive;
-        else if (colored) colors->border = get_accent_border_color();
-        else colors->border = dark ? line_dark : line_light;
-        colors->pressed = colors->grayed = blend_color(colors->text, colors->back, 20);
-        colors->close = blend_color(close, colors->back, 60);
-        return TRUE;
-    }
-
-    colors->back = GetSysColor(active ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION);
-    colors->text = GetSysColor(active ? COLOR_CAPTIONTEXT : COLOR_INACTIVECAPTIONTEXT);
-    colors->border = GetSysColor(active ? COLOR_ACTIVEBORDER : COLOR_INACTIVEBORDER);
-    colors->pressed = RGB(GetRValue(colors->back) * 4 / 5, GetGValue(colors->back) * 4 / 5,
-                          GetBValue(colors->back) * 4 / 5);
-    colors->close = blend_color(close, white, 60);
-    colors->grayed = GetSysColor(COLOR_GRAYTEXT);
-    colors->side = colors->back;
-    colors->light_text = FALSE;
-    return FALSE;
-}
-
-/* the color of the title bar of a window, which is visible through some theme parts */
-COLORREF get_frame_color(HWND hwnd)
-{
-    struct frame_colors colors;
-
-    get_frame_colors(hwnd, NtUserIsFrameActive(hwnd), &colors);
-    return colors.back;
-}
-
 /* Parts of the class DWMWindow. Symbols have four sizes, for 96, 120, 144 and 192 dpi. All are pictures with the
  * states of a button from top to bottom: normal, hot, pushed, disabled. */
 enum dwm_window_part
@@ -208,6 +157,7 @@ enum dwm_window_part
     DWMWP_BUTTONRESTOREGLYPH96     = 27,
     DWMWP_SMALLBUTTONACTIVECLOSE   = 36,
     DWMWP_SMALLBUTTONCLOSEGLYPH96  = 38,
+    DWMWP_TOPFRAME                 = 46, /* states: active, inactive */
     DWMWP_BUTTONCLOSEGLYPH96DARK   = 64, /* for dark windows, that is, light symbols */
     DWMWP_BUTTONMAXGLYPH96DARK     = 72,
     DWMWP_BUTTONMINGLYPH96DARK     = 76,
@@ -216,6 +166,83 @@ enum dwm_window_part
     DWMWP_BUTTONACTIVECAPTIONDARK    = 88,
     DWMWP_BUTTONACTIVECAPTIONENDDARK = 90,
 };
+
+/* With high contrast the theme says which system colors to use */
+static BOOL get_high_contrast_colors(HWND hwnd, BOOL active, struct frame_colors *colors)
+{
+    int state = active ? 1 : 2, index = (state - 1) * 2;
+    HTHEME theme;
+    BOOL ret;
+
+    if (!(theme = MSSTYLES_OpenHighContrastClass(L"DWMWindow", GetDpiForWindow(hwnd)))) return FALSE;
+    memset(colors, 0, sizeof(*colors));
+    ret = MSSTYLES_GetHighContrastColor(theme, DWMWP_TOPFRAME, 0, TMT_HC_COLORLIST, TMT_HC_IMAGE, index, &colors->border) &&
+          MSSTYLES_GetHighContrastColor(theme, DWMWP_TOPFRAME, 0, TMT_HC_COLORLIST, TMT_HC_IMAGE, index + 1, &colors->back) &&
+          MSSTYLES_GetHighContrastColor(theme, DWMWP_TOPFRAME, state, TMT_HC_COLOR, TMT_HC_TEXT, 0, &colors->text);
+    colors->side = colors->back;
+    colors->text = blend_color(colors->text, colors->back, active ? 100 : INACTIVE_PERCENT);
+    colors->high_contrast = TRUE;
+    CloseThemeData(theme);
+    return ret;
+}
+
+/* The only place that knows the colors of frames and title bars. Returns FALSE for system colors.
+ *
+ * In Windows 10 the compositor draws the frame, and not in system colors. We do the same for themes that were
+ * made for it. dwmapi sets the property for a dark window. The buttons are in the theme, see draw_atlas_button.
+ *
+ * The colors are measured on Windows 10. White, black and 0x2b2b2b don't change with any setting and are not
+ * in the theme. The line around a window is translucent there; ours is the result on a medium gray. */
+static BOOL get_frame_colors(HWND hwnd, BOOL active, struct frame_colors *colors)
+{
+    static const COLORREF white = RGB(255, 255, 255), black = RGB(0, 0, 0), dark_inactive = RGB(43, 43, 43);
+    static const COLORREF line_light = RGB(69, 69, 69), line_dark = RGB(82, 82, 82), line_inactive = RGB(107, 107, 107);
+    static const COLORREF close = RGB(232, 17, 35);
+    BOOL dark = !!GetPropW(hwnd, L"__wine_dwm_dark_mode");
+
+    if (GetIsImmersiveColorUsingHighContrast(0))
+    {
+        if (get_high_contrast_colors(hwnd, active, colors)) return TRUE;
+    }
+    else if (dark || MSSTYLES_IsCompiledTheme())
+    {
+        BOOL colored = is_title_colored();
+
+        colors->side = !dark ? white : active ? black : dark_inactive;
+        colors->back = colored ? get_title_color(active, colors->side) : colors->side;
+        /* text and buttons only depend on the brightness of the title bar */
+        colors->light_text = 2 * GetRValue(colors->back) + 5 * GetGValue(colors->back) + GetBValue(colors->back) <= 1024;
+        colors->text = blend_color(colors->light_text ? white : black, colors->back, active ? 100 : INACTIVE_PERCENT);
+        if (!active) colors->border = line_inactive;
+        else if (colored) colors->border = get_accent_border_color();
+        else colors->border = dark ? line_dark : line_light;
+        colors->pressed = colors->grayed = blend_color(colors->text, colors->back, 20);
+        colors->close = blend_color(close, colors->back, 60);
+        colors->high_contrast = FALSE;
+        return TRUE;
+    }
+
+    colors->back = GetSysColor(active ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION);
+    colors->text = GetSysColor(active ? COLOR_CAPTIONTEXT : COLOR_INACTIVECAPTIONTEXT);
+    colors->border = GetSysColor(active ? COLOR_ACTIVEBORDER : COLOR_INACTIVEBORDER);
+    colors->pressed = RGB(GetRValue(colors->back) * 4 / 5, GetGValue(colors->back) * 4 / 5,
+                          GetBValue(colors->back) * 4 / 5);
+    colors->close = blend_color(close, white, 60);
+    colors->grayed = GetSysColor(COLOR_GRAYTEXT);
+    colors->side = colors->back;
+    colors->light_text = FALSE;
+    colors->high_contrast = FALSE;
+    return FALSE;
+}
+
+/* the color of the title bar of a window, which is visible through some theme parts */
+COLORREF get_frame_color(HWND hwnd)
+{
+    struct frame_colors colors;
+
+    get_frame_colors(hwnd, NtUserIsFrameActive(hwnd), &colors);
+    return colors.back;
+}
 
 /* the place of a picture for a state in the atlas */
 static BOOL get_atlas_rect(HTHEME theme, int part, int state, RECT *rect)
@@ -291,13 +318,137 @@ static void draw_atlas_part(HTHEME theme, HDC hdc, HDC atlas_dc, int part, int s
                               atlas_dc, src_x[x], src_y[y], src_x[x + 1] - src_x[x], src_y[y + 1] - src_y[y], blend);
 }
 
+/* the parts for the background and the symbol of a button */
+static BOOL get_button_parts(HWND hwnd, enum NONCLIENT_BUTTON_TYPE type, BOOL dark, BOOL active, int *part, int *glyph)
+{
+    DWORD style = GetWindowLongW(hwnd, GWL_STYLE);
+    int dpi = GetDpiForWindow(hwnd);
+
+    switch (type)
+    {
+    case WINDOW_CLOSE_BUTTON:
+        *part = style & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX) ? DWMWP_BUTTONACTIVECLOSE : DWMWP_BUTTONACTIVECLOSEALONE;
+        *glyph = dark ? DWMWP_BUTTONCLOSEGLYPH96DARK : DWMWP_BUTTONCLOSEGLYPH96;
+        break;
+    case WINDOW_SMALL_CLOSE_BUTTON:
+        *part = DWMWP_SMALLBUTTONACTIVECLOSE;
+        *glyph = dark ? DWMWP_SMALLBUTTONCLOSEGLYPH96DARK : DWMWP_SMALLBUTTONCLOSEGLYPH96;
+        break;
+    case WINDOW_MIN_BUTTON:
+        *part = dark ? DWMWP_BUTTONACTIVECAPTIONENDDARK : DWMWP_BUTTONACTIVECAPTIONEND;
+        *glyph = dark ? DWMWP_BUTTONMINGLYPH96DARK : DWMWP_BUTTONMINGLYPH96;
+        break;
+    case WINDOW_MAX_BUTTON:
+        *part = dark ? DWMWP_BUTTONACTIVECAPTIONDARK : DWMWP_BUTTONACTIVECAPTION;
+        *glyph = dark ? DWMWP_BUTTONMAXGLYPH96DARK : DWMWP_BUTTONMAXGLYPH96;
+        break;
+    case WINDOW_RESTORE_BUTTON:
+        /* the minimize button of a minimized window becomes this one, too */
+        *part = style & WS_MINIMIZE ? DWMWP_BUTTONACTIVECAPTIONEND : DWMWP_BUTTONACTIVECAPTION;
+        if (dark) *part += DWMWP_BUTTONACTIVECAPTIONDARK - DWMWP_BUTTONACTIVECAPTION;
+        *glyph = dark ? DWMWP_BUTTONRESTOREGLYPH96DARK : DWMWP_BUTTONRESTOREGLYPH96;
+        break;
+    default:
+        return FALSE;
+    }
+    if (!active) (*part)++; /* the inactive parts follow the active ones */
+    *glyph += dpi >= 192 ? 3 : dpi >= 144 ? 2 : dpi >= 120 ? 1 : 0;
+    return TRUE;
+}
+
+static void center_rect(const RECT *rect, const RECT *src, RECT *dst)
+{
+    dst->left = (rect->left + rect->right - (src->right - src->left)) / 2;
+    dst->top = (rect->top + rect->bottom - (src->bottom - src->top)) / 2;
+    dst->right = dst->left + src->right - src->left;
+    dst->bottom = dst->top + src->bottom - src->top;
+}
+
+/* The bitmap of an atlas can only be selected into one DC at a time */
+static SRWLOCK atlas_lock = SRWLOCK_INIT;
+
+/* draw the shape of a part in one color */
+static void draw_colored_glyph(HDC hdc, HBITMAP atlas, const RECT *src, const RECT *dst, COLORREF color, int percent)
+{
+    BLENDFUNCTION blend = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    BITMAPINFO info = {{sizeof(info.bmiHeader)}};
+    int x, y, width = src->right - src->left, height = src->bottom - src->top;
+    HGDIOBJ old_bitmap;
+    HBITMAP bitmap;
+    DWORD *bits;
+    DIBSECTION dib;
+    HDC mem_dc;
+
+    if (GetObjectW(atlas, sizeof(dib), &dib) != sizeof(dib) || dib.dsBm.bmBitsPixel != 32) return;
+    if (src->left < 0 || src->top < 0 || src->right > dib.dsBm.bmWidth || src->bottom > dib.dsBm.bmHeight) return;
+    if (!(mem_dc = CreateCompatibleDC(hdc))) return;
+    info.bmiHeader.biWidth = width;
+    info.bmiHeader.biHeight = -height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    if ((bitmap = CreateDIBSection(mem_dc, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0)))
+    {
+        for (y = 0; y < height; y++)
+        {
+            const DWORD *row = (const DWORD *)dib.dsBm.bmBits + (dib.dsBm.bmHeight - 1 - src->top - y) * dib.dsBm.bmWidth;
+            for (x = 0; x < width; x++)
+            {
+                /* Windows applies the opacity of the picture to the color, too. That shows in disabled symbols. */
+                DWORD opacity = row[src->left + x] >> 24, alpha = opacity * percent / 100, part = alpha * opacity / 255;
+                bits[y * width + x] = alpha << 24 | GetRValue(color) * part / 255 << 16 |
+                                      GetGValue(color) * part / 255 << 8 | GetBValue(color) * part / 255;
+            }
+        }
+        old_bitmap = SelectObject(mem_dc, bitmap);
+        GdiAlphaBlend(hdc, dst->left, dst->top, width, height, mem_dc, 0, 0, width, height, blend);
+        SelectObject(mem_dc, old_bitmap);
+        DeleteObject(bitmap);
+    }
+    DeleteDC(mem_dc);
+}
+
+/* With high contrast only the shape of the symbol comes from a picture, the rest are system colors. */
+static BOOL draw_high_contrast_button(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE type, const RECT *rect, int state,
+                                      BOOL active, const struct frame_colors *colors)
+{
+    int part, glyph, percent = active ? 100 : INACTIVE_PERCENT;
+    COLORREF edge, inside, symbol;
+    HTHEME theme;
+    HBITMAP atlas;
+    HBRUSH brush;
+    RECT src, dst;
+    BOOL ret;
+
+    if (!get_button_parts(hwnd, type, FALSE, active, &part, &glyph)) return FALSE;
+    if (!(theme = MSSTYLES_OpenHighContrastClass(L"DWMWindow", GetDpiForWindow(hwnd)))) return FALSE;
+
+    AcquireSRWLockExclusive(&atlas_lock);
+    ret = (atlas = MSSTYLES_LoadAtlas(theme)) && get_atlas_rect(theme, glyph, state, &src) &&
+          MSSTYLES_GetHighContrastColor(theme, part, 0, TMT_HC_COLORLIST, TMT_HC_IMAGE, (state - 1) * 2, &edge) &&
+          MSSTYLES_GetHighContrastColor(theme, part, 0, TMT_HC_COLORLIST, TMT_HC_IMAGE, (state - 1) * 2 + 1, &inside) &&
+          MSSTYLES_GetHighContrastColor(theme, glyph, 0, TMT_HC_COLORLIST, TMT_HC_GLYPH, state - 1, &symbol);
+    if (ret)
+    {
+        brush = CreateSolidBrush(blend_color(inside, colors->back, percent));
+        FillRect(hdc, rect, brush);
+        DeleteObject(brush);
+        brush = CreateSolidBrush(blend_color(edge, colors->back, percent));
+        FrameRect(hdc, rect, brush);
+        DeleteObject(brush);
+        center_rect(rect, &src, &dst);
+        draw_colored_glyph(hdc, atlas, &src, &dst, symbol, percent);
+    }
+    ReleaseSRWLockExclusive(&atlas_lock);
+    CloseThemeData(theme);
+    return ret;
+}
+
 /* Draw a title bar button with the pictures of the theme. rect is the visible part of the button. Returns FALSE
  * when the theme has none. */
 static BOOL draw_atlas_button(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE type, const RECT *rect, BOOL down,
                               BOOL grayed, BOOL active)
 {
-    static SRWLOCK lock = SRWLOCK_INIT; /* the bitmap can only be selected into one DC at a time */
-    int part, glyph, dpi = GetDpiForWindow(hwnd), state = grayed ? CBS_DISABLED : down ? CBS_PUSHED : CBS_NORMAL;
+    int part, glyph, state = grayed ? CBS_DISABLED : down ? CBS_PUSHED : CBS_NORMAL;
     BYTE opacity = active || down ? 255 : 255 * INACTIVE_PERCENT / 100;
     struct frame_colors colors;
     RECT src, edges, dst;
@@ -306,48 +457,17 @@ static BOOL draw_atlas_button(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE typ
     HTHEME theme;
     HBRUSH brush;
     HDC atlas_dc;
-    BOOL dark;
 
     if (!get_frame_colors(hwnd, active, &colors)) return FALSE;
-    dark = colors.light_text;
+    if (colors.high_contrast) return draw_high_contrast_button(hwnd, hdc, type, rect, state, active || down, &colors);
 
-    switch (type)
-    {
-    case WINDOW_CLOSE_BUTTON:
-        part = GetWindowLongW(hwnd, GWL_STYLE) & (WS_MINIMIZEBOX | WS_MAXIMIZEBOX) ? DWMWP_BUTTONACTIVECLOSE
-                                                                                   : DWMWP_BUTTONACTIVECLOSEALONE;
-        glyph = dark ? DWMWP_BUTTONCLOSEGLYPH96DARK : DWMWP_BUTTONCLOSEGLYPH96;
-        break;
-    case WINDOW_SMALL_CLOSE_BUTTON:
-        part = DWMWP_SMALLBUTTONACTIVECLOSE;
-        glyph = dark ? DWMWP_SMALLBUTTONCLOSEGLYPH96DARK : DWMWP_SMALLBUTTONCLOSEGLYPH96;
-        break;
-    case WINDOW_MIN_BUTTON:
-        part = dark ? DWMWP_BUTTONACTIVECAPTIONENDDARK : DWMWP_BUTTONACTIVECAPTIONEND;
-        glyph = dark ? DWMWP_BUTTONMINGLYPH96DARK : DWMWP_BUTTONMINGLYPH96;
-        break;
-    case WINDOW_MAX_BUTTON:
-        part = dark ? DWMWP_BUTTONACTIVECAPTIONDARK : DWMWP_BUTTONACTIVECAPTION;
-        glyph = dark ? DWMWP_BUTTONMAXGLYPH96DARK : DWMWP_BUTTONMAXGLYPH96;
-        break;
-    case WINDOW_RESTORE_BUTTON:
-        /* the minimize button of a minimized window becomes this one, too */
-        part = GetWindowLongW(hwnd, GWL_STYLE) & WS_MINIMIZE ? DWMWP_BUTTONACTIVECAPTIONEND : DWMWP_BUTTONACTIVECAPTION;
-        if (dark) part += DWMWP_BUTTONACTIVECAPTIONDARK - DWMWP_BUTTONACTIVECAPTION;
-        glyph = dark ? DWMWP_BUTTONRESTOREGLYPH96DARK : DWMWP_BUTTONRESTOREGLYPH96;
-        break;
-    default:
-        return FALSE;
-    }
-    if (!active) part++; /* the inactive parts follow the active ones */
-    glyph += dpi >= 192 ? 3 : dpi >= 144 ? 2 : dpi >= 120 ? 1 : 0;
-
-    if (!(theme = OpenThemeDataForDpi(NULL, L"DWMWindow", dpi))) return FALSE;
-    AcquireSRWLockExclusive(&lock);
+    if (!get_button_parts(hwnd, type, colors.light_text, active, &part, &glyph)) return FALSE;
+    if (!(theme = OpenThemeDataForDpi(NULL, L"DWMWindow", GetDpiForWindow(hwnd)))) return FALSE;
+    AcquireSRWLockExclusive(&atlas_lock);
     if (!(atlas = MSSTYLES_LoadAtlas(theme)) || !get_atlas_rect(theme, part, CBS_HOT, &src) ||
             !(atlas_dc = CreateCompatibleDC(hdc)))
     {
-        ReleaseSRWLockExclusive(&lock);
+        ReleaseSRWLockExclusive(&atlas_lock);
         CloseThemeData(theme);
         return FALSE;
     }
@@ -363,16 +483,13 @@ static BOOL draw_atlas_button(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE typ
 
     if (get_atlas_rect(theme, glyph, state, &src))
     {
-        dst.left = (rect->left + rect->right - (src.right - src.left)) / 2;
-        dst.top = (rect->top + rect->bottom - (src.bottom - src.top)) / 2;
-        dst.right = dst.left + src.right - src.left;
-        dst.bottom = dst.top + src.bottom - src.top;
+        center_rect(rect, &src, &dst);
         draw_atlas_part(theme, hdc, atlas_dc, glyph, state, &dst, opacity);
     }
 
     SelectObject(atlas_dc, old_bitmap);
     DeleteDC(atlas_dc);
-    ReleaseSRWLockExclusive(&lock);
+    ReleaseSRWLockExclusive(&atlas_lock);
     CloseThemeData(theme);
     return TRUE;
 }
