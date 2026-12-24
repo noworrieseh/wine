@@ -4884,6 +4884,7 @@ enum NONCLIENT_BUTTON_TYPE
     WINDOW_MIN_BUTTON,               /* Title bar min button */
     WINDOW_MAX_BUTTON,               /* Title bar max button */
     WINDOW_RESTORE_BUTTON,           /* Title bar restore button */
+    WINDOW_SMALL_CLOSE_BUTTON,       /* Title bar close button of a tool window */
 };
 
 /* The parts of a window frame, relative to the window. A part that the window doesn't have is empty. */
@@ -4906,7 +4907,7 @@ struct WINDOW_FRAME
 struct user_api_hook
 {
     LRESULT (WINAPI *pDefDlgProc)(HWND, UINT, WPARAM, LPARAM, BOOL);
-    void (WINAPI *pNonClientButtonDraw)(HWND, HDC, enum NONCLIENT_BUTTON_TYPE, RECT, BOOL, BOOL, BOOL);
+    BOOL (WINAPI *pNonClientButtonDraw)(HWND, HDC, enum NONCLIENT_BUTTON_TYPE, RECT, BOOL, BOOL, BOOL);
     void (WINAPI *pScrollBarDraw)(HWND, HDC, INT, enum SCROLL_HITTEST,
                                   const struct SCROLL_TRACKING_INFO *, BOOL, BOOL, RECT *, UINT,
                                   INT, INT, INT, BOOL);

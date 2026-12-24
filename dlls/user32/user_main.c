@@ -52,9 +52,9 @@ static NTSTATUS WINAPI User32DrawMenuBarBackground( void *args, ULONG size )
 static NTSTATUS WINAPI User32DrawNonClientButton( void *args, ULONG size )
 {
     const struct draw_non_client_button_params *params = args;
-    user_api->pNonClientButtonDraw( params->hwnd, params->hdc, params->type, params->rect,
-                                    params->down, params->grayed, params->active );
-    return STATUS_SUCCESS;
+    BOOL ret = user_api->pNonClientButtonDraw( params->hwnd, params->hdc, params->type, params->rect,
+                                               params->down, params->grayed, params->active );
+    return NtCallbackReturn( &ret, sizeof(ret), STATUS_SUCCESS );
 }
 
 static NTSTATUS WINAPI User32DrawScrollBar( void *args, ULONG size )

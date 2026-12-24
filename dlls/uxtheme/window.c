@@ -78,10 +78,22 @@ struct frame_colors
     COLORREF text;     /* title and buttons */
     COLORREF border;   /* line around the window */
     COLORREF pressed;  /* behind a button that is held down */
+    COLORREF close;    /* the same for the close button */
+    COLORREF grayed;   /* a disabled button */
 };
 
-/* The line around the active window: the user's color, mixed with a light gray. */
-static COLORREF get_active_border_color(void)
+/* The user can choose the accent color for title bars and borders. We only use it for borders. */
+static BOOL is_border_colored(void)
+{
+    DWORD value = 0, size = sizeof(value);
+
+    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"ColorPrevalence", RRF_RT_REG_DWORD, NULL,
+                 &value, &size);
+    return value == 1;
+}
+
+/* The user's color, mixed with a light gray. */
+static COLORREF get_accent_border_color(void)
 {
     static const WCHAR key[] = L"Software\\Microsoft\\Windows\\DWM";
     DWORD color = 0x0078d7, balance = 89, size = sizeof(DWORD);
@@ -99,25 +111,32 @@ static COLORREF get_active_border_color(void)
  * whole frame has the same color.
  *
  * In Windows 10 the compositor draws the frame, in colors that are neither in the theme nor in the system
- * colors. We do the same for themes that were made for it. dwmapi sets the property for a dark window. */
+ * colors. We do the same for themes that were made for it. dwmapi sets the property for a dark window.
+ *
+ * The colors were measured on Windows 10. The line around a window is translucent there: 25 (dark: 38) plus a
+ * third of what is behind it. Ours is the result on a medium gray. */
 static BOOL get_frame_colors(HWND hwnd, BOOL active, struct frame_colors *colors)
 {
     if (!GetIsImmersiveColorUsingHighContrast(0))
     {
         if (GetPropW(hwnd, L"__wine_dwm_dark_mode"))
         {
-            colors->back = colors->border = active ? RGB(0, 0, 0) : RGB(43, 43, 43);
-            colors->text = active ? RGB(255, 255, 255) : RGB(170, 170, 170);
-            colors->pressed = RGB(77, 77, 77);
+            colors->back = active ? RGB(0, 0, 0) : RGB(43, 43, 43);
+            colors->text = active ? RGB(255, 255, 255) : RGB(127, 127, 127);
+            colors->border = !active ? RGB(107, 107, 107) : is_border_colored() ? get_accent_border_color() : RGB(82, 82, 82);
+            colors->pressed = RGB(51, 51, 51);
+            colors->close = RGB(139, 10, 20);
+            colors->grayed = RGB(50, 50, 50);
             return TRUE;
         }
         if (MSSTYLES_IsCompiledTheme())
         {
             colors->back = RGB(255, 255, 255);
             colors->text = active ? RGB(0, 0, 0) : RGB(153, 153, 153);
-            /* Windows draws the gray one, RGB(85, 85, 85), half transparent */
-            colors->border = active ? get_active_border_color() : RGB(170, 170, 170);
+            colors->border = !active ? RGB(107, 107, 107) : is_border_colored() ? get_accent_border_color() : RGB(69, 69, 69);
             colors->pressed = RGB(204, 204, 204);
+            colors->close = RGB(241, 112, 122);
+            colors->grayed = RGB(204, 204, 204);
             return TRUE;
         }
     }
@@ -127,6 +146,8 @@ static BOOL get_frame_colors(HWND hwnd, BOOL active, struct frame_colors *colors
     colors->border = GetSysColor(active ? COLOR_ACTIVEBORDER : COLOR_INACTIVEBORDER);
     colors->pressed = RGB(GetRValue(colors->back) * 4 / 5, GetGValue(colors->back) * 4 / 5,
                           GetBValue(colors->back) * 4 / 5);
+    colors->close = RGB(241, 112, 122);
+    colors->grayed = GetSysColor(COLOR_GRAYTEXT);
     return FALSE;
 }
 
@@ -151,14 +172,14 @@ static void draw_title_button(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE typ
 
     get_frame_colors(hwnd, active, &colors);
     back_color = colors.back;
-    color = grayed ? GetSysColor(COLOR_GRAYTEXT) : colors.text;
+    color = grayed ? colors.grayed : colors.text;
 
     if (down)
     {
         if (type == WINDOW_CLOSE_BUTTON)
         {
-            back_color = RGB(0xf1, 0x70, 0x7a);
-            color = RGB(0, 0, 0);
+            back_color = colors.close;
+            color = RGB(255, 255, 255);
         }
         else back_color = colors.pressed;
     }
@@ -206,17 +227,59 @@ static void draw_title_button(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE typ
     DeleteObject(SelectObject(hdc, old_pen));
 }
 
-void WINAPI UXTHEME_NonClientButtonDraw(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE type,
+/* The close button of a tool window: a colored square of 19 pixels with a small cross. The rectangle is the
+ * space for the cross, 11 pixels. */
+static void draw_small_close_button(HWND hwnd, HDC hdc, const RECT *rect, BOOL down, BOOL grayed, BOOL active)
+{
+    static const BYTE cross[5] = {0x1b, 0x0e, 0x04, 0x0e, 0x1b};
+    BOOL dark = !!GetPropW(hwnd, L"__wine_dwm_dark_mode");
+    int width = rect->right - rect->left, unit = max(1, width / 11), edge = MulDiv(width, 4, 11), i, j;
+    COLORREF color = RGB(255, 255, 255), back = RGB(199, 80, 80);
+    RECT square = *rect, dot;
+    HBRUSH brush;
+
+    if (down) back = RGB(153, 61, 61);
+    else if (!active)
+    {
+        back = dark ? RGB(39, 39, 39) : RGB(229, 229, 229);
+        color = dark ? RGB(125, 125, 125) : RGB(239, 239, 239);
+    }
+    else if (grayed) color = RGB(227, 168, 168);
+
+    InflateRect(&square, edge, edge);
+    brush = CreateSolidBrush(back);
+    FillRect(hdc, &square, brush);
+    DeleteObject(brush);
+
+    brush = CreateSolidBrush(color);
+    for (i = 0; i < 5; i++)
+        for (j = 0; j < 5; j++)
+        {
+            if (!(cross[i] & (1 << j))) continue;
+            dot.left = (rect->left + rect->right - 5 * unit) / 2 + j * unit;
+            dot.top = (rect->top + rect->bottom - 5 * unit) / 2 + i * unit;
+            dot.right = dot.left + unit;
+            dot.bottom = dot.top + unit;
+            FillRect(hdc, &dot, brush);
+        }
+    DeleteObject(brush);
+}
+
+/* returns FALSE for a button that win32u has to draw */
+BOOL WINAPI UXTHEME_NonClientButtonDraw(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE type,
                                         RECT rect, BOOL down, BOOL grayed, BOOL active)
 {
     HTHEME theme;
 
-    theme = OpenThemeDataForDpi(NULL, L"Window", GetDpiForWindow(hwnd));
-    if (!theme)
+    if (type == WINDOW_SMALL_CLOSE_BUTTON)
     {
-        user_api.pNonClientButtonDraw(hwnd, hdc, type, rect, down, grayed, active);
-        return;
+        if (!MSSTYLES_IsCompiledTheme() || GetIsImmersiveColorUsingHighContrast(0)) return FALSE;
+        draw_small_close_button(hwnd, hdc, &rect, down, grayed, active);
+        return TRUE;
     }
+
+    theme = OpenThemeDataForDpi(NULL, L"Window", GetDpiForWindow(hwnd));
+    if (!theme) return user_api.pNonClientButtonDraw(hwnd, hdc, type, rect, down, grayed, active);
 
     switch (type)
     {
@@ -233,9 +296,12 @@ void WINAPI UXTHEME_NonClientButtonDraw(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTO
     case WINDOW_RESTORE_BUTTON:
         draw_title_button(hwnd, hdc, type, &rect, down, grayed, active);
         break;
+    default:
+        break;
     }
 
     CloseThemeData(theme);
+    return TRUE;
 }
 
 static HFONT create_caption_font(UINT dpi, BOOL small)
@@ -291,7 +357,7 @@ static void draw_title_bar(HWND hwnd, HDC hdc, const struct WINDOW_FRAME *frame,
     if (icon) DrawIconEx(hdc, frame->icon.left, frame->icon.top, icon, frame->icon.right - frame->icon.left,
                          frame->icon.bottom - frame->icon.top, 0, NULL, DI_NORMAL);
 
-    /* win32u draws the small button of a tool window */
+    /* win32u asks for the small button of a tool window */
     if (!(frame->ex_style & WS_EX_TOOLWINDOW))
     {
         draw_window_button(hwnd, hdc, frame, HTMINBUTTON, FALSE);
@@ -353,9 +419,9 @@ BOOL WINAPI UXTHEME_WindowFrameDraw(HWND hwnd, HDC hdc, HICON icon, const struct
     if (!(theme = OpenThemeDataForDpi(NULL, L"Window", GetDpiForWindow(hwnd)))) return FALSE;
     CloseThemeData(theme);
 
-    /* A popup window with only a thin border keeps it in the system color, unless it is dark. */
+    /* A popup window with only a thin border keeps it in the system color, a dark one too. */
     if (get_frame_colors(hwnd, frame->active, &colors) &&
-        ((style & WS_CAPTION) == WS_CAPTION || (style & WS_THICKFRAME) || GetPropW(hwnd, L"__wine_dwm_dark_mode")))
+        ((style & WS_CAPTION) == WS_CAPTION || (style & WS_THICKFRAME)))
     {
         /* everything that isn't the client area */
         brush = CreateSolidBrush(colors.back);

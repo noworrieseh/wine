@@ -109,7 +109,7 @@ extern struct user_api_hook user_api;
 BOOL WINAPI GetIsImmersiveColorUsingHighContrast(int cache_mode);
 LRESULT WINAPI UXTHEME_DefDlgProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, BOOL unicode);
 LRESULT WINAPI UXTHEME_DefWindowProc(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam, BOOL unicode);
-void WINAPI UXTHEME_NonClientButtonDraw(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE type,
+BOOL WINAPI UXTHEME_NonClientButtonDraw(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE type,
                                         RECT rect, BOOL down, BOOL grayed, BOOL active);
 BOOL WINAPI UXTHEME_WindowFrameDraw(HWND hwnd, HDC hdc, HICON icon, const struct WINDOW_FRAME *frame);
 BOOL WINAPI UXTHEME_MenuBarDraw(HWND hwnd, HDC hdc, const RECT *rect, const RECT *clip, BOOL active);

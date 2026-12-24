@@ -146,7 +146,7 @@ static void user_draw_title_button( HDC hdc, enum NONCLIENT_BUTTON_TYPE type, RE
     DrawFrameControl( hdc, &rect, DFC_CAPTION, flags );
 }
 
-void WINAPI USER_NonClientButtonDraw( HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE type,
+BOOL WINAPI USER_NonClientButtonDraw( HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE type,
                                       RECT rect, BOOL down, BOOL grayed, BOOL active )
 {
     switch (type)
@@ -157,7 +157,7 @@ void WINAPI USER_NonClientButtonDraw( HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_
     case MENU_RESTORE_BUTTON:
     case MENU_HELP_BUTTON:
         user_draw_mdi_button( hdc, type, rect, down, grayed );
-        return;
+        return TRUE;
     case WINDOW_CLOSE_BUTTON:
     case WINDOW_MIN_BUTTON:
     case WINDOW_MAX_BUTTON:
@@ -168,7 +168,9 @@ void WINAPI USER_NonClientButtonDraw( HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_
         if (type == WINDOW_MIN_BUTTON) rect.left += 2;
         else rect.right -= 2;
         user_draw_title_button( hdc, type, rect, down, grayed );
-        return;
+        return TRUE;
+    default:
+        return FALSE;  /* win32u draws it */
     }
 }
 

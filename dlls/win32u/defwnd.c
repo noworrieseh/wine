@@ -1395,10 +1395,10 @@ BOOL is_frame_active( HWND hwnd )
     return !!(win_get_flags( hwnd ) & WIN_NCACTIVATED);
 }
 
-void draw_menu_button( HWND hwnd, HDC dc, RECT *r, enum NONCLIENT_BUTTON_TYPE type, BOOL down, BOOL grayed )
+BOOL draw_menu_button( HWND hwnd, HDC dc, RECT *r, enum NONCLIENT_BUTTON_TYPE type, BOOL down, BOOL grayed )
 {
     struct draw_non_client_button_params params;
-    void *ret_ptr;
+    BOOL *ret_ptr;
     ULONG ret_len;
 
     params.active = is_frame_active( hwnd );
@@ -1408,7 +1408,8 @@ void draw_menu_button( HWND hwnd, HDC dc, RECT *r, enum NONCLIENT_BUTTON_TYPE ty
     params.rect = *r;
     params.down = down;
     params.grayed = grayed;
-    KeUserModeCallback( NtUserDrawNonClientButton, &params, sizeof(params), &ret_ptr, &ret_len );
+    return !KeUserModeCallback( NtUserDrawNonClientButton, &params, sizeof(params), (void **)&ret_ptr, &ret_len ) &&
+           ret_len == sizeof(*ret_ptr) && *ret_ptr;
 }
 
 BOOL draw_frame_menu( HDC dc, RECT *r, UINT flags )
@@ -1535,6 +1536,7 @@ static void draw_close_button( HWND hwnd, HDC hdc, BOOL down, BOOL grayed )
         draw_menu_button( hwnd, hdc, &rect, WINDOW_CLOSE_BUTTON, down, grayed );
         return;
     }
+    if (draw_menu_button( hwnd, hdc, &rect, WINDOW_SMALL_CLOSE_BUTTON, down, grayed )) return;
 
     if (down) flags |= DFCS_PUSHED;
     if (grayed) flags |= DFCS_INACTIVE;
@@ -1767,7 +1769,7 @@ static BOOL draw_themed_frame( HWND hwnd, HDC hdc, const RECT *border, const REC
         ret_len != sizeof(*ret_ptr) || !*ret_ptr)
         return FALSE;
 
-    /* the small button of a tool window has no part in the theme code, we also draw it when it is pressed */
+    /* the theme code draws the small button of a tool window only for some themes */
     if ((ex_style & WS_EX_TOOLWINDOW) && !IsRectEmpty( &frame->close ))
         draw_close_button( hwnd, hdc, FALSE, is_close_disabled( hwnd ));
     return TRUE;

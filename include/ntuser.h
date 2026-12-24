@@ -591,7 +591,7 @@ struct draw_menu_bar_background_params
     BOOL active;
 };
 
-/* NtUserNonClientButton params */
+/* NtUserDrawNonClientButton params, returns a BOOL */
 struct draw_non_client_button_params
 {
     HWND hwnd;
