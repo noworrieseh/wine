@@ -552,8 +552,8 @@
 @ stdcall OpenThreadWaitChainSession(long ptr)
 @ stdcall -ret64 OpenTraceA(ptr)
 @ stdcall -ret64 -import OpenTraceW(ptr)
-# @ stub OperationEnd
-# @ stub OperationStart
+@ stdcall OperationEnd(ptr)
+@ stdcall OperationStart(ptr)
 @ stdcall PerfAddCounters(long ptr long)
 @ stdcall PerfCloseQueryHandle(long)
 @ stdcall -import PerfCreateInstance(long ptr wstr long)

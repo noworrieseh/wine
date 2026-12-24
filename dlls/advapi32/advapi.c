@@ -577,3 +577,39 @@ ULONG WINAPI PerfQueryCounterData( HANDLE query, PERF_DATA_HEADER *data, DWORD d
 
     return ERROR_SUCCESS;
 }
+
+static BOOL check_operation( ULONG version, ULONG flags, ULONG valid_flags )
+{
+    if (version != OPERATION_API_VERSION)
+    {
+        SetLastError( ERROR_REVISION_MISMATCH );
+        return FALSE;
+    }
+    if (flags & ~valid_flags)
+    {
+        SetLastError( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
+    return TRUE;
+}
+
+/******************************************************************************
+ * OperationStart [ADVAPI32.@]
+ *
+ * Tells the prefetcher that a program begins something for which it should
+ * remember the files that are read; Wine has no prefetcher.
+ */
+BOOL WINAPI OperationStart( OPERATION_START_PARAMETERS *params )
+{
+    TRACE( "%p\n", params );
+    return check_operation( params->Version, params->Flags, OPERATION_START_TRACE_CURRENT_THREAD );
+}
+
+/******************************************************************************
+ * OperationEnd [ADVAPI32.@]
+ */
+BOOL WINAPI OperationEnd( OPERATION_END_PARAMETERS *params )
+{
+    TRACE( "%p\n", params );
+    return check_operation( params->Version, params->Flags, OPERATION_END_DISCARD );
+}

@@ -424,10 +424,54 @@ static void test_perf_counters(void)
     ok(!ret, "got ret %lu.\n", ret);
 }
 
+static void test_operation_recorder(void)
+{
+    static const struct { ULONG version, flags; BOOL ret; DWORD error; } tests[] =
+    {
+        { 1, 0, TRUE, 0xdeadbeef },
+        { 1, 1, TRUE, 0xdeadbeef },
+        { 1, 2, FALSE, ERROR_INVALID_PARAMETER },
+        { 0, 0, FALSE, ERROR_REVISION_MISMATCH },
+        { 2, 0, FALSE, ERROR_REVISION_MISMATCH },
+    };
+    BOOL (WINAPI *pOperationStart)( OPERATION_START_PARAMETERS * );
+    BOOL (WINAPI *pOperationEnd)( OPERATION_END_PARAMETERS * );
+    OPERATION_START_PARAMETERS start = { 1, 77 };
+    OPERATION_END_PARAMETERS end = { 1, 77 };
+    unsigned int i;
+    BOOL ret;
+
+    pOperationStart = (void *)GetProcAddress( GetModuleHandleW( L"advapi32.dll" ), "OperationStart" );
+    pOperationEnd = (void *)GetProcAddress( GetModuleHandleW( L"advapi32.dll" ), "OperationEnd" );
+    if (!pOperationStart)
+    {
+        win_skip( "OperationStart is missing\n" );
+        return;
+    }
+
+    /* without OperationStart() */
+    SetLastError( 0xdeadbeef );
+    ret = pOperationEnd( &end );
+    ok( ret && GetLastError() == 0xdeadbeef, "got %d, error %lu\n", ret, GetLastError() );
+
+    for (i = 0; i < ARRAY_SIZE(tests); i++)
+    {
+        start.Version = end.Version = tests[i].version;
+        start.Flags = end.Flags = tests[i].flags;
+        SetLastError( 0xdeadbeef );
+        ret = pOperationStart( &start );
+        ok( ret == tests[i].ret && GetLastError() == tests[i].error, "%u: start got %d, error %lu\n", i, ret, GetLastError() );
+        SetLastError( 0xdeadbeef );
+        ret = pOperationEnd( &end );
+        ok( ret == tests[i].ret && GetLastError() == tests[i].error, "%u: end got %d, error %lu\n", i, ret, GetLastError() );
+    }
+}
+
 START_TEST(perf)
 {
     init_functions();
 
     test_provider_init();
     test_perf_counters();
+    test_operation_recorder();
 }
