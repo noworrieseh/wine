@@ -3164,6 +3164,29 @@ static void test_accent_colors(void)
         RegSetKeyValueW(HKEY_CURRENT_USER, key, L"AccentPalette", REG_BINARY, old_palette, sizeof(old_palette));
 }
 
+static void test_immersive_color_names(void)
+{
+    UINT (WINAPI *pGetImmersiveColorTypeFromName)(const WCHAR *);
+    DWORD (WINAPI *pGetImmersiveColorFromColorSetEx)(UINT, UINT, BOOL, UINT);
+    HMODULE uxtheme = GetModuleHandleW(L"uxtheme.dll");
+    DWORD color;
+    UINT type;
+
+    pGetImmersiveColorTypeFromName = (void *)GetProcAddress(uxtheme, MAKEINTRESOURCEA(96));
+    pGetImmersiveColorFromColorSetEx = (void *)GetProcAddress(uxtheme, MAKEINTRESOURCEA(95));
+    if (!pGetImmersiveColorTypeFromName || !pGetImmersiveColorFromColorSetEx)
+    {
+        win_skip("No immersive colors.\n");
+        return;
+    }
+    type = pGetImmersiveColorTypeFromName(L"ImmersiveLightBackground");
+    ok(type != ~0u, "Got no type.\n");
+    color = pGetImmersiveColorFromColorSetEx(0, type, TRUE, 0);
+    ok(color == 0xffffffff, "Got %#lx.\n", color);
+    type = pGetImmersiveColorTypeFromName(L"ImmersiveWineTest");
+    ok(type == ~0u, "Got %u.\n", type);
+}
+
 START_TEST(system)
 {
     ULONG_PTR ctx_cookie;
@@ -3207,4 +3230,5 @@ START_TEST(system)
     /* Test EnableTheming() in the end because it may disable theming */
     test_EnableTheming();
     test_accent_colors();
+    test_immersive_color_names();
 }

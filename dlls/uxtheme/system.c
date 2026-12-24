@@ -1476,6 +1476,7 @@ enum immersive_color_type
     IMCLR_ApplicationBackground           = 210,
     IMCLR_ApplicationBackgroundLightTheme = 211,
     IMCLR_ApplicationBackgroundDarkTheme  = 212,
+    IMCLR_LightBackground                 = 345,
     IMCLR_ControlTransparent              = 574,
 };
 
@@ -1581,6 +1582,7 @@ DWORD WINAPI GetImmersiveColorFromColorSetEx(UINT color_set, UINT color_type,
     case IMCLR_ApplicationBackground:
         return ShouldAppsUseDarkMode() ? 0xff000000 : 0xffffffff;
     case IMCLR_ApplicationBackgroundLightTheme:
+    case IMCLR_LightBackground: /* white with dark mode, too */
         return 0xffffffff;
     case IMCLR_ApplicationBackgroundDarkTheme:
         return 0xff000000;
@@ -1600,7 +1602,9 @@ DWORD WINAPI GetImmersiveColorFromColorSetEx(UINT color_set, UINT color_type,
  */
 UINT WINAPI GetImmersiveColorTypeFromName(const WCHAR *name)
 {
-    FIXME("%s: stub\n", debugstr_w(name));
+    TRACE("%s\n", debugstr_w(name));
+    if (!wcscmp(name, L"ImmersiveLightBackground")) return IMCLR_LightBackground;
+    FIXME("unknown color type %s\n", debugstr_w(name));
     return ~0u;
 }
 
