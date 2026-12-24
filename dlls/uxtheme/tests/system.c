@@ -2971,6 +2971,57 @@ static void test_DrawThemeEdge(void)
     DestroyWindow(hwnd);
 }
 
+static void test_state_without_image(void)
+{
+    BITMAPINFO info = {{sizeof(BITMAPINFOHEADER), 40, -20, 1, 32, BI_RGB}};
+    static const int size = 40 * 20 * sizeof(DWORD);
+    DWORD *bits, *normal, *pressed;
+    RECT rect = {0, 0, 40, 20};
+    HBITMAP bitmap, old_bitmap;
+    HTHEME theme;
+    HRESULT hr;
+    HDC hdc;
+
+    if (!(theme = OpenThemeData(NULL, L"Button")))
+    {
+        skip("No Button class in the theme.\n");
+        return;
+    }
+    hdc = CreateCompatibleDC(NULL);
+    bitmap = CreateDIBSection(hdc, &info, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+    ok(!!bitmap, "CreateDIBSection failed.\n");
+    old_bitmap = SelectObject(hdc, bitmap);
+    normal = malloc(size);
+    pressed = malloc(size);
+
+    memset(bits, 0, size);
+    hr = DrawThemeBackground(theme, hdc, BP_PUSHBUTTON, PBS_NORMAL, &rect, NULL);
+    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+    GdiFlush();
+    memcpy(normal, bits, size);
+
+    memset(bits, 0, size);
+    hr = DrawThemeBackground(theme, hdc, BP_PUSHBUTTON, PBS_PRESSED, &rect, NULL);
+    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+    GdiFlush();
+    memcpy(pressed, bits, size);
+    ok(!!memcmp(normal, pressed, size), "Got the same image for different states.\n");
+
+    /* the first image, not the last one (Windows fails for states above 96) */
+    memset(bits, 0, size);
+    hr = DrawThemeBackground(theme, hdc, BP_PUSHBUTTON, 10, &rect, NULL);
+    ok(hr == S_OK, "Got unexpected hr %#lx.\n", hr);
+    GdiFlush();
+    ok(!memcmp(normal, bits, size), "Got a different image.\n");
+
+    free(pressed);
+    free(normal);
+    SelectObject(hdc, old_bitmap);
+    DeleteObject(bitmap);
+    DeleteDC(hdc);
+    CloseThemeData(theme);
+}
+
 static void test_GetThemeStream(void)
 {
     WCHAR file[MAX_PATH];
@@ -3244,6 +3295,7 @@ START_TEST(system)
     test_GetCurrentThemeName();
     test_GetThemePartSize();
     test_GetThemeStream();
+    test_state_without_image();
     test_CloseThemeData();
     test_buffered_paint();
     test_GetThemeIntList();

@@ -307,7 +307,8 @@ static HRESULT UXTHEME_LoadImage(HTHEME hTheme, int iPartId, int iStateId, const
     GetThemeEnumValue(hTheme, iPartId, iStateId, TMT_IMAGELAYOUT, &imagelayout);
     GetThemeInt(hTheme, iPartId, iStateId, TMT_IMAGECOUNT, &imagecount);
 
-    imagenum = max (min (imagecount, iStateId), 1) - 1;
+    /* a state without a picture of its own gets the first one */
+    imagenum = iStateId >= 1 && iStateId <= imagecount ? iStateId - 1 : 0;
     GetObjectW(*hBmp, sizeof(bmp), &bmp);
 
     if(imagecount < 1) imagecount = 1;
