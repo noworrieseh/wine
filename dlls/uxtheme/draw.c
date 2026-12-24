@@ -641,6 +641,19 @@ static HRESULT UXTHEME_DrawGlyph(HTHEME hTheme, HDC hdc, int iPartId,
     return S_OK;
 }
 
+/* The minimum size is the space around the content, but at least one pixel. */
+static void get_image_part_min_size(HTHEME theme, int part, int state, POINT *size)
+{
+    MARGINS margins;
+
+    size->x = size->y = 1;
+    if (FAILED(GetThemeMargins(theme, NULL, part, state, TMT_CONTENTMARGINS, NULL, &margins)) &&
+        FAILED(GetThemeMargins(theme, NULL, part, state, TMT_SIZINGMARGINS, NULL, &margins)))
+        return;
+    size->x = max(1, margins.cxLeftWidth + margins.cxRightWidth);
+    size->y = max(1, margins.cyTopHeight + margins.cyBottomHeight);
+}
+
 /***********************************************************************
  * get_image_part_size
  *
@@ -654,6 +667,12 @@ static HRESULT get_image_part_size(HTHEME hTheme, int iPartId, int iStateId, REC
     HBITMAP bmpSrc;
     RECT rcSrc;
     BOOL hasAlpha;
+
+    if (eSize == TS_MIN)
+    {
+        get_image_part_min_size(hTheme, iPartId, iStateId, psz);
+        return S_OK;
+    }
 
     hr = UXTHEME_LoadImage(hTheme, iPartId, iStateId, prc, FALSE, &bmpSrc, &rcSrc, &hasAlpha,
                            NULL, &imageDpi);
@@ -725,9 +744,7 @@ static HRESULT get_image_part_size(HTHEME hTheme, int iPartId, int iStateId, REC
 
             break;
         }
-        case TS_MIN:
-            /* FIXME: couldn't figure how native uxtheme computes min size */
-        case TS_TRUE:
+        default: /* TS_TRUE */
             psz->x = rcSrc.right - rcSrc.left;
             psz->y = rcSrc.bottom - rcSrc.top;
             break;
@@ -2204,20 +2221,11 @@ HRESULT WINAPI GetThemeStream(HTHEME hTheme, int iPartId, int iStateId, int iPro
 static HRESULT get_border_background_size (HTHEME hTheme, int iPartId,
                                            int iStateId, THEMESIZE eSize, POINT* psz)
 {
-    HRESULT hr = S_OK;
     int bordersize = 1;
 
-    if (SUCCEEDED (hr = GetThemeInt(hTheme, iPartId, iStateId, TMT_BORDERSIZE, 
-        &bordersize)))
-    {
-        psz->x = psz->y = 2*bordersize;
-        if (eSize != TS_MIN)
-        {
-            psz->x++;
-            psz->y++; 
-        }
-    }
-    return hr;
+    GetThemeInt(hTheme, iPartId, iStateId, TMT_BORDERSIZE, &bordersize);
+    psz->x = psz->y = eSize == TS_MIN ? max(1, 2 * bordersize) : 2 * bordersize + 1;
+    return S_OK;
 }
 
 /***********************************************************************

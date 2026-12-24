@@ -1158,6 +1158,61 @@ static void test_buffered_paint(void)
     DeleteDC(target);
 }
 
+static void test_GetThemePartSize_min(void)
+{
+    static const struct
+    {
+        const WCHAR *class;
+        int part;
+    }
+    tests[] =
+    {
+        {L"Button", BP_PUSHBUTTON}, {L"Button", BP_CHECKBOX}, {L"Button", BP_GROUPBOX}, {L"Combobox", CP_DROPDOWNBUTTON},
+        {L"Edit", EP_EDITTEXT}, {L"Header", HP_HEADERITEM}, {L"ScrollBar", SBP_THUMBBTNVERT}, {L"Tab", TABP_PANE},
+        {L"Tooltip", TTP_STANDARD}, {L"TreeView", TVP_GLYPH},
+    };
+    int bg_type, border, cx, cy;
+    MARGINS margins;
+    unsigned int i;
+    HTHEME theme;
+    HRESULT hr;
+    SIZE size;
+
+    for (i = 0; i < ARRAY_SIZE(tests); i++)
+    {
+        if (!(theme = OpenThemeData(NULL, tests[i].class)))
+        {
+            skip("No theme for %s.\n", debugstr_w(tests[i].class));
+            continue;
+        }
+        winetest_push_context("%s part %d", debugstr_w(tests[i].class), tests[i].part);
+
+        if (FAILED(GetThemeEnumValue(theme, tests[i].part, 1, TMT_BGTYPE, &bg_type))) bg_type = BT_BORDERFILL;
+        cx = cy = 0;
+        if (bg_type == BT_BORDERFILL)
+        {
+            border = 1;
+            GetThemeInt(theme, tests[i].part, 1, TMT_BORDERSIZE, &border);
+            cx = cy = 2 * border;
+        }
+        else if (bg_type == BT_IMAGEFILE &&
+                 (SUCCEEDED(GetThemeMargins(theme, NULL, tests[i].part, 1, TMT_CONTENTMARGINS, NULL, &margins)) ||
+                  SUCCEEDED(GetThemeMargins(theme, NULL, tests[i].part, 1, TMT_SIZINGMARGINS, NULL, &margins))))
+        {
+            cx = margins.cxLeftWidth + margins.cxRightWidth;
+            cy = margins.cyTopHeight + margins.cyBottomHeight;
+        }
+
+        hr = GetThemePartSize(theme, NULL, tests[i].part, 1, NULL, TS_MIN, &size);
+        ok(hr == S_OK, "GetThemePartSize failed, hr %#lx.\n", hr);
+        ok(size.cx == max(1, cx) && size.cy == max(1, cy), "Expected size %dx%d, got %ldx%ld.\n",
+           max(1, cx), max(1, cy), size.cx, size.cy);
+
+        winetest_pop_context();
+        CloseThemeData(theme);
+    }
+}
+
 static void test_GetThemePartSize(void)
 {
     static const DWORD enabled = 1;
@@ -3294,6 +3349,7 @@ START_TEST(system)
     test_OpenThemeFile();
     test_GetCurrentThemeName();
     test_GetThemePartSize();
+    test_GetThemePartSize_min();
     test_GetThemeStream();
     test_state_without_image();
     test_CloseThemeData();
