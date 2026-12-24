@@ -247,8 +247,8 @@ static BYTE * ICO_GetIconDirectory( LPBYTE peimage, LPicoICONDIR* lplpiID, ULONG
  *  failure:0;
  *  success: number of icons in file (nIcons = 0) or nr of icons retrieved
  */
-static UINT ICO_ExtractIconExW(
-	LPCWSTR lpszExeFileName,
+static UINT extract_icons_from_file(
+	LPCWSTR szExePath,
 	HICON * RetPtr,
 	INT nIconIndex,
 	UINT nIcons,
@@ -266,18 +266,9 @@ static UINT ICO_ExtractIconExW(
 	LPBYTE		peimage;
 	HANDLE		fmapping;
 	DWORD		fsizeh,fsizel;
-        WCHAR		szExePath[MAX_PATH];
-        DWORD		dwSearchReturn;
 	UINT		*ids = NULL;
 
-	TRACE("%s, %d, %d %p 0x%08x\n", debugstr_w(lpszExeFileName), nIconIndex, nIcons, pIconId, flags);
-
-        dwSearchReturn = SearchPathW(NULL, lpszExeFileName, NULL, ARRAY_SIZE(szExePath), szExePath, NULL);
-        if ((dwSearchReturn == 0) || (dwSearchReturn > ARRAY_SIZE(szExePath)))
-        {
-            WARN("File %s not found or path too long\n", debugstr_w(lpszExeFileName));
-            return -1;
-        }
+	TRACE("%s, %d, %d %p 0x%08x\n", debugstr_w(szExePath), nIconIndex, nIcons, pIconId, flags);
 
 	hFile = CreateFileW(szExePath, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, 0);
 	if (hFile == INVALID_HANDLE_VALUE) return ret;
@@ -542,6 +533,46 @@ end:
 	HeapFree(GetProcessHeap(), 0, ids);
 	UnmapViewOfFile(peimage);	/* success */
 	return ret;
+}
+
+/***********************************************************************
+ *	ICO_ExtractIconExW		[internal]
+ *
+ * Windows 10 keeps the resources of many system modules in a file
+ * SystemResources\<module>.mun next to the directory of the module. When
+ * it exists, the icons of the module itself are not used.
+ */
+static UINT ICO_ExtractIconExW( LPCWSTR lpszExeFileName, HICON *RetPtr, INT nIconIndex, UINT nIcons,
+                                UINT cxDesired, UINT cyDesired, UINT *pIconId, UINT flags )
+{
+    static const WCHAR dirW[] = L"\\SystemResources";
+    WCHAR path[MAX_PATH], full[MAX_PATH], mun[MAX_PATH + ARRAY_SIZE(dirW) + 4];
+    WCHAR *name, *dir;
+    DWORD len;
+
+    len = SearchPathW( NULL, lpszExeFileName, NULL, ARRAY_SIZE(path), path, NULL );
+    if (!len || len > ARRAY_SIZE(path))
+    {
+        WARN( "File %s not found or path too long\n", debugstr_w(lpszExeFileName) );
+        return -1;
+    }
+
+    len = GetFullPathNameW( path, ARRAY_SIZE(full), full, NULL );
+    if (len && len < ARRAY_SIZE(full) && (name = wcsrchr( full, '\\' )))
+    {
+        *name++ = 0;
+        if ((dir = wcsrchr( full, '\\' )))
+        {
+            *dir = 0;
+            swprintf( mun, ARRAY_SIZE(mun), L"%s%s\\%s.mun", full, dirW, name );
+            if (GetFileAttributesW( mun ) != INVALID_FILE_ATTRIBUTES)
+            {
+                TRACE( "trying %s\n", debugstr_w(mun) );
+                return extract_icons_from_file( mun, RetPtr, nIconIndex, nIcons, cxDesired, cyDesired, pIconId, flags );
+            }
+        }
+    }
+    return extract_icons_from_file( path, RetPtr, nIconIndex, nIcons, cxDesired, cyDesired, pIconId, flags );
 }
 
 /***********************************************************************

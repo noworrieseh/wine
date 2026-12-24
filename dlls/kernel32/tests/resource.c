@@ -815,6 +815,157 @@ static void test_mui(void)
     RemoveDirectoryW( L"en-US" );
 }
 
+static void create_mun_dll( const WCHAR *name, const char *data1, const char *data2, unsigned int icon )
+{
+    static const struct { BITMAPINFOHEADER hdr; DWORD bits[16 * 16]; DWORD mask[16]; } image =
+        { { sizeof(BITMAPINFOHEADER), 16, 32, 1, 32 } };
+#pragma pack(push,2)
+    struct { WORD reserved, type, count; BYTE width, height, colors, reserved2; WORD planes, bpp; DWORD size; WORD id; } group =
+        { 0, 1, 1, 16, 16, 0, 0, 1, 32, sizeof(image), 1 };
+#pragma pack(pop)
+    BYTE page[page_size] = {0};
+    IMAGE_SECTION_HEADER *section;
+    IMAGE_NT_HEADERS *nt;
+    HANDLE handle, update;
+    DWORD written;
+    BOOL r;
+
+    /* like create_test_dll(), but Windows has to be able to load it */
+    memcpy( page, &dll_image, sizeof(dll_image) );
+    nt = (IMAGE_NT_HEADERS *)(page + dll_image.dos.e_lfanew);
+    section = IMAGE_FIRST_SECTION( nt );
+    nt->OptionalHeader.SizeOfHeaders = page_size;
+    nt->OptionalHeader.SizeOfImage = 2 * page_size;
+    section->Misc.VirtualSize = page_size;
+    section->PointerToRawData = page_size;
+    handle = CreateFileW( name, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, 0 );
+    ok( handle != INVALID_HANDLE_VALUE, "%s: CreateFileW failed: %lu\n", debugstr_w(name), GetLastError() );
+    WriteFile( handle, page, sizeof(page), &written, NULL );
+    memset( page, 0, sizeof(page) );
+    WriteFile( handle, page, sizeof(page), &written, NULL );
+    CloseHandle( handle );
+
+    update = BeginUpdateResourceW( name, TRUE );
+    ok( update != NULL, "%s: BeginUpdateResourceW failed: %lu\n", debugstr_w(name), GetLastError() );
+    if (data1) UpdateResourceA( update, (char *)RT_RCDATA, MAKEINTRESOURCEA(1), 0, (void *)data1, strlen( data1 ) + 1 );
+    if (data2) UpdateResourceA( update, (char *)RT_RCDATA, MAKEINTRESOURCEA(2), 0, (void *)data2, strlen( data2 ) + 1 );
+    UpdateResourceA( update, (char *)RT_RCDATA, MAKEINTRESOURCEA(100), 0, (void *)"x", 2 );  /* never without resources */
+    for ( ; icon; icon /= 10)  /* each digit is an icon */
+    {
+        group.id = icon % 10;
+        UpdateResourceA( update, (char *)RT_ICON, MAKEINTRESOURCEA(group.id), 0, (void *)&image, sizeof(image) );
+        UpdateResourceA( update, (char *)RT_GROUP_ICON, MAKEINTRESOURCEA(group.id), 0, &group, sizeof(group) );
+    }
+    r = EndUpdateResourceW( update, FALSE );
+    ok( r, "%s: EndUpdateResourceW failed: %lu\n", debugstr_w(name), GetLastError() );
+}
+
+/* resources of <dir>\<module> can be in <dir>\..\SystemResources\<module>.mun */
+static void test_mun(void)
+{
+    static const struct
+    {
+        const WCHAR *name;
+        const char *own;       /* resource 1 of the module */
+        unsigned int icon;     /* icons of the module */
+        const WCHAR *mun;
+        const char *mun1, *mun2;
+        unsigned int mun_icon;
+        const char *res1, *res2;  /* expected */
+        unsigned int count, own_icon, mun_only_icon;
+    }
+    tests[] =
+    {
+        { L"mun1.dll", NULL, 0, L"SystemResources\\mun1.dll.mun", "mun1", "mun2", 59, "mun1", "mun2", 2, 0, 1 },
+        { L"mun2.dll", "own", 3, L"SystemResources\\mun2.dll.mun", "mun1", "mun2", 59, "own", "mun2", 2, 0, 1 },
+        { L"mun3.dll", "own", 3, L"SystemResources\\mun3.dll.mun", "mun1", "mun2", 0, "own", "mun2", 0, 0, 0 },
+        { L"mun4.dll", "own", 3, L"sub\\SystemResources\\mun4.dll.mun", "mun1", "mun2", 59, "own", NULL, 1, 1, 0 },
+        { L"mun5.dll", "own", 3, L"sub\\mun5.dll.mun", "mun1", "mun2", 59, "own", NULL, 1, 1, 0 },
+        { L"mun6.dll", "own", 3, L"SystemResources\\mun6.dll", "mun1", "mun2", 59, "own", NULL, 1, 1, 0 },
+        { L"mun7.dll", "own", 3, NULL, NULL, NULL, 0, "own", NULL, 1, 1, 0 },
+        /* the name of a system module with icons in a .mun file */
+        { L"shell32.dll", "own", 0, NULL, NULL, NULL, 0, "own", NULL, 0, 0, 0 },
+    };
+    WCHAR dir[MAX_PATH], path[MAX_PATH], mun[MAX_PATH];
+    unsigned int i, j, k, count;
+    BOOL supported = TRUE;
+    const char *expect;
+    HMODULE module;
+    HICON icon;
+    HRSRC res;
+
+    GetTempPathW( ARRAY_SIZE(dir), dir );
+    lstrcatW( dir, L"wine_mun\\" );
+    CreateDirectoryW( dir, NULL );
+    swprintf( path, ARRAY_SIZE(path), L"%ssub", dir );
+    CreateDirectoryW( path, NULL );
+    lstrcatW( path, L"\\SystemResources" );
+    CreateDirectoryW( path, NULL );
+    swprintf( path, ARRAY_SIZE(path), L"%sSystemResources", dir );
+    CreateDirectoryW( path, NULL );
+
+    for (i = 0; i < ARRAY_SIZE(tests) && supported; i++)
+    {
+        winetest_push_context( "%s", debugstr_w(tests[i].name) );
+        swprintf( path, ARRAY_SIZE(path), L"%ssub\\%s", dir, tests[i].name );
+        create_mun_dll( path, tests[i].own, NULL, tests[i].icon );
+        if (tests[i].mun)
+        {
+            swprintf( mun, ARRAY_SIZE(mun), L"%s%s", dir, tests[i].mun );
+            create_mun_dll( mun, tests[i].mun1, tests[i].mun2, tests[i].mun_icon );
+        }
+        for (k = 0; k < 2; k++)
+        {
+            winetest_push_context( "%s", k ? "image" : "data file" );
+            module = LoadLibraryExW( path, 0, k ? LOAD_LIBRARY_AS_IMAGE_RESOURCE : LOAD_LIBRARY_AS_DATAFILE );
+            ok( module != NULL, "LoadLibraryExW failed: %lu\n", GetLastError() );
+            for (j = 1; j <= 2 && supported; j++)
+            {
+                expect = j == 1 ? tests[i].res1 : tests[i].res2;
+                res = FindResourceW( module, MAKEINTRESOURCEW(j), (WCHAR *)RT_RCDATA );
+                if (!i && !res)
+                {
+                    win_skip( ".mun files are not supported\n" );
+                    supported = FALSE;
+                    break;
+                }
+                ok( !res == !expect, "resource %u: got %p\n", j, res );
+                if (!res || !expect) continue;
+                ok( SizeofResource( module, res ) == strlen( expect ) + 1, "resource %u: got size %lu\n", j,
+                    SizeofResource( module, res ));
+                ok( !strcmp( LockResource( LoadResource( module, res )), expect ), "resource %u: got %s\n", j,
+                    debugstr_a( LockResource( LoadResource( module, res ))));
+            }
+            FreeLibrary( module );
+            winetest_pop_context();
+        }
+        if (supported)
+        {
+            count = PrivateExtractIconsW( path, 0, 0, 0, NULL, NULL, 0, 0 );
+            ok( count == tests[i].count, "got %u icons\n", count );
+            icon = 0;
+            PrivateExtractIconsW( path, -3, 16, 16, &icon, NULL, 1, 0 );
+            ok( !icon == !tests[i].own_icon, "got icon 3 %p\n", icon );
+            if (icon) DestroyIcon( icon );
+            icon = 0;
+            PrivateExtractIconsW( path, -9, 16, 16, &icon, NULL, 1, 0 );
+            ok( !icon == !tests[i].mun_only_icon, "got icon 9 %p\n", icon );
+            if (icon) DestroyIcon( icon );
+        }
+        DeleteFileW( path );
+        if (tests[i].mun) DeleteFileW( mun );
+        winetest_pop_context();
+    }
+
+    swprintf( path, ARRAY_SIZE(path), L"%sSystemResources", dir );
+    RemoveDirectoryW( path );
+    swprintf( path, ARRAY_SIZE(path), L"%ssub\\SystemResources", dir );
+    RemoveDirectoryW( path );
+    swprintf( path, ARRAY_SIZE(path), L"%ssub", dir );
+    RemoveDirectoryW( path );
+    RemoveDirectoryW( dir );
+}
+
 START_TEST(resource)
 {
     DWORD i;
@@ -848,4 +999,5 @@ START_TEST(resource)
     }
     test_find_resource();
     test_mui();
+    test_mun();
 }

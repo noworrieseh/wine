@@ -34,6 +34,7 @@
 #include "winbase.h"
 #include "winnt.h"
 #include "winternl.h"
+#include "ddk/wdm.h"
 #include "ntdll_misc.h"
 #include "wine/asm.h"
 #include "wine/exception.h"
@@ -211,6 +212,8 @@ struct mui_file
     const void *module;  /* module base (without the data file bits) */
     HMODULE     handle;  /* the MUI file mapped as data, or 0 */
     SIZE_T      size;
+    HMODULE     mun;     /* the module's %windir%\SystemResources\<name>.mun, or 0 */
+    SIZE_T      mun_size;
     WCHAR      *name;    /* the module's NT file name, or NULL */
 };
 
@@ -304,6 +307,33 @@ static HMODULE open_mui_file( const UNICODE_STRING *name, SIZE_T *size )
     return handle;
 }
 
+/* Windows 10 moved the resources of many system modules (icons, DirectUI
+ * layouts, the property schema) into %windir%\SystemResources\<file name>.mun.
+ * The loader looks for a module's file next to the directory of the module,
+ * C:\windows\SystemResources is just the place for C:\windows\system32. */
+static HMODULE open_mun_file( const UNICODE_STRING *name, SIZE_T *size )
+{
+    static const WCHAR dirW[] = L"SystemResources\\";
+    unsigned int file, dir, len;
+    UNICODE_STRING str;
+    HMODULE handle;
+    WCHAR *path;
+
+    len = name->Length / sizeof(WCHAR);
+    for (file = len; file && name->Buffer[file - 1] != '\\'; file--);
+    if (!file || file == len) return 0;
+    for (dir = file - 1; dir && name->Buffer[dir - 1] != '\\'; dir--);
+    if (!dir) return 0;
+    if (!(path = RtlAllocateHeap( GetProcessHeap(), 0, (len + ARRAY_SIZE(dirW) + 5) * sizeof(WCHAR) )))
+        return 0;
+    swprintf( path, len + ARRAY_SIZE(dirW) + 5, L"%.*s%s%.*s.mun", dir, name->Buffer, dirW,
+              len - file, name->Buffer + file );
+    RtlInitUnicodeString( &str, path );
+    if ((handle = map_mui_file( &str, size ))) TRACE( "%s\n", debugstr_us( &str ));
+    RtlFreeHeap( GetProcessHeap(), 0, path );
+    return handle;
+}
+
 /* the module's NT file name */
 static BOOL get_module_file_name( HMODULE hmod, UNICODE_STRING *name, BYTE *buffer, SIZE_T len )
 {
@@ -320,8 +350,8 @@ static HMODULE find_mui_file( HMODULE hmod )
     const void *base = (const void *)((ULONG_PTR)hmod & ~3);
     BYTE buffer[sizeof(MEMORY_SECTION_NAME) + MAX_PATH * 2 * sizeof(WCHAR)];
     UNICODE_STRING name;
-    HMODULE handle = 0;
-    SIZE_T size = 0;
+    HMODULE handle = 0, mun = 0;
+    SIZE_T size = 0, mun_size = 0;
     unsigned int i;
 
     RtlEnterCriticalSection( &mui_section );
@@ -345,6 +375,7 @@ static HMODULE find_mui_file( HMODULE hmod )
     {
         if (name.Length && is_language_neutral( hmod ))
             handle = open_mui_file( &name, &size );
+        if (name.Length) mun = open_mun_file( &name, &mun_size );
         if (mui_count == mui_capacity)
         {
             unsigned int capacity = max( 16, mui_capacity * 2 );
@@ -361,6 +392,8 @@ static HMODULE find_mui_file( HMODULE hmod )
             mui_files[mui_count].module = base;
             mui_files[mui_count].handle = handle;
             mui_files[mui_count].size = size;
+            mui_files[mui_count].mun = mun;
+            mui_files[mui_count].mun_size = mun_size;
             mui_files[mui_count].name = NULL;
             if (name.Length && (mui_files[mui_count].name = RtlAllocateHeap( GetProcessHeap(), 0, name.Length + sizeof(WCHAR) )))
             {
@@ -370,6 +403,25 @@ static HMODULE find_mui_file( HMODULE hmod )
             mui_count++;
         }
     }
+    RtlLeaveCriticalSection( &mui_section );
+    return handle;
+}
+
+/* the .mun file of HMOD, or 0 */
+static HMODULE find_mun_file( HMODULE hmod )
+{
+    const void *base = (const void *)((ULONG_PTR)hmod & ~3);
+    HMODULE handle = 0;
+    unsigned int i;
+
+    find_mui_file( hmod );  /* creates the entry */
+    RtlEnterCriticalSection( &mui_section );
+    for (i = 0; i < mui_count; i++)
+        if (mui_files[i].module == base)
+        {
+            handle = mui_files[i].mun;
+            break;
+        }
     RtlLeaveCriticalSection( &mui_section );
     return handle;
 }
@@ -385,10 +437,17 @@ static HMODULE mui_file_of_entry( HMODULE hmod, const void *entry )
     for (i = 0; i < mui_count; i++)
     {
         const char *start = (const char *)((ULONG_PTR)mui_files[i].handle & ~3);
+        const char *mun = (const char *)((ULONG_PTR)mui_files[i].mun & ~3);
         if (mui_files[i].module == base && mui_files[i].handle &&
             (const char *)entry >= start && (const char *)entry < start + mui_files[i].size)
         {
             handle = mui_files[i].handle;
+            break;
+        }
+        if (mui_files[i].module == base && mui_files[i].mun &&
+            (const char *)entry >= mun && (const char *)entry < mun + mui_files[i].mun_size)
+        {
+            handle = mui_files[i].mun;
             break;
         }
     }
@@ -417,6 +476,13 @@ static NTSTATUS find_entry_mui( HMODULE hmod, const LDR_RESOURCE_INFO *info,
     {
         NTSTATUS mui_status = find_entry( mui, info, level, ret, want_dir );
         if (!mui_status) status = mui_status;
+    }
+    if ((status == STATUS_RESOURCE_TYPE_NOT_FOUND || status == STATUS_RESOURCE_NAME_NOT_FOUND ||
+         status == STATUS_RESOURCE_LANG_NOT_FOUND) && info->Type != 24 /* RT_MANIFEST */ &&
+        (mui = find_mun_file( hmod )))
+    {
+        NTSTATUS mun_status = find_entry( mui, info, level, ret, want_dir );
+        if (!mun_status) status = mun_status;
     }
     return status;
 }
