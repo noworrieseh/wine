@@ -460,6 +460,16 @@ static void test_PrivateExtractIcons(void) {
     ok(cIcons == 3, "Three icons requested got cIcons=%d\n", cIcons);
     for (i = 0; i < cIcons; i++) DestroyIcon(ahIcon[i]);
 
+    /* without identifiers */
+    memset(ahIcon, 0, sizeof(ahIcon));
+    cIcons = pPrivateExtractIconsA(szShell32Dll, 0, 16, 16, ahIcon, NULL, 8, 0);
+    ok(cIcons == 8, "Eight icons requested got cIcons=%d\n", cIcons);
+    for (i = 0; i < cIcons; i++) ok(DestroyIcon(ahIcon[i]), "%u: got invalid icon %p\n", i, ahIcon[i]);
+    memset(ahIcon, 0, sizeof(ahIcon));
+    cIcons = pPrivateExtractIconsA(szShell32Dll, 0, MAKELONG(16,32), MAKELONG(16,32), ahIcon, NULL, 8, 0);
+    ok(cIcons == 8, "Eight icons requested got cIcons=%d\n", cIcons);
+    for (i = 0; i < cIcons; i++) ok(DestroyIcon(ahIcon[i]), "%u: got invalid icon %p\n", i, ahIcon[i]);
+
     /* count must be a multiple of two when getting two sizes */
     cIcons = pPrivateExtractIconsA(szShell32Dll, 0, MAKELONG(16,32), MAKELONG(16,32),
                                    ahIcon, aIconId, 3, 0);

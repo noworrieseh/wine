@@ -268,6 +268,7 @@ static UINT ICO_ExtractIconExW(
 	DWORD		fsizeh,fsizel;
         WCHAR		szExePath[MAX_PATH];
         DWORD		dwSearchReturn;
+	UINT		*ids = NULL;
 
 	TRACE("%s, %d, %d %p 0x%08x\n", debugstr_w(lpszExeFileName), nIconIndex, nIcons, pIconId, flags);
 
@@ -307,8 +308,16 @@ static UINT ICO_ExtractIconExW(
 	if (pIconId) /* Invalidate first icon identifier */
 		*pIconId = 0xFFFFFFFF;
 
-	if (!pIconId) /* if no icon identifier array present use the icon handle array as intermediate storage */
-	  pIconId = (UINT*)RetPtr;
+	/* the icon handle array can't hold the identifiers, handles are larger on 64-bit */
+	if (!pIconId && RetPtr)
+	{
+	  if (!(ids = HeapAlloc(GetProcessHeap(), 0, (nIcons + 1) * sizeof(*ids))))
+	  {
+	    UnmapViewOfFile(peimage);
+	    return 0xFFFFFFFF;
+	  }
+	  pIconId = ids;
+	}
 
 	sig = USER32_GetResourceTable(peimage, fsizel, &pData);
 
@@ -530,6 +539,7 @@ static UINT ICO_ExtractIconExW(
 	}			/* if(sig == IMAGE_NT_SIGNATURE) */
 
 end:
+	HeapFree(GetProcessHeap(), 0, ids);
 	UnmapViewOfFile(peimage);	/* success */
 	return ret;
 }
