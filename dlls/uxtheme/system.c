@@ -187,7 +187,7 @@ static void UXTHEME_LoadTheme(void)
             lstrcpynW(szCurrentColor, pt->pszSelectedColor, ARRAY_SIZE(szCurrentColor));
             lstrcpynW(szCurrentSize, pt->pszSelectedSize, ARRAY_SIZE(szCurrentSize));
 
-            UXTHEME_SetActiveTheme(pt);
+            UXTHEME_SetActiveTheme(pt, TRUE);
             TRACE("Theme active: %s %s %s\n", debugstr_w(szCurrentTheme),
                 debugstr_w(szCurrentColor), debugstr_w(szCurrentSize));
             MSSTYLES_CloseThemeFile(pt);
@@ -419,9 +419,10 @@ static void UXTHEME_SaveSystemMetrics(struct system_metrics *metrics, BOOL send_
 /***********************************************************************
  *      UXTHEME_SetActiveTheme
  *
- * Change the current active theme
+ * Change the current active theme. With set_metrics also the system fonts, sizes
+ * and colors to those of the theme.
  */
-HRESULT UXTHEME_SetActiveTheme(PTHEME_FILE tf)
+HRESULT UXTHEME_SetActiveTheme(PTHEME_FILE tf, BOOL set_metrics)
 {
     BOOL ret, loaded_before = FALSE, same_theme = FALSE;
     struct system_metrics metrics;
@@ -458,7 +459,7 @@ HRESULT UXTHEME_SetActiveTheme(PTHEME_FILE tf)
         {
             if (ret) UXTHEME_SaveUnthemedSystemMetrics(&metrics);
         }
-        else if (UXTHEME_GetUnthemedSystemMetrics(&metrics))
+        else if (set_metrics && UXTHEME_GetUnthemedSystemMetrics(&metrics))
         {
             /* a theme doesn't have to set everything; don't keep the rest of the previous theme */
             metrics.system_colors[COLOR_BACKGROUND] = GetSysColor(COLOR_BACKGROUND);
@@ -497,10 +498,10 @@ HRESULT UXTHEME_SetActiveTheme(PTHEME_FILE tf)
     else
         TRACE("Failed to open theme registry key\n");
 
-    hr = MSSTYLES_SetActiveTheme(tf, TRUE);
+    hr = MSSTYLES_SetActiveTheme(tf, set_metrics);
     if (bThemeActive)
     {
-        if (UXTHEME_GetSystemMetrics(&metrics))
+        if (set_metrics && UXTHEME_GetSystemMetrics(&metrics))
             UXTHEME_SaveSystemMetrics(&metrics, FALSE);
     }
     else
@@ -975,7 +976,7 @@ HRESULT WINAPI ApplyTheme(HTHEMEFILE hThemeFile, char *unknown, HWND hWnd)
 {
     HRESULT hr;
     TRACE("(%p,%s,%p)\n", hThemeFile, unknown, hWnd);
-    hr = UXTHEME_SetActiveTheme(hThemeFile);
+    hr = UXTHEME_SetActiveTheme(hThemeFile, TRUE);
     UXTHEME_broadcast_msg (NULL, WM_THEMECHANGED);
     return hr;
 }
@@ -1018,7 +1019,8 @@ BOOL WINAPI ClassicAdjustWindowRectEx(RECT *rect, DWORD style, BOOL menu, DWORD 
 /**********************************************************************
  *      SetSystemVisualStyle                               (UXTHEME.65)
  *
- * Makes a theme file the active theme.
+ * Makes a theme file the active theme. The caller, themeui.dll, sets the system fonts,
+ * sizes and colors itself, as the user's .theme file can have others.
  */
 HRESULT WINAPI SetSystemVisualStyle(const WCHAR *file, const WCHAR *color, const WCHAR *size, DWORD flags)
 {
@@ -1040,18 +1042,138 @@ HRESULT WINAPI SetSystemVisualStyle(const WCHAR *file, const WCHAR *color, const
     hr = OpenThemeFile(path, color && *color ? color : NULL, size && *size ? size : NULL, &theme, 0);
     if (hr == E_PROP_ID_UNSUPPORTED) hr = OpenThemeFile(path, NULL, NULL, &theme, 0);
     if (FAILED(hr)) return hr;
-    hr = ApplyTheme(theme, NULL, NULL);
+    hr = UXTHEME_SetActiveTheme(theme, FALSE);
+    UXTHEME_broadcast_msg(NULL, WM_THEMECHANGED);
     CloseThemeFile(theme);
     return hr;
 }
 
+/* one property for the callback of EnumThemeProperties */
+struct theme_property_info
+{
+    const WCHAR *class_name;
+    int part;
+    int state;
+    int property;
+    const WCHAR *property_name;
+    int type;
+    const WCHAR *type_name;
+    void *data;
+    int size;
+};
+
+typedef BOOL (WINAPI *enum_theme_properties_callback)(HINSTANCE theme, struct theme_property_info *info, void *param);
+
+struct enum_theme_properties_params
+{
+    UINT size;                     /* themeui.dll leaves it 0 */
+    const WCHAR *file;
+    const WCHAR *color;
+    const WCHAR *size_name;
+    const WCHAR **classes;         /* the filters: only these classes, properties and types */
+    UINT class_count;
+    const int *properties;
+    UINT property_count;
+    const int *types;
+    UINT type_count;
+    void *param;
+    enum_theme_properties_callback callback;
+};
+
+static BOOL is_in_filter(const int *filter, UINT count, int value)
+{
+    UINT i;
+
+    if (!filter || !count) return TRUE;
+    for (i = 0; i < count; i++) if (filter[i] == value) return TRUE;
+    return FALSE;
+}
+
+static BOOL send_metric(PTHEME_FILE theme, PTHEME_PROPERTY prop, void *param)
+{
+    const struct enum_theme_properties_params *params = param;
+    struct theme_property_info info = {L"sysmetrics"};
+    WCHAR string[MAX_PATH];
+    LOGFONTW font;
+    COLORREF color;
+    HRESULT hr;
+    int number;
+    HDC hdc;
+
+    if (!is_in_filter(params->properties, params->property_count, prop->iPropertyId)) return TRUE;
+    if (!is_in_filter(params->types, params->type_count, prop->iPrimitiveType)) return TRUE;
+
+    info.property = prop->iPropertyId;
+    info.type = prop->iPrimitiveType;
+    info.property_name = info.type_name = L"";
+    switch (prop->iPrimitiveType)
+    {
+    case TMT_FONT:
+        hdc = CreateCompatibleDC(NULL);
+        hr = MSSTYLES_GetPropertyFont(prop, hdc, &font);
+        DeleteDC(hdc);
+        info.data = &font;
+        info.size = sizeof(font);
+        break;
+    case TMT_COLOR:
+        hr = MSSTYLES_GetPropertyColor(prop, &color);
+        info.data = &color;
+        info.size = sizeof(color);
+        break;
+    case TMT_BOOL:
+        hr = MSSTYLES_GetPropertyBool(prop, &number);
+        info.data = &number;
+        info.size = sizeof(number);
+        break;
+    case TMT_INT:
+    case TMT_SIZE:
+        hr = MSSTYLES_GetPropertyInt(prop, &number);
+        info.data = &number;
+        info.size = sizeof(number);
+        break;
+    case TMT_STRING:
+        hr = MSSTYLES_GetPropertyString(prop, string, ARRAY_SIZE(string));
+        info.data = string;
+        info.size = (wcslen(string) + 1) * sizeof(WCHAR);
+        break;
+    default:
+        FIXME("type %d of property %d is not supported\n", prop->iPrimitiveType, prop->iPropertyId);
+        return TRUE;
+    }
+    if (FAILED(hr))
+    {
+        WARN("property %d has no value, hr %#lx\n", prop->iPropertyId, hr);
+        return TRUE;
+    }
+    return params->callback(theme->hTheme, &info, params->param);
+}
+
 /**********************************************************************
  *      EnumThemeProperties                                (UXTHEME.69)
+ *
+ * Reads properties from a theme file, which needn't be the active one. Only the
+ * system metrics, which themeui.dll asks for when the user chooses a theme.
  */
-HRESULT WINAPI EnumThemeProperties(void *params)
+HRESULT WINAPI EnumThemeProperties(const struct enum_theme_properties_params *params)
 {
-    FIXME("%p: stub\n", params);
-    return E_NOTIMPL;
+    HTHEMEFILE theme;
+    HRESULT hr;
+
+    TRACE("%p\n", params);
+
+    if (!params || !params->file || !params->callback) return E_INVALIDARG;
+    TRACE("%s %s %s, %u classes, %u properties, %u types\n", debugstr_w(params->file), debugstr_w(params->color),
+          debugstr_w(params->size_name), params->class_count, params->property_count, params->type_count);
+    if (params->class_count != 1 || !params->classes || lstrcmpiW(params->classes[0], L"sysmetrics"))
+    {
+        FIXME("only for the class sysmetrics\n");
+        return E_NOTIMPL;
+    }
+
+    if (FAILED(hr = OpenThemeFile(params->file, params->color, params->size_name, &theme, 0))) return hr;
+    hr = MSSTYLES_EnumMetrics(theme, send_metric, (void *)params);
+    CloseThemeFile(theme);
+    return hr;
 }
 
 /**********************************************************************

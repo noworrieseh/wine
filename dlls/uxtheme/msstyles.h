@@ -118,6 +118,7 @@ UINT MSSTYLES_GetThemeDPI(PTHEME_CLASS tc);
 PTHEME_PARTSTATE MSSTYLES_FindPart(PTHEME_CLASS tc, int iPartId);
 PTHEME_PARTSTATE MSSTYLES_FindPartState(PTHEME_CLASS tc, int iPartId, int iStateId, PTHEME_CLASS *tcNext);
 PTHEME_PROPERTY MSSTYLES_FindProperty(PTHEME_CLASS tc, int iPartId, int iStateId, int iPropertyPrimitive, int iPropertyId);
+HRESULT MSSTYLES_EnumMetrics(PTHEME_FILE tf, BOOL (*callback)(PTHEME_FILE tf, PTHEME_PROPERTY prop, void *param), void *param);
 PTHEME_PROPERTY MSSTYLES_FindMetric(int iPropertyPrimitive, int iPropertyId);
 HBITMAP MSSTYLES_LoadBitmap(PTHEME_CLASS tc, LPCWSTR lpFilename, BOOL* hasAlpha, BOOL *hasDefaultTransparentColour);
 HBITMAP MSSTYLES_LoadAtlas(PTHEME_CLASS tc);

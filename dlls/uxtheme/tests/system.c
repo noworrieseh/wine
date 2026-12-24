@@ -3331,6 +3331,122 @@ static void test_immersive_color_names(void)
     ok(type == ~0u, "Got %u.\n", type);
 }
 
+struct theme_property_info
+{
+    const WCHAR *class_name;
+    int part, state, property;
+    const WCHAR *property_name;
+    int type;
+    const WCHAR *type_name;
+    void *data;
+    int size;
+};
+
+struct enum_theme_properties_params
+{
+    UINT size;
+    const WCHAR *file, *color, *size_name;
+    const WCHAR **classes;
+    UINT class_count;
+    const int *properties;
+    UINT property_count;
+    const int *types;
+    UINT type_count;
+    void *param;
+    BOOL (WINAPI *callback)(HINSTANCE, struct theme_property_info *, void *);
+};
+
+struct enum_theme_properties_result
+{
+    unsigned int count, fonts, colors, limit;
+};
+
+static BOOL WINAPI enum_theme_properties_proc(HINSTANCE instance, struct theme_property_info *info, void *param)
+{
+    struct enum_theme_properties_result *result = param;
+    const LOGFONTW *font;
+
+    ok(!lstrcmpiW(info->class_name, L"sysmetrics"), "Got class %s.\n", debugstr_w(info->class_name));
+    ok(!info->part && !info->state, "Got part %d, state %d.\n", info->part, info->state);
+    ok(info->data != NULL, "Got no data.\n");
+    switch (info->type)
+    {
+    case TMT_FONT:
+        font = info->data;
+        ok(info->size == sizeof(*font), "Got size %d.\n", info->size);
+        ok(font->lfHeight < 0, "Got height %ld.\n", font->lfHeight);
+        ok(info->property >= TMT_CAPTIONFONT && info->property <= TMT_ICONTITLEFONT, "Got property %d.\n", info->property);
+        result->fonts++;
+        break;
+    case TMT_COLOR:
+        ok(info->size == sizeof(COLORREF), "Got size %d.\n", info->size);
+        ok(!(*(COLORREF *)info->data & 0xff000000), "Got color %#lx.\n", *(COLORREF *)info->data);
+        result->colors++;
+        break;
+    case TMT_STRING:
+        ok(info->size == (wcslen(info->data) + 1) * sizeof(WCHAR), "Got size %d.\n", info->size);
+        break;
+    default:
+        ok(info->size == sizeof(int), "Got size %d for type %d.\n", info->size, info->type);
+        break;
+    }
+    return ++result->count != result->limit;
+}
+
+static void test_EnumThemeProperties(void)
+{
+    HRESULT (WINAPI *pEnumThemeProperties)(const struct enum_theme_properties_params *);
+    static const int font_type = TMT_FONT, window_property = TMT_WINDOW;
+    const WCHAR *class_name = L"SysMetrics";
+    struct enum_theme_properties_params params = {0};
+    struct enum_theme_properties_result result = {0};
+    WCHAR file[MAX_PATH], color[MAX_PATH], size[MAX_PATH];
+    HRESULT hr;
+
+    pEnumThemeProperties = (void *)GetProcAddress(GetModuleHandleW(L"uxtheme.dll"), MAKEINTRESOURCEA(69));
+    if (!pEnumThemeProperties || FAILED(GetCurrentThemeName(file, ARRAY_SIZE(file), color, ARRAY_SIZE(color), size, ARRAY_SIZE(size))))
+    {
+        skip("No function or no active theme.\n");
+        return;
+    }
+
+    params.file = file;
+    params.color = color;
+    params.size_name = size;
+    params.classes = &class_name;
+    params.class_count = 1;
+    params.param = &result;
+    params.callback = enum_theme_properties_proc;
+    hr = pEnumThemeProperties(&params);
+    ok(hr == S_OK, "Got hr %#lx.\n", hr);
+    ok(result.count >= result.fonts + result.colors, "Got %u properties.\n", result.count);
+    ok(result.fonts, "Got no fonts.\n");
+    ok(result.colors, "Got no colors.\n");
+
+    /* the callback can stop it */
+    memset(&result, 0, sizeof(result));
+    result.limit = 2;
+    hr = pEnumThemeProperties(&params);
+    ok(hr == S_FALSE, "Got hr %#lx.\n", hr);
+    ok(result.count == 2, "Got %u properties.\n", result.count);
+
+    memset(&result, 0, sizeof(result));
+    params.types = &font_type;
+    params.type_count = 1;
+    hr = pEnumThemeProperties(&params);
+    ok(hr == S_OK, "Got hr %#lx.\n", hr);
+    ok(result.fonts && result.fonts == result.count, "Got %u fonts, %u properties.\n", result.fonts, result.count);
+
+    memset(&result, 0, sizeof(result));
+    params.types = NULL;
+    params.type_count = 0;
+    params.properties = &window_property;
+    params.property_count = 1;
+    hr = pEnumThemeProperties(&params);
+    ok(hr == S_OK, "Got hr %#lx.\n", hr);
+    ok(result.colors == 1 && result.count == 1, "Got %u colors, %u properties.\n", result.colors, result.count);
+}
+
 START_TEST(system)
 {
     ULONG_PTR ctx_cookie;
@@ -3378,4 +3494,5 @@ START_TEST(system)
     test_EnableTheming();
     test_accent_colors();
     test_immersive_color_names();
+    test_EnumThemeProperties();
 }

@@ -653,6 +653,28 @@ static inline PTHEME_PROPERTY MSSTYLES_FFindMetric(PTHEME_FILE tf, int iProperty
     return MSSTYLES_LFindProperty(tf->metrics, iPropertyPrimitive, iPropertyId);
 }
 
+/* The system fonts, sizes and colors of a theme file, which needn't be the active one, in the order of the file. Stops
+ * and returns S_FALSE when the callback returns FALSE. */
+HRESULT MSSTYLES_EnumMetrics(PTHEME_FILE tf, BOOL (*callback)(PTHEME_FILE tf, PTHEME_PROPERTY prop, void *param), void *param)
+{
+    PTHEME_PROPERTY prop, *props;
+    DWORD i, count = 0;
+
+    if (!tf->classes)
+    {
+        if (tf->compiled) MSSTYLES_ParseCompiledTheme(tf, FALSE);
+        else MSSTYLES_ParseThemeIni(tf, FALSE);
+    }
+    for (prop = tf->metrics; prop; prop = prop->next) count++;
+    if (!count) return S_OK;
+    if (!(props = malloc(count * sizeof(*props)))) return E_OUTOFMEMORY;
+    /* the list starts with the last one */
+    for (prop = tf->metrics, i = count; prop; prop = prop->next) props[--i] = prop;
+    for (i = 0; i < count; i++) if (!callback(tf, props[i], param)) break;
+    free(props);
+    return i < count ? S_FALSE : S_OK;
+}
+
 /***********************************************************************
  *      MSSTYLES_FindMetric
  *
