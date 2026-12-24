@@ -72,11 +72,16 @@ static void uxtheme_draw_menu_button(HTHEME theme, HWND hwnd, HDC hdc, enum NONC
     DrawThemeBackground(theme, hdc, part, state, &rect, NULL);
 }
 
+/* Strength of the title and the buttons of an inactive window. It was measured on Windows and is not in the theme. */
+#define INACTIVE_PERCENT 40
+
 struct frame_colors
 {
-    COLORREF back;     /* title bar and frame */
+    COLORREF back;     /* title bar */
+    COLORREF side;     /* the rest of the frame */
     COLORREF text;     /* title and buttons */
     COLORREF border;   /* line around the window */
+    BOOL light_text;   /* white title and buttons */
     /* for themes without pictures of the title bar buttons: */
     COLORREF pressed;  /* behind a button that is held down */
     COLORREF close;    /* the same for the close button */
@@ -85,7 +90,7 @@ struct frame_colors
 
 static BYTE blend_channel(BYTE color, BYTE back, int percent)
 {
-    return (color * percent + back * (100 - percent) + 50) / 100;
+    return (color * percent + back * (100 - percent)) / 100; /* rounded down, as the title text in Windows */
 }
 
 static COLORREF blend_color(COLORREF color, COLORREF back, int percent)
@@ -95,63 +100,77 @@ static COLORREF blend_color(COLORREF color, COLORREF back, int percent)
                blend_channel(GetBValue(color), GetBValue(back), percent));
 }
 
-/* The user can choose the accent color for title bars and borders. We only use it for borders. */
-static BOOL is_border_colored(void)
+/* the user's settings for the compositor */
+static BOOL get_dwm_setting(const WCHAR *name, DWORD *value)
 {
-    DWORD value = 0, size = sizeof(value);
+    DWORD size = sizeof(*value);
 
-    RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", L"ColorPrevalence", RRF_RT_REG_DWORD, NULL,
-                 &value, &size);
-    return value == 1;
+    return !RegGetValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\DWM", name, RRF_RT_REG_DWORD, NULL, value, &size);
+}
+
+/* The user can choose the accent color for title bars and for the line around windows. */
+static BOOL is_title_colored(void)
+{
+    DWORD value;
+
+    return get_dwm_setting(L"ColorPrevalence", &value) && value == 1;
+}
+
+static COLORREF get_title_color(BOOL active, COLORREF default_color)
+{
+    DWORD value;
+
+    /* only a registry setting, usually it doesn't exist */
+    if (!active) return get_dwm_setting(L"AccentColorInactive", &value) ? value & 0xffffff : default_color;
+
+    if (get_dwm_setting(L"AccentColor", &value)) return value & 0xffffff;
+    if (get_dwm_setting(L"ColorizationColor", &value)) return RGB((value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff);
+    return default_color;
 }
 
 /* The user's color, mixed with a light gray. */
 static COLORREF get_accent_border_color(void)
 {
-    static const WCHAR key[] = L"Software\\Microsoft\\Windows\\DWM";
-    DWORD color = 0x0078d7, balance = 89, size = sizeof(DWORD);
+    COLORREF color = DEFAULT_ACCENT_COLOR;
+    DWORD value, balance;
 
-    RegGetValueW(HKEY_CURRENT_USER, key, L"ColorizationColor", RRF_RT_REG_DWORD, NULL, &color, &size);
-    size = sizeof(DWORD);
-    RegGetValueW(HKEY_CURRENT_USER, key, L"ColorizationColorBalance", RRF_RT_REG_DWORD, NULL, &balance, &size);
+    if (get_dwm_setting(L"ColorizationColor", &value)) color = RGB((value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff);
+    if (!get_dwm_setting(L"ColorizationColorBalance", &balance)) balance = 89;
     if (balance > 100) balance = 80;
 #define MIX(c) (((c) * balance + 0xd9 * (100 - balance) + 50) / 100)
-    return RGB(MIX((color >> 16) & 0xff), MIX((color >> 8) & 0xff), MIX(color & 0xff));
+    return RGB(MIX(GetRValue(color)), MIX(GetGValue(color)), MIX(GetBValue(color)));
 #undef MIX
 }
 
-/* The only place that knows the colors of frames and title bars. Returns FALSE for system colors, else the
- * whole frame has the same color.
+/* The only place that knows the colors of frames and title bars. Returns FALSE for system colors.
  *
  * In Windows 10 the compositor draws the frame, and not in system colors. We do the same for themes that were
  * made for it. dwmapi sets the property for a dark window. The buttons are in the theme, see draw_atlas_button.
  *
- * The colors were measured on Windows 10. The line around a window is translucent there: 25 (dark: 38) plus a
- * third of what is behind it. Ours is the result on a medium gray. */
+ * The colors are measured on Windows 10. White, black and 0x2b2b2b don't change with any setting and are not
+ * in the theme. The line around a window is translucent there; ours is the result on a medium gray. */
 static BOOL get_frame_colors(HWND hwnd, BOOL active, struct frame_colors *colors)
 {
+    static const COLORREF white = RGB(255, 255, 255), black = RGB(0, 0, 0), dark_inactive = RGB(43, 43, 43);
+    static const COLORREF line_light = RGB(69, 69, 69), line_dark = RGB(82, 82, 82), line_inactive = RGB(107, 107, 107);
     static const COLORREF close = RGB(232, 17, 35);
+    BOOL dark = !!GetPropW(hwnd, L"__wine_dwm_dark_mode");
 
-    if (!GetIsImmersiveColorUsingHighContrast(0))
+    if ((dark || MSSTYLES_IsCompiledTheme()) && !GetIsImmersiveColorUsingHighContrast(0))
     {
-        if (GetPropW(hwnd, L"__wine_dwm_dark_mode"))
-        {
-            colors->back = active ? RGB(0, 0, 0) : RGB(43, 43, 43);
-            colors->text = active ? RGB(255, 255, 255) : RGB(127, 127, 127);
-            colors->border = !active ? RGB(107, 107, 107) : is_border_colored() ? get_accent_border_color() : RGB(82, 82, 82);
-            colors->pressed = colors->grayed = blend_color(colors->text, colors->back, 20);
-            colors->close = blend_color(close, colors->back, 60);
-            return TRUE;
-        }
-        if (MSSTYLES_IsCompiledTheme())
-        {
-            colors->back = RGB(255, 255, 255);
-            colors->text = active ? RGB(0, 0, 0) : RGB(153, 153, 153);
-            colors->border = !active ? RGB(107, 107, 107) : is_border_colored() ? get_accent_border_color() : RGB(69, 69, 69);
-            colors->pressed = colors->grayed = blend_color(colors->text, colors->back, 20);
-            colors->close = blend_color(close, colors->back, 60);
-            return TRUE;
-        }
+        BOOL colored = is_title_colored();
+
+        colors->side = !dark ? white : active ? black : dark_inactive;
+        colors->back = colored ? get_title_color(active, colors->side) : colors->side;
+        /* text and buttons only depend on the brightness of the title bar */
+        colors->light_text = 2 * GetRValue(colors->back) + 5 * GetGValue(colors->back) + GetBValue(colors->back) <= 1024;
+        colors->text = blend_color(colors->light_text ? white : black, colors->back, active ? 100 : INACTIVE_PERCENT);
+        if (!active) colors->border = line_inactive;
+        else if (colored) colors->border = get_accent_border_color();
+        else colors->border = dark ? line_dark : line_light;
+        colors->pressed = colors->grayed = blend_color(colors->text, colors->back, 20);
+        colors->close = blend_color(close, colors->back, 60);
+        return TRUE;
     }
 
     colors->back = GetSysColor(active ? COLOR_ACTIVECAPTION : COLOR_INACTIVECAPTION);
@@ -159,12 +178,14 @@ static BOOL get_frame_colors(HWND hwnd, BOOL active, struct frame_colors *colors
     colors->border = GetSysColor(active ? COLOR_ACTIVEBORDER : COLOR_INACTIVEBORDER);
     colors->pressed = RGB(GetRValue(colors->back) * 4 / 5, GetGValue(colors->back) * 4 / 5,
                           GetBValue(colors->back) * 4 / 5);
-    colors->close = blend_color(close, RGB(255, 255, 255), 60);
+    colors->close = blend_color(close, white, 60);
     colors->grayed = GetSysColor(COLOR_GRAYTEXT);
+    colors->side = colors->back;
+    colors->light_text = FALSE;
     return FALSE;
 }
 
-/* the color of the frame around a window, which is visible through some theme parts */
+/* the color of the title bar of a window, which is visible through some theme parts */
 COLORREF get_frame_color(HWND hwnd)
 {
     struct frame_colors colors;
@@ -277,8 +298,7 @@ static BOOL draw_atlas_button(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE typ
 {
     static SRWLOCK lock = SRWLOCK_INIT; /* the bitmap can only be selected into one DC at a time */
     int part, glyph, dpi = GetDpiForWindow(hwnd), state = grayed ? CBS_DISABLED : down ? CBS_PUSHED : CBS_NORMAL;
-    BOOL dark = !!GetPropW(hwnd, L"__wine_dwm_dark_mode");
-    BYTE opacity = active || down ? 255 : 102; /* measured, it isn't in the theme */
+    BYTE opacity = active || down ? 255 : 255 * INACTIVE_PERCENT / 100;
     struct frame_colors colors;
     RECT src, edges, dst;
     HGDIOBJ old_bitmap;
@@ -286,8 +306,10 @@ static BOOL draw_atlas_button(HWND hwnd, HDC hdc, enum NONCLIENT_BUTTON_TYPE typ
     HTHEME theme;
     HBRUSH brush;
     HDC atlas_dc;
+    BOOL dark;
 
     if (!get_frame_colors(hwnd, active, &colors)) return FALSE;
+    dark = colors.light_text;
 
     switch (type)
     {
@@ -585,9 +607,18 @@ BOOL WINAPI UXTHEME_WindowFrameDraw(HWND hwnd, HDC hdc, HICON icon, const struct
         ((style & WS_CAPTION) == WS_CAPTION || (style & WS_THICKFRAME)))
     {
         /* everything that isn't the client area */
-        brush = CreateSolidBrush(colors.back);
+        brush = CreateSolidBrush(colors.side);
         FillRect(hdc, &frame->window, brush);
         DeleteObject(brush);
+        if (colors.back != colors.side && !IsRectEmpty(&caption))
+        {
+            RECT title = frame->window;
+
+            title.bottom = caption.bottom;
+            brush = CreateSolidBrush(colors.back);
+            FillRect(hdc, &title, brush);
+            DeleteObject(brush);
+        }
         draw_border_line(hdc, &frame->window, &colors, style);
     }
     else
