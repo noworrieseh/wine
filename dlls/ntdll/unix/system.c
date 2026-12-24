@@ -4271,6 +4271,44 @@ NTSTATUS WINAPI NtQuerySystemInformation( SYSTEM_INFORMATION_CLASS class,
         break;
     }
 
+    case SystemPolicyInformation:  /* 134 */
+    {
+        /* Encrypted licensing queries, which can't be answered here. The Windows 10 explorer
+         * makes them on a thread that it starts again as soon as it exits, which would take a
+         * whole CPU: once many threads with the same start address have failed, hold new ones
+         * for a while before failing. Other threads must not wait, windows are made on them. */
+        static pthread_mutex_t policy_mutex = PTHREAD_MUTEX_INITIALIZER;
+        static void *restarted;  /* start address of the last thread that failed */
+        static unsigned int failed_threads;
+        static __thread BOOL failed;
+        unsigned int count;
+
+        if (!failed)
+        {
+            void *start = get_thread_data()->start;
+
+            failed = TRUE;
+            mutex_lock( &policy_mutex );
+            if (!failed_threads) FIXME( "SystemPolicyInformation not supported\n" );
+            if (start == restarted) failed_threads++;
+            else if (failed_threads <= 20)
+            {
+                restarted = start;
+                failed_threads = 1;
+            }
+            count = start == restarted ? failed_threads : 0;
+            mutex_unlock( &policy_mutex );
+            if (count > 20)
+            {
+                LARGE_INTEGER delay;
+                delay.QuadPart = min( count - 20, 60 ) * (LONGLONG)-10000000;  /* 1 s to 1 min */
+                NtDelayExecution( FALSE, &delay );
+            }
+        }
+        ret = STATUS_INVALID_INFO_CLASS;
+        break;
+    }
+
     default:
 	FIXME( "(0x%08x,%p,0x%08x,%p) stub\n", class, info, size, ret_size );
 
