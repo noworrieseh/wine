@@ -565,7 +565,13 @@ BOOLEAN WINAPI RtlGetProductInfo(DWORD dwOSMajorVersion, DWORD dwOSMinorVersion,
     }
 
     if (current_version->wProductType == VER_NT_WORKSTATION)
-        *pdwReturnedProductType = PRODUCT_ULTIMATE_N;
+    {
+        /* what Windows Pro reports, matches ProductName in the registry */
+        if (dwOSMajorVersion == 6 && !dwOSMinorVersion)
+            *pdwReturnedProductType = PRODUCT_BUSINESS;
+        else
+            *pdwReturnedProductType = PRODUCT_PROFESSIONAL;
+    }
     else
         *pdwReturnedProductType = PRODUCT_STANDARD_SERVER;
 
