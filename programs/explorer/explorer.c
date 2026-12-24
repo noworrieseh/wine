@@ -919,6 +919,36 @@ static void parse_command_line(LPWSTR commandline,parameters_struct *parameters)
     }
 }
 
+/* When another program is the shell of this desktop it opens the windows, as explorer.exe is the shell in Windows. */
+static BOOL run_shell_process( const WCHAR *args, int show )
+{
+    WCHAR path[MAX_PATH], self[MAX_PATH], *cmdline;
+    STARTUPINFOW si = { .cb = sizeof(si), .dwFlags = STARTF_USESHOWWINDOW, .wShowWindow = show };
+    PROCESS_INFORMATION pi;
+    DWORD pid = 0, size = ARRAY_SIZE(path);
+    HANDLE process;
+    BOOL ret;
+
+    if (!GetWindowThreadProcessId( GetShellWindow(), &pid )) return FALSE;
+    if (!(process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid ))) return FALSE;
+    ret = QueryFullProcessImageNameW( process, 0, path, &size );
+    CloseHandle( process );
+    if (!ret || !GetModuleFileNameW( NULL, self, ARRAY_SIZE(self) )) return FALSE;
+    if (!wcsicmp( PathFindFileNameW( path ), PathFindFileNameW( self ))) return FALSE;
+
+    size = wcslen( path ) + wcslen( args ) + 4;
+    if (!(cmdline = malloc( size * sizeof(WCHAR) ))) return FALSE;
+    swprintf( cmdline, size, L"\"%s\" %s", path, args );
+    TRACE( "starting %s\n", debugstr_w(cmdline) );
+    if ((ret = CreateProcessW( path, cmdline, NULL, NULL, FALSE, 0, NULL, NULL, &si, &pi )))
+    {
+        CloseHandle( pi.hThread );
+        CloseHandle( pi.hProcess );
+    }
+    free( cmdline );
+    return ret;
+}
+
 int WINAPI wWinMain(HINSTANCE hinstance,
                     HINSTANCE previnstance,
                     LPWSTR cmdline,
@@ -932,6 +962,7 @@ int WINAPI wWinMain(HINSTANCE hinstance,
     memset(&parameters,0,sizeof(parameters));
     explorer_hInstance = hinstance;
     parse_command_line(cmdline,&parameters);
+    if (run_shell_process( cmdline, cmdshow )) return 0;
     hres = OleInitialize(NULL);
     if(FAILED(hres))
     {
