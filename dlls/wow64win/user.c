@@ -5020,6 +5020,7 @@ NTSTATUS WINAPI wow64_NtUserSystemParametersInfo( UINT *args )
         break;
 
     case SPI_GETHIGHCONTRAST:
+    case SPI_SETHIGHCONTRAST:
         if (ptr)
         {
             struct
@@ -5032,9 +5033,10 @@ NTSTATUS WINAPI wow64_NtUserSystemParametersInfo( UINT *args )
 
             if (info32->cbSize != sizeof(*info32)) return FALSE;
             info.cbSize = sizeof(info);
+            info.dwFlags = info32->dwFlags;
+            info.lpszDefaultScheme = UlongToPtr( info32->lpszDefaultScheme );
             if (!NtUserSystemParametersInfo( action, val, &info, winini )) return FALSE;
-            info32->dwFlags = info.dwFlags;
-            info32->lpszDefaultScheme = PtrToUlong( info.lpszDefaultScheme );
+            if (action == SPI_GETHIGHCONTRAST) info32->dwFlags = info.dwFlags;
             return TRUE;
         }
         break;

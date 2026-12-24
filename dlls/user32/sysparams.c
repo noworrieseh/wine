@@ -247,7 +247,19 @@ BOOL WINAPI SystemParametersInfoForDpi( UINT action, UINT val, PVOID ptr, UINT w
  */
 BOOL WINAPI SystemParametersInfoW( UINT action, UINT val, void *ptr, UINT winini )
 {
-    BOOL ret = NtUserSystemParametersInfo( action, val, ptr, winini );
+    BOOL ret;
+
+    if (action == SPI_GETHIGHCONTRAST && ptr)
+    {
+        static WCHAR scheme[HIGHCONTRAST_SCHEME_LEN]; /* always the same buffer, as in Windows */
+        HIGHCONTRASTW *contrast = ptr, tmp = { contrast->cbSize, 0, scheme };
+
+        if (!NtUserSystemParametersInfo( action, val, &tmp, winini )) return FALSE;
+        *contrast = tmp;
+        return TRUE;
+    }
+
+    ret = NtUserSystemParametersInfo( action, val, ptr, winini );
     if (ret && (action == SPI_SETDESKWALLPAPER || action == SPI_SETDESKPATTERN))
         ret = update_desktop_wallpaper();
     return ret;
@@ -368,13 +380,36 @@ BOOL WINAPI SystemParametersInfoA( UINT uiAction, UINT uiParam,
 	    ret = SystemParametersInfoW( uiAction, uiParam, &tmp, fuWinIni );
 	    if (ret)
 	    {
+                static char scheme[HIGHCONTRAST_SCHEME_LEN * 2];
+
 		lphcA->dwFlags = tmp.dwFlags;
-		lphcA->lpszDefaultScheme = NULL;  /* FIXME? */
+                WideCharToMultiByte( CP_ACP, 0, tmp.lpszDefaultScheme, -1, scheme, sizeof(scheme), NULL, NULL );
+                lphcA->lpszDefaultScheme = scheme;
 	    }
 	}
 	else
 	    ret = FALSE;
 	break;
+    }
+
+    case SPI_SETHIGHCONTRAST:			/*     67  WINVER >= 0x400 */
+    {
+        const HIGHCONTRASTA *contrast = pvParam;
+        WCHAR scheme[MAX_PATH];
+        HIGHCONTRASTW tmp;
+
+        if (!contrast || contrast->cbSize != sizeof(*contrast)) return FALSE;
+        tmp.cbSize = sizeof(tmp);
+        tmp.dwFlags = contrast->dwFlags;
+        tmp.lpszDefaultScheme = NULL;
+        if (contrast->lpszDefaultScheme)
+        {
+            if (!MultiByteToWideChar( CP_ACP, 0, contrast->lpszDefaultScheme, -1, scheme, ARRAY_SIZE(scheme) ))
+                scheme[ARRAY_SIZE(scheme) - 1] = 0;
+            tmp.lpszDefaultScheme = scheme;
+        }
+        ret = SystemParametersInfoW( uiAction, uiParam, &tmp, fuWinIni );
+        break;
     }
 
     case SPI_GETDESKWALLPAPER:                  /*     115 */

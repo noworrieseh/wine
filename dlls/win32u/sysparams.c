@@ -192,6 +192,7 @@ enum parameter_key
     KEYBOARDPREF_KEY,
     SCREENREADER_KEY,
     AUDIODESC_KEY,
+    HIGHCONTRAST_KEY,
     NB_PARAM_KEYS
 };
 
@@ -208,6 +209,7 @@ static const char *parameter_key_names[NB_PARAM_KEYS] =
     "Control Panel\\Accessibility\\Keyboard Preference",
     "Control Panel\\Accessibility\\Blind Access",
     "Control Panel\\Accessibility\\AudioDescription",
+    "Control Panel\\Accessibility\\HighContrast",
 };
 
 /* System parameters storage */
@@ -5881,6 +5883,9 @@ static WCHAR desk_pattern_path[MAX_PATH];
 static WCHAR desk_wallpaper_path[MAX_PATH];
 static PATH_ENTRY( DESKPATTERN, DESKTOP_KEY, "Pattern", desk_pattern_path );
 static PATH_ENTRY( DESKWALLPAPER, DESKTOP_KEY, "Wallpaper", desk_wallpaper_path );
+static WCHAR high_contrast_scheme[MAX_PATH] = {'H','i','g','h',' ','C','o','n','t','r','a','s','t',' ','B','l','a','c','k',0};
+static PATH_ENTRY( HIGHCONTRASTSCHEME, HIGHCONTRAST_KEY, "High Contrast Scheme", high_contrast_scheme );
+static UINT_ENTRY( HIGHCONTRASTFLAGS, HCF_AVAILABLE, HIGHCONTRAST_KEY, "Flags" );
 
 static BYTE user_prefs[8] = { 0x10, 0x00, 0x00, 0x80, 0x12, 0x00, 0x00, 0x00 };
 static BINARY_ENTRY( USERPREFERENCESMASK, user_prefs, DESKTOP_KEY, "UserPreferencesMask" );
@@ -6709,18 +6714,29 @@ BOOL WINAPI NtUserSystemParametersInfo( UINT action, UINT val, void *ptr, UINT w
     case SPI_GETHIGHCONTRAST:
     {
         HIGHCONTRASTW *high_contrast = ptr;
-	WARN("SPI_GETHIGHCONTRAST not fully implemented\n");
-	if (high_contrast && high_contrast->cbSize == sizeof(HIGHCONTRASTW))
-	{
-	    /* Indicate that no high contrast feature available */
-	    high_contrast->dwFlags = 0;
-	    high_contrast->lpszDefaultScheme = NULL;
-            ret = TRUE;
-	}
-	break;
-    }
+        UINT flags;
 
-    WINE_SPI_FIXME(SPI_SETHIGHCONTRAST);
+        if (!high_contrast || high_contrast->cbSize != sizeof(HIGHCONTRASTW)) break;
+        /* other processes change it, too */
+        entry_HIGHCONTRASTFLAGS.hdr.loaded = entry_HIGHCONTRASTSCHEME.hdr.loaded = FALSE;
+        if (!(ret = get_entry( &entry_HIGHCONTRASTFLAGS, 0, &flags ))) break;
+        high_contrast->dwFlags = flags & ~HCF_OPTION_NOTHEMECHANGE;
+        /* user32 provides the buffer */
+        if (high_contrast->lpszDefaultScheme)
+            ret = get_entry( &entry_HIGHCONTRASTSCHEME, HIGHCONTRAST_SCHEME_LEN, high_contrast->lpszDefaultScheme );
+        break;
+    }
+    case SPI_SETHIGHCONTRAST:
+    {
+        /* Only the flags and the name of the scheme. Whoever switches the theme sets colors and theme file. */
+        const HIGHCONTRASTW *high_contrast = ptr;
+
+        if (!high_contrast || high_contrast->cbSize != sizeof(HIGHCONTRASTW)) break;
+        ret = set_entry( &entry_HIGHCONTRASTFLAGS, high_contrast->dwFlags, NULL, winini );
+        if (ret && high_contrast->lpszDefaultScheme && high_contrast->lpszDefaultScheme[0])
+            ret = set_entry( &entry_HIGHCONTRASTSCHEME, 0, high_contrast->lpszDefaultScheme, winini );
+        break;
+    }
 
     case SPI_GETKEYBOARDPREF:
         ret = get_entry( &entry_KEYBOARDPREF, val, ptr );

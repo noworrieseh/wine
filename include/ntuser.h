@@ -1133,6 +1133,9 @@ static inline HWND NtUserGetTaskmanWindow(void)
     return UlongToHandle( NtUserCallNoParam( NtUserCallNoParam_GetTaskmanWindow ));
 }
 
+/* size of the buffer for lpszDefaultScheme that user32 passes with SPI_GETHIGHCONTRAST */
+#define HIGHCONTRAST_SCHEME_LEN 128
+
 /* NtUserCallOneParam codes, not compatible with Windows */
 enum
 {

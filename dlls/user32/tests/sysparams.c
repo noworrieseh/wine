@@ -1953,6 +1953,90 @@ static void test_SPI_SETSHOWSOUNDS( void )             /*     57 */
     flush_change_messages();
 }
 
+static void test_SPI_SETHIGHCONTRAST( void )           /*     67 */
+{
+    /* the flags of the hot key and of its sound */
+    static const DWORD flags[] = { HCF_AVAILABLE, HCF_AVAILABLE | HCF_CONFIRMHOTKEY | HCF_HOTKEYSOUND, 0 };
+    HIGHCONTRASTW contrast, old, other;
+    WCHAR old_scheme[128], buffer[32];
+    HIGHCONTRASTA contrastA;
+    HKEY key;
+    DWORD size;
+    unsigned int i;
+    BOOL ret;
+
+    trace("testing SPI_{GET,SET}HIGHCONTRAST\n");
+
+    memset( &old, 0, sizeof(old) );
+    SetLastError( 0xdeadbeef );
+    ret = SystemParametersInfoW( SPI_GETHIGHCONTRAST, sizeof(old), &old, 0 );
+    ok( !ret, "got %d\n", ret );
+    old.cbSize = sizeof(old) - 4;
+    ret = SystemParametersInfoW( SPI_GETHIGHCONTRAST, sizeof(old), &old, 0 );
+    ok( !ret, "got %d\n", ret );
+    old.cbSize = sizeof(old);
+    ret = SystemParametersInfoW( SPI_GETHIGHCONTRAST, 0, &old, 0 ); /* the parameter is ignored */
+    ok( ret, "got error %lu\n", GetLastError() );
+    ok( old.lpszDefaultScheme != NULL, "no scheme\n" );
+    lstrcpynW( old_scheme, old.lpszDefaultScheme, ARRAY_SIZE(old_scheme) );
+
+    /* always the same buffer */
+    other.cbSize = sizeof(other);
+    ret = SystemParametersInfoW( SPI_GETHIGHCONTRAST, sizeof(other), &other, 0 );
+    ok( ret, "got error %lu\n", GetLastError() );
+    ok( other.lpszDefaultScheme == old.lpszDefaultScheme, "got %p, %p\n", other.lpszDefaultScheme, old.lpszDefaultScheme );
+
+    contrast = old;
+    contrast.cbSize = sizeof(contrast) - 4;
+    ret = SystemParametersInfoW( SPI_SETHIGHCONTRAST, sizeof(contrast), &contrast, 0 );
+    ok( !ret, "got %d\n", ret );
+
+    if (RegOpenKeyA( HKEY_CURRENT_USER, "Control Panel\\Accessibility\\HighContrast", &key ))
+        RegCreateKeyA( HKEY_CURRENT_USER, "Control Panel\\Accessibility\\HighContrast", &key );
+
+    for (i = 0; i < ARRAY_SIZE(flags); i++)
+    {
+        winetest_push_context( "%#lx", flags[i] );
+        contrast.cbSize = sizeof(contrast);
+        contrast.dwFlags = flags[i] | HCF_OPTION_NOTHEMECHANGE;
+        contrast.lpszDefaultScheme = i ? (WCHAR *)L"Wine Test" : NULL;
+        ret = SystemParametersInfoW( SPI_SETHIGHCONTRAST, 0, &contrast, SPIF_UPDATEINIFILE | SPIF_SENDCHANGE );
+        ok( ret, "got error %lu\n", GetLastError() );
+        test_change_message( SPI_SETHIGHCONTRAST, 0 );
+
+        size = sizeof(buffer);
+        ok( !RegQueryValueExW( key, L"Flags", NULL, NULL, (BYTE *)buffer, &size ), "no value\n" );
+        ok( wcstoul( buffer, NULL, 10 ) == contrast.dwFlags, "got %s\n", debugstr_w(buffer) );
+        other.cbSize = sizeof(other);
+        ret = SystemParametersInfoW( SPI_GETHIGHCONTRAST, sizeof(other), &other, 0 );
+        ok( ret, "got error %lu\n", GetLastError() );
+        ok( other.dwFlags == flags[i], "got %#lx\n", other.dwFlags );
+        ok( !wcscmp( other.lpszDefaultScheme, i ? L"Wine Test" : old_scheme ), "got %s\n", debugstr_w(other.lpszDefaultScheme) );
+        winetest_pop_context();
+    }
+
+    contrastA.cbSize = sizeof(contrastA);
+    ret = SystemParametersInfoA( SPI_GETHIGHCONTRAST, sizeof(contrastA), &contrastA, 0 );
+    ok( ret, "got error %lu\n", GetLastError() );
+    ok( !contrastA.dwFlags, "got %#lx\n", contrastA.dwFlags );
+    ok( !strcmp( contrastA.lpszDefaultScheme, "Wine Test" ), "got %s\n", debugstr_a(contrastA.lpszDefaultScheme) );
+    contrastA.dwFlags = HCF_AVAILABLE | HCF_OPTION_NOTHEMECHANGE;
+    contrastA.lpszDefaultScheme = (char *)"Wine Test A";
+    ret = SystemParametersInfoA( SPI_SETHIGHCONTRAST, sizeof(contrastA), &contrastA, SPIF_UPDATEINIFILE );
+    ok( ret, "got error %lu\n", GetLastError() );
+    ret = SystemParametersInfoW( SPI_GETHIGHCONTRAST, sizeof(other), &other, 0 );
+    ok( ret, "got error %lu\n", GetLastError() );
+    ok( other.dwFlags == HCF_AVAILABLE, "got %#lx\n", other.dwFlags );
+    ok( !wcscmp( other.lpszDefaultScheme, L"Wine Test A" ), "got %s\n", debugstr_w(other.lpszDefaultScheme) );
+
+    old.dwFlags |= HCF_OPTION_NOTHEMECHANGE;
+    old.lpszDefaultScheme = old_scheme;
+    ret = SystemParametersInfoW( SPI_SETHIGHCONTRAST, sizeof(old), &old, SPIF_UPDATEINIFILE );
+    ok( ret, "got error %lu\n", GetLastError() );
+    RegCloseKey( key );
+    flush_change_messages();
+}
+
 static void test_SPI_SETKEYBOARDPREF( void )           /*     69 */
 {
     BOOL rc;
@@ -2642,6 +2726,7 @@ static DWORD WINAPI SysParamsThreadFunc( LPVOID lpParam )
     test_SPI_SETICONMETRICS();                  /*     46 */
     test_SPI_SETWORKAREA();                     /*     47 */
     test_SPI_SETSHOWSOUNDS();                   /*     57 */
+    test_SPI_SETHIGHCONTRAST();                 /*     67 */
     test_SPI_SETKEYBOARDPREF();                 /*     69 */
     test_SPI_SETSCREENREADER();                 /*     71 */
     test_SPI_SETFONTSMOOTHING();                /*     75 */
