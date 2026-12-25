@@ -296,6 +296,7 @@ RETURN_CODE WCMD_call_batch(const WCHAR *, WCHAR *);
 RETURN_CODE WCMD_call_command(WCHAR *command);
 RETURN_CODE WCMD_run_builtin_command(int cmd_index, WCHAR *cmd);
 RETURN_CODE WCMD_run_external_full_path(const WCHAR *file, WCHAR *full_cmdline);
+void WCMD_set_title(const WCHAR *title);
 
 RETURN_CODE WCMD_jump_to_label(WCHAR *label);
 
@@ -519,7 +520,6 @@ extern WCHAR version_string[];
 #define WCMD_VOLUMESERIALNO             1028
 #define WCMD_VOLUMEPROMPT               1029
 #define WCMD_ANYKEY                     1031
-#define WCMD_CONSTITLE                  1032
 #define WCMD_VERSION                    1033
 #define WCMD_MOREPROMPT                 1034
 #define WCMD_LINETOOLONG                1035

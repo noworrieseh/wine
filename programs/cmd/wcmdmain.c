@@ -1803,6 +1803,74 @@ static void init_msvcrt_io_block(STARTUPINFOW* st)
     }
 }
 
+static BOOL show_commands_in_title; /* not with /c */
+static WCHAR *title_before_command;
+
+/* get the title of a command: the program, a space, and the rest of the command line */
+static WCHAR *get_command_title(const WCHAR *cmdline)
+{
+    size_t length, total = wcslen(cmdline);
+    WCHAR *start, *title;
+
+    if (!WCMD_next_word(cmdline, EXECUTABLE_DELIMS, &start, &length, FALSE)) return xstrdupW(cmdline);
+    length += start - cmdline;
+    title = xalloc((total + 2) * sizeof(WCHAR));
+    memcpy(title, cmdline, length * sizeof(WCHAR));
+    title[length] = 0;
+    if (cmdline[length])
+    {
+        wcscat(title, L" ");
+        wcscat(title, cmdline + length);
+    }
+    return title;
+}
+
+/* The console title contains the program or batch file that was started from the command prompt while it runs;
+ * the commands in a batch file don't change it. Returns whether the title has to be restored. */
+static BOOL enter_command_title(const WCHAR *cmdline)
+{
+    WCHAR *command, *title;
+    DWORD length;
+
+    if (!show_commands_in_title || (context && (context->batch_file || context->prev_context))) return FALSE;
+
+    title_before_command = xalloc(MAXSTRING * sizeof(WCHAR));
+    title_before_command[0] = 0;
+    SetLastError(ERROR_SUCCESS);
+    length = GetConsoleTitleW(title_before_command, MAXSTRING);
+    if (!length && GetLastError() != ERROR_SUCCESS)
+    {
+        free(title_before_command);
+        title_before_command = NULL;
+        return FALSE;
+    }
+    command = get_command_title(cmdline);
+    title = xalloc((wcslen(title_before_command) + 3 + wcslen(command) + 1) * sizeof(WCHAR));
+    wcscpy(title, title_before_command);
+    wcscat(title, L" - ");
+    wcscat(title, command);
+    SetConsoleTitleW(title);
+    free(title);
+    free(command);
+    return TRUE;
+}
+
+static void leave_command_title(void)
+{
+    if (!title_before_command) return;
+    SetConsoleTitleW(title_before_command);
+    free(title_before_command);
+    title_before_command = NULL;
+}
+
+/* set a new title, which stays when the running batch file ends */
+void WCMD_set_title(const WCHAR *title)
+{
+    free(title_before_command);
+    title_before_command = NULL;
+    SetConsoleTitleW(title);
+}
+
 /* Attempt to open a file at a known path. */
 static RETURN_CODE spawn_external_full_path(const WCHAR *file, WCHAR *full_cmdline, HANDLE *handle, BOOL *cui_subsystem)
 {
@@ -1823,7 +1891,9 @@ static RETURN_CODE spawn_external_full_path(const WCHAR *file, WCHAR *full_cmdli
     init_msvcrt_io_block(&si);
     if (console && !HIWORD(console))
         SetConsoleMode( GetStdHandle(STD_OUTPUT_HANDLE), orig_console_mode );
+    si.lpTitle = get_command_title(full_cmdline);
     ret = CreateProcessW(file, full_cmdline, NULL, NULL, TRUE, 0, NULL, NULL, &si, &pi);
+    free(si.lpTitle);
     free(si.lpReserved2);
 
     if (ret)
@@ -1875,6 +1945,7 @@ static RETURN_CODE spawn_external_full_path(const WCHAR *file, WCHAR *full_cmdli
 
 RETURN_CODE WCMD_run_external_full_path(const WCHAR *file, WCHAR *full_cmdline)
 {
+    BOOL title = enter_command_title(full_cmdline);
     HANDLE handle;
     BOOL waitable;
     DWORD exit_code;
@@ -1888,6 +1959,7 @@ RETURN_CODE WCMD_run_external_full_path(const WCHAR *file, WCHAR *full_cmdline)
 
         CloseHandle(handle);
     }
+    if (title) leave_command_title();
     return errorlevel;
 }
 
@@ -1895,8 +1967,10 @@ static RETURN_CODE run_command_file(const WCHAR *file, WCHAR *full_cmdline)
 {
     RETURN_CODE return_code;
     BOOL prev_echo_mode = echo_mode;
+    BOOL title = enter_command_title(full_cmdline);
 
     return_code = WCMD_call_batch(file, full_cmdline);
+    if (title) leave_command_title();
 
     if (!context)
         echo_mode = prev_echo_mode;
@@ -5109,7 +5183,6 @@ int __cdecl wmain(int argc, WCHAR *argvW[])
 {
     struct cmd_parameters parameters;
     CMD_NODE *toExecute = NULL;
-    STARTUPINFOW startupInfo;
     enum read_parse_line rpl_status;
 
     WCMD_setup();
@@ -5131,8 +5204,7 @@ int __cdecl wmain(int argc, WCHAR *argvW[])
         return errorlevel;
     }
 
-    GetStartupInfoW(&startupInfo);
-    SetConsoleTitleW(startupInfo.lpTitle ? startupInfo.lpTitle : WCMD_LoadMessage(WCMD_CONSTITLE));
+    show_commands_in_title = TRUE;
 
     /* Note: cmd.exe /c dir does not get a new color, /k dir does */
     set_console_default_color(parameters.default_color);

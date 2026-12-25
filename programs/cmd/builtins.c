@@ -3468,7 +3468,7 @@ RETURN_CODE WCMD_start(WCHAR *args)
  */
 RETURN_CODE WCMD_title(const WCHAR *args)
 {
-    SetConsoleTitleW(args);
+    WCMD_set_title(args);
     return NO_ERROR;
 }
 
