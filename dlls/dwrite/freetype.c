@@ -24,12 +24,14 @@
 
 #include "config.h"
 
+#include <math.h>
 #include <sys/types.h>
 #include <dlfcn.h>
 
 #ifdef HAVE_FT2BUILD_H
 #include <ft2build.h>
 #include FT_GLYPH_H
+#include FT_MULTIPLE_MASTERS_H
 #include FT_FREETYPE_H
 #include FT_OUTLINE_H
 #include FT_TRUETYPE_TABLES_H
@@ -85,6 +87,7 @@ MAKE_FUNCPTR(FT_Outline_New);
 MAKE_FUNCPTR(FT_Outline_Transform);
 MAKE_FUNCPTR(FT_Outline_Translate);
 MAKE_FUNCPTR(FT_Set_Pixel_Sizes);
+MAKE_FUNCPTR(FT_Set_Var_Design_Coordinates);
 #undef MAKE_FUNCPTR
 
 #define FaceFromObject(o) ((FT_Face)(ULONG_PTR)(o))
@@ -151,6 +154,7 @@ static NTSTATUS process_attach(void *args)
     LOAD_FUNCPTR(FT_Outline_Transform)
     LOAD_FUNCPTR(FT_Outline_Translate)
     LOAD_FUNCPTR(FT_Set_Pixel_Sizes)
+    LOAD_FUNCPTR(FT_Set_Var_Design_Coordinates)
 #undef LOAD_FUNCPTR
 
     if (pFT_Init_FreeType(&library) != 0)
@@ -189,6 +193,20 @@ static NTSTATUS create_font_object(void *args)
     {
         WARN("Failed to create a face object, error %d.\n", fterror);
         return STATUS_UNSUCCESSFUL;
+    }
+
+    if (params->coord_count)
+    {
+        FT_Fixed *coords;
+        unsigned int i;
+
+        if ((coords = malloc(params->coord_count * sizeof(*coords))))
+        {
+            for (i = 0; i < params->coord_count; ++i) coords[i] = lroundf(params->coords[i] * 65536.0f);
+            if ((fterror = pFT_Set_Var_Design_Coordinates(face, params->coord_count, coords)))
+                WARN("Failed to set axis values, error %d.\n", fterror);
+            free(coords);
+        }
     }
 
     *params->object = (ULONG_PTR)face;
@@ -822,6 +840,8 @@ static NTSTATUS wow64_create_font_object(void *args)
         PTR32 data;
         UINT64 size;
         ULONG index;
+        PTR32 coords;
+        ULONG coord_count;
         PTR32 object;
     } const *params32 = args;
     struct create_font_object_params params =
@@ -829,6 +849,8 @@ static NTSTATUS wow64_create_font_object(void *args)
         ULongToPtr(params32->data),
         params32->size,
         params32->index,
+        ULongToPtr(params32->coords),
+        params32->coord_count,
         ULongToPtr(params32->object),
     };
 

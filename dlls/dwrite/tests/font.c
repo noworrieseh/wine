@@ -538,7 +538,7 @@ static IDWriteFont *get_tahoma_instance(IDWriteFactory *factory, DWRITE_FONT_STY
     return font;
 }
 
-static WCHAR *create_testfontfile(const WCHAR *filename)
+static WCHAR *create_testfontfile_resource(const WCHAR *filename, unsigned int id)
 {
     static WCHAR pathW[MAX_PATH];
     DWORD written;
@@ -553,7 +553,7 @@ static WCHAR *create_testfontfile(const WCHAR *filename)
     ok(file != INVALID_HANDLE_VALUE, "file creation failed, at %s, error %ld\n", wine_dbgstr_w(pathW),
         GetLastError());
 
-    res = FindResourceA(GetModuleHandleA(NULL), (LPCSTR)MAKEINTRESOURCE(1), (LPCSTR)RT_RCDATA);
+    res = FindResourceA(GetModuleHandleA(NULL), (LPCSTR)MAKEINTRESOURCE(id), (LPCSTR)RT_RCDATA);
     ok( res != 0, "couldn't find resource\n" );
     ptr = LockResource( LoadResource( GetModuleHandleA(NULL), res ));
     WriteFile( file, ptr, SizeofResource( GetModuleHandleA(NULL), res ), &written, NULL );
@@ -561,6 +561,11 @@ static WCHAR *create_testfontfile(const WCHAR *filename)
     CloseHandle( file );
 
     return pathW;
+}
+
+static WCHAR *create_testfontfile(const WCHAR *filename)
+{
+    return create_testfontfile_resource(filename, 1);
 }
 
 #define DELETE_FONTFILE(filename) _delete_testfontfile(filename, __LINE__)
@@ -8362,13 +8367,11 @@ static void test_CreateFontFaceReference(void)
                     (void **)&ref2)))
             {
                 axis_count = IDWriteFontFaceReference1_GetFontAxisValueCount(ref2);
-                todo_wine
                 ok(axis_count >= 4, "Unexpected axis value count.\n");
 
                 hr = IDWriteFontFaceReference1_GetFontAxisValues(ref2, axis_values, ARRAY_SIZE(axis_values));
                 ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
 
-                todo_wine
                 ok(has_main_axis_values(axis_values, axis_count), "Unexpected axis returned.\n");
 
                 IDWriteFontFaceReference1_Release(ref2);
@@ -9930,7 +9933,6 @@ static void test_fontsetbuilder(void)
         ok(hr == S_OK, "Unexpected hr %#lx.\n",hr);
 
         count = IDWriteFontFaceReference1_GetFontAxisValueCount(ref1);
-        todo_wine
         ok(count == 4, "Unexpected axis count %u.\n", count);
 
     if (count == 4)
@@ -10809,6 +10811,224 @@ static void test_font_download_queue(void)
     ok(ref == 0, "factory not released, %lu\n", ref);
 }
 
+static void check_font_string_(unsigned int line, IDWriteLocalizedStrings *strings, const WCHAR *expected)
+{
+    WCHAR str[64] = {0};
+    HRESULT hr;
+
+    hr = IDWriteLocalizedStrings_GetString(strings, 0, str, ARRAY_SIZE(str));
+    ok_(__FILE__, line)(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    ok_(__FILE__, line)(!wcscmp(str, expected), "Unexpected string %s, expected %s.\n", debugstr_w(str), debugstr_w(expected));
+    IDWriteLocalizedStrings_Release(strings);
+}
+#define check_font_string(a, b) check_font_string_(__LINE__, a, b)
+
+static void test_variable_font(void)
+{
+    static const struct
+    {
+        const WCHAR *face_name;
+        const WCHAR *win32_family;
+        const WCHAR *postscript_name;
+        float weight, width;
+        DWRITE_FONT_STRETCH stretch;
+        int rsb;
+    }
+    styles[] =
+    {
+        { L"Light", L"WineTestVariable Light", L"WineTestVariable-Light", 300.0f, 100.0f, DWRITE_FONT_STRETCH_NORMAL, 180 },
+        { L"Regular", L"WineTestVariable", L"WineTestVariable", 400.0f, 100.0f, DWRITE_FONT_STRETCH_NORMAL, 100 },
+        { L"Medium", L"WineTestVariable Medium", L"WineTestVariable-Medium", 500.0f, 100.0f, DWRITE_FONT_STRETCH_NORMAL, 60 },
+        { L"Bold", L"WineTestVariable", L"WineTestVariable-Bold", 680.0f, 100.0f, DWRITE_FONT_STRETCH_NORMAL, -12 },
+        { L"Bold Condensed", L"WineTestVariable Condensed", L"WineTestVariable-Bold-Condensed", 700.0f, 75.0f,
+                DWRITE_FONT_STRETCH_CONDENSED, 40 },
+        { L"Light Condensed", L"WineTestVariable Light Condensed", L"WineTestVariable-Light-Condensed", 300.0f, 75.0f,
+                DWRITE_FONT_STRETCH_CONDENSED, 240 },
+    };
+    static const struct
+    {
+        DWRITE_FONT_AXIS_VALUE values[2];
+        float weight, width;
+        DWRITE_FONT_STRETCH stretch;
+        const WCHAR *face_name;
+        int rsb;
+    }
+    faces[] =
+    {
+        /* names are those of the nearest style */
+        { {{ DWRITE_FONT_AXIS_TAG_WEIGHT, 437.0f }}, 437.0f, 100.0f, DWRITE_FONT_STRETCH_NORMAL, L"Regular", 85 },
+        { {{ DWRITE_FONT_AXIS_TAG_WEIGHT, 590.0f }}, 590.0f, 100.0f, DWRITE_FONT_STRETCH_NORMAL, L"Medium", 24 },
+        { {{ DWRITE_FONT_AXIS_TAG_WEIGHT, 650.0f }, { DWRITE_FONT_AXIS_TAG_WIDTH, 80.0f }}, 650.0f, 80.0f,
+                DWRITE_FONT_STRETCH_CONDENSED, L"Bold Condensed", 48 },
+        { {{ DWRITE_FONT_AXIS_TAG_WIDTH, 87.0f }}, 400.0f, 87.0f, DWRITE_FONT_STRETCH_SEMI_CONDENSED, L"Condensed", 131 },
+        /* outside of the range */
+        { {{ DWRITE_FONT_AXIS_TAG_WEIGHT, 2000.0f }, { DWRITE_FONT_AXIS_TAG_WIDTH, 10.0f }}, 700.0f, 75.0f,
+                DWRITE_FONT_STRETCH_CONDENSED, L"Bold Condensed", 40 },
+        /* axes that can't vary */
+        { {{ DWRITE_FONT_AXIS_TAG_ITALIC, 1.0f }, { DWRITE_FONT_AXIS_TAG_SLANT, -10.0f }}, 400.0f, 100.0f,
+                DWRITE_FONT_STRETCH_NORMAL, L"Regular", 100 },
+    };
+    IDWriteFontFaceReference1 *reference;
+    IDWriteFontCollection2 *collection;
+    IDWriteFontSetBuilder1 *builder;
+    DWRITE_FONT_AXIS_VALUE values[4];
+    DWRITE_GLYPH_METRICS metrics;
+    IDWriteLocalizedStrings *str;
+    IDWriteFontFamily2 *family;
+    IDWriteFontFace *fontface;
+    IDWriteFontFace5 *face, *face2;
+    IDWriteFactory6 *factory;
+    unsigned int i, j, count;
+    IDWriteFontFile *file;
+    IDWriteFontSet1 *set;
+    IDWriteFont3 *font;
+    UINT32 codepoint;
+    BOOL exists, ret;
+    UINT16 glyph;
+    WCHAR *path;
+    ULONG ref;
+    HRESULT hr;
+
+    if (!(factory = create_factory_iid(&IID_IDWriteFactory6)))
+    {
+        win_skip("IDWriteFactory6 is not supported.\n");
+        return;
+    }
+
+    path = create_testfontfile_resource(L"wine_variable.ttf", 2);
+    hr = IDWriteFactory6_CreateFontFileReference(factory, path, NULL, &file);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+
+    /* Every named style is a font of its own. */
+    hr = IDWriteFactory5_CreateFontSetBuilder((IDWriteFactory5 *)factory, &builder);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IDWriteFontSetBuilder1_AddFontFile(builder, file);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IDWriteFontSetBuilder1_CreateFontSet(builder, (IDWriteFontSet **)&set);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    IDWriteFontSetBuilder1_Release(builder);
+    count = IDWriteFontSet1_GetFontCount(set);
+    ok(count == ARRAY_SIZE(styles), "Unexpected font count %u.\n", count);
+
+    for (i = 0; i < min(count, ARRAY_SIZE(styles)); ++i)
+    {
+        winetest_push_context("Style %u", i);
+        hr = IDWriteFontSet_GetPropertyValues((IDWriteFontSet *)set, i, DWRITE_FONT_PROPERTY_ID_WIN32_FAMILY_NAME, &exists, &str);
+        ok(hr == S_OK && exists, "Unexpected hr %#lx, exists %d.\n", hr, exists);
+        check_font_string(str, styles[i].win32_family);
+        hr = IDWriteFontSet_GetPropertyValues((IDWriteFontSet *)set, i, DWRITE_FONT_PROPERTY_ID_POSTSCRIPT_NAME, &exists, &str);
+        ok(hr == S_OK && exists, "Unexpected hr %#lx, exists %d.\n", hr, exists);
+        check_font_string(str, styles[i].postscript_name);
+        winetest_pop_context();
+    }
+
+    /* They are all in one family. */
+    hr = IDWriteFactory6_CreateFontCollectionFromFontSet(factory, (IDWriteFontSet *)set,
+            DWRITE_FONT_FAMILY_MODEL_TYPOGRAPHIC, &collection);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    IDWriteFontSet1_Release(set);
+    count = IDWriteFontCollection2_GetFontFamilyCount(collection);
+    ok(count == 1, "Unexpected family count %u.\n", count);
+    hr = IDWriteFontCollection2_GetFontFamily(collection, 0, &family);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    hr = IDWriteFontFamily2_GetFamilyNames(family, &str);
+    ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+    check_font_string(str, L"WineTestVariable");
+    count = IDWriteFontFamily2_GetFontCount(family);
+    ok(count == ARRAY_SIZE(styles), "Unexpected font count %u.\n", count);
+
+    for (i = 0; i < count; ++i)
+    {
+        WCHAR name[64] = {0};
+
+        hr = IDWriteFontFamily2_GetFont(family, i, &font);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        IDWriteFont3_GetFaceNames(font, &str);
+        IDWriteLocalizedStrings_GetString(str, 0, name, ARRAY_SIZE(name));
+        IDWriteLocalizedStrings_Release(str);
+        for (j = 0; j < ARRAY_SIZE(styles); ++j) if (!wcscmp(name, styles[j].face_name)) break;
+        ok(j < ARRAY_SIZE(styles), "Unexpected face name %s.\n", debugstr_w(name));
+        if (j == ARRAY_SIZE(styles))
+        {
+            IDWriteFont3_Release(font);
+            continue;
+        }
+
+        winetest_push_context("Style %s", debugstr_w(name));
+        ok(IDWriteFont3_GetWeight(font) == styles[j].weight, "Unexpected weight %d.\n", IDWriteFont3_GetWeight(font));
+        ok(IDWriteFont3_GetStretch(font) == styles[j].stretch, "Unexpected stretch %d.\n", IDWriteFont3_GetStretch(font));
+        ok(!IDWriteFont3_GetSimulations(font), "Unexpected simulations.\n");
+
+        hr = IDWriteFont3_CreateFontFace(font, (IDWriteFontFace3 **)&fontface);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        hr = IDWriteFontFace_QueryInterface(fontface, &IID_IDWriteFontFace5, (void **)&face);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        ok(!IDWriteFontFace5_GetIndex(face), "Unexpected index.\n");
+        ret = IDWriteFontFace5_HasVariations(face);
+        ok(ret, "Expected variations.\n");
+        ok(IDWriteFontFace5_GetFontAxisValueCount(face) == 4, "Unexpected axis count.\n");
+        hr = IDWriteFontFace5_GetFontAxisValues(face, values, 3);
+        ok(hr == E_NOT_SUFFICIENT_BUFFER, "Unexpected hr %#lx.\n", hr);
+        hr = IDWriteFontFace5_GetFontAxisValues(face, values, 4);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        ok(values[0].axisTag == DWRITE_FONT_AXIS_TAG_WEIGHT && values[0].value == styles[j].weight,
+                "Unexpected value %s %f.\n", debugstr_an((char *)&values[0].axisTag, 4), values[0].value);
+        ok(values[1].axisTag == DWRITE_FONT_AXIS_TAG_WIDTH && values[1].value == styles[j].width,
+                "Unexpected value %s %f.\n", debugstr_an((char *)&values[1].axisTag, 4), values[1].value);
+        codepoint = 'A';
+        IDWriteFontFace5_GetGlyphIndices(face, &codepoint, 1, &glyph);
+        hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, &glyph, 1, &metrics, FALSE);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        ok(metrics.rightSideBearing == styles[j].rsb, "Unexpected right side bearing %d.\n", metrics.rightSideBearing);
+        IDWriteFontFace5_Release(face);
+        IDWriteFontFace_Release(fontface);
+        IDWriteFont3_Release(font);
+        winetest_pop_context();
+    }
+    IDWriteFontFamily2_Release(family);
+    IDWriteFontCollection2_Release(collection);
+
+    /* Any other values can be used too. */
+    for (i = 0; i < ARRAY_SIZE(faces); ++i)
+    {
+        winetest_push_context("Face %u", i);
+        hr = IDWriteFactory6_CreateFontFaceReference(factory, file, 0, DWRITE_FONT_SIMULATIONS_NONE, faces[i].values,
+                faces[i].values[1].axisTag ? 2 : 1, &reference);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        hr = IDWriteFontFaceReference1_CreateFontFace(reference, &face);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        hr = IDWriteFontFaceReference1_CreateFontFace(reference, &face2);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        ret = IDWriteFontFace5_Equals(face, (IDWriteFontFace *)face2);
+        ok(ret, "Expected equal font faces.\n");
+        IDWriteFontFace5_Release(face2);
+        IDWriteFontFaceReference1_Release(reference);
+
+        hr = IDWriteFontFace5_GetFontAxisValues(face, values, 4);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        ok(values[0].value == faces[i].weight, "Unexpected weight %f.\n", values[0].value);
+        ok(values[1].value == faces[i].width, "Unexpected width %f.\n", values[1].value);
+        ok(values[2].value == 0.0f, "Unexpected italic value %f.\n", values[2].value);
+        ok(values[3].value == 0.0f, "Unexpected slant value %f.\n", values[3].value);
+        ok(IDWriteFontFace5_GetWeight(face) == faces[i].weight, "Unexpected weight %d.\n", IDWriteFontFace5_GetWeight(face));
+        ok(IDWriteFontFace5_GetStretch(face) == faces[i].stretch, "Unexpected stretch %d.\n", IDWriteFontFace5_GetStretch(face));
+        IDWriteFontFace5_GetFaceNames(face, &str);
+        check_font_string(str, faces[i].face_name);
+        codepoint = 'A';
+        IDWriteFontFace5_GetGlyphIndices(face, &codepoint, 1, &glyph);
+        hr = IDWriteFontFace5_GetDesignGlyphMetrics(face, &glyph, 1, &metrics, FALSE);
+        ok(hr == S_OK, "Unexpected hr %#lx.\n", hr);
+        ok(metrics.rightSideBearing == faces[i].rsb, "Unexpected right side bearing %d.\n", metrics.rightSideBearing);
+        IDWriteFontFace5_Release(face);
+        winetest_pop_context();
+    }
+
+    IDWriteFontFile_Release(file);
+    ref = IDWriteFactory6_Release(factory);
+    ok(!ref, "Factory wasn't released, %lu.\n", ref);
+    DELETE_FONTFILE(path);
+}
+
 START_TEST(font)
 {
     IDWriteFactory *factory;
@@ -10885,6 +11105,7 @@ START_TEST(font)
     test_CreateFontCollectionFromFontSet();
     test_GetMatchingFontsByLOGFONT();
     test_font_download_queue();
+    test_variable_font();
 
     IDWriteFactory_Release(factory);
 }

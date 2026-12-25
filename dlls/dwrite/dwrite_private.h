@@ -174,6 +174,8 @@ struct fontface_desc
     IDWriteFontFileStream *stream;
     UINT32 index;
     DWRITE_FONT_SIMULATIONS simulations;
+    const DWRITE_FONT_AXIS_VALUE *axis_values; /* values that are missing have their defaults */
+    unsigned int axis_values_count;
     struct dwrite_font_data *font_data; /* could be NULL when face is created directly with IDWriteFactory::CreateFontFace() */
 };
 
@@ -282,6 +284,7 @@ struct dwrite_fontface
 
     USHORT simulations;
     DWRITE_FONT_FACE_TYPE type;
+    struct dwrite_font_axes *axes;
     DWRITE_FONT_METRICS1 metrics;
     DWRITE_CARET_METRICS caret;
     struct
@@ -361,7 +364,13 @@ extern HRESULT create_fontfacereference(IDWriteFactory7 *factory, IDWriteFontFil
         DWRITE_FONT_SIMULATIONS simulations, DWRITE_FONT_AXIS_VALUE const *axis_values, UINT32 axis_values_count,
         IDWriteFontFaceReference1 **reference);
 extern HRESULT factory_get_cached_fontface(IDWriteFactory7 *factory, IDWriteFontFile * const *files, UINT32 num_files,
-        DWRITE_FONT_SIMULATIONS simulations, struct list **cache, REFIID riid, void **obj);
+        DWRITE_FONT_SIMULATIONS simulations, const DWRITE_FONT_AXIS_VALUE *axis_values, unsigned int axis_values_count,
+        struct list **cache, REFIID riid, void **obj);
+extern HRESULT factory_create_fontface(IDWriteFactory7 *factory, DWRITE_FONT_FACE_TYPE face_type, IDWriteFontFile *file,
+        UINT32 index, DWRITE_FONT_SIMULATIONS simulations, const DWRITE_FONT_AXIS_VALUE *axis_values,
+        unsigned int axis_values_count, IDWriteFontFace **fontface);
+extern BOOL fontface_has_axis_values(IDWriteFontFace5 *iface, const DWRITE_FONT_AXIS_VALUE *axis_values,
+        unsigned int axis_values_count);
 extern void factory_detach_fontcollection(IDWriteFactory7 *factory, IDWriteFontCollection3 *collection);
 extern void factory_detach_gdiinterop(IDWriteFactory7 *factory, IDWriteGdiInterop1 *interop);
 extern struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *factory, struct list *fontfaces,
@@ -511,7 +520,41 @@ struct dwrite_var_axis
     float default_value;
     float min_value;
     float max_value;
-    unsigned int attributes;
+    unsigned int attributes; /* DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE if the font has it in its 'fvar' table */
+    unsigned int fvar_index;
+};
+
+struct dwrite_font_axes
+{
+    LONG refcount;
+    unsigned int count;
+    unsigned int var_count;  /* how many of them can vary */
+    struct dwrite_var_axis *axis;
+    DWRITE_FONT_AXIS_VALUE *values;
+};
+
+extern void opentype_get_font_metrics(struct file_stream_desc *stream_desc, const struct dwrite_font_axes *axes,
+        DWRITE_FONT_METRICS1 *metrics, DWRITE_CARET_METRICS *caret);
+
+enum font_style_name
+{
+    FONT_STYLE_TYPOGRAPHIC_FAMILY,
+    FONT_STYLE_TYPOGRAPHIC_FACE,
+    FONT_STYLE_WWS_FAMILY,
+    FONT_STYLE_WWS_FACE,
+    FONT_STYLE_WIN32_FAMILY,
+    FONT_STYLE_WIN32_FACE,
+    FONT_STYLE_FULL_NAME,
+    FONT_STYLE_POSTSCRIPT_NAME,
+    FONT_STYLE_NAME_COUNT,
+};
+
+struct dwrite_font_style
+{
+    DWRITE_FONT_WEIGHT weight;
+    DWRITE_FONT_STRETCH stretch;
+    DWRITE_FONT_STYLE style;
+    IDWriteLocalizedStrings *names[FONT_STYLE_NAME_COUNT];
 };
 
 extern HRESULT opentype_analyze_font(IDWriteFontFileStream*,BOOL*,DWRITE_FONT_FILE_TYPE*,DWRITE_FONT_FACE_TYPE*,UINT32*);
@@ -519,7 +562,6 @@ extern HRESULT opentype_try_get_font_table(const struct file_stream_desc *stream
         void **context, UINT32 *size, BOOL *exists);
 extern void opentype_get_font_properties(const struct file_stream_desc *stream_desc,
         struct dwrite_font_props *props);
-extern void opentype_get_font_metrics(struct file_stream_desc*,DWRITE_FONT_METRICS1*,DWRITE_CARET_METRICS*);
 extern void opentype_get_font_typo_metrics(struct file_stream_desc *stream_desc, unsigned int *ascent,
         unsigned int *descent);
 extern HRESULT opentype_get_font_info_strings(const struct file_stream_desc *stream_desc,
@@ -527,6 +569,7 @@ extern HRESULT opentype_get_font_info_strings(const struct file_stream_desc *str
 extern HRESULT opentype_get_font_familyname(const struct file_stream_desc *desc, DWRITE_FONT_FAMILY_MODEL family_model,
         IDWriteLocalizedStrings **names);
 extern HRESULT opentype_get_font_facename(struct file_stream_desc*,WCHAR*,IDWriteLocalizedStrings**);
+extern void get_logfont_facename(IDWriteLocalizedStrings *names, WCHAR *lfname);
 extern void opentype_get_typographic_features(struct ot_gsubgpos_table *table, unsigned int script_index,
         unsigned int language_index, struct tag_array *tags);
 extern BOOL opentype_get_vdmx_size(const struct dwrite_fonttable *table, INT ppem, UINT16 *ascent,
@@ -540,10 +583,20 @@ extern DWRITE_CONTAINER_TYPE opentype_analyze_container_type(void const *, UINT3
 extern HRESULT opentype_get_kerning_pairs(struct dwrite_fontface *fontface, unsigned int count,
         const UINT16 *glyphs, INT32 *values);
 extern BOOL opentype_has_kerning_pairs(struct dwrite_fontface *fontface);
-extern HRESULT opentype_get_font_var_axis(const struct file_stream_desc *stream_desc, struct dwrite_var_axis **axis,
-        unsigned int *axis_count);
+extern HRESULT opentype_get_font_axes(const struct file_stream_desc *stream_desc, const struct dwrite_font_props *props,
+        const DWRITE_FONT_AXIS_VALUE *values, unsigned int value_count, struct dwrite_font_axes **axes);
+extern struct dwrite_font_axes *addref_font_axes(struct dwrite_font_axes *axes);
+extern void release_font_axes(struct dwrite_font_axes *axes);
+extern BOOL font_axes_match(const struct dwrite_font_axes *axes, const DWRITE_FONT_AXIS_VALUE *values, unsigned int count);
+extern void font_axes_get_variable_values(const struct dwrite_font_axes *axes, float *values);
+extern unsigned int opentype_get_instance_count(const struct file_stream_desc *stream_desc);
+extern HRESULT opentype_get_instance_axis_values(const struct file_stream_desc *stream_desc, unsigned int index,
+        DWRITE_FONT_AXIS_VALUE **values, unsigned int *count);
+extern HRESULT opentype_get_font_style(const struct file_stream_desc *stream_desc, const struct dwrite_font_axes *axes,
+        const struct dwrite_font_props *props, struct dwrite_font_style *style);
+extern void release_font_style(struct dwrite_font_style *style);
 extern unsigned int opentype_get_index_from_gdi(IDWriteFontFileStream *stream, DWRITE_FONT_FACE_TYPE face_type,
-        unsigned int face_count, unsigned int index);
+        unsigned int face_count, unsigned int index, unsigned int *instance);
 extern bool opentype_is_whitespace(unsigned int codepoint);
 extern float opentype_get_width_axis_value(DWRITE_FONT_STRETCH stretch);
 

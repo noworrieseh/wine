@@ -929,7 +929,8 @@ void factory_unlock(IDWriteFactory7 *iface)
 }
 
 HRESULT factory_get_cached_fontface(IDWriteFactory7 *iface, IDWriteFontFile * const *font_files, UINT32 index,
-        DWRITE_FONT_SIMULATIONS simulations, struct list **cached_list, REFIID riid, void **obj)
+        DWRITE_FONT_SIMULATIONS simulations, const DWRITE_FONT_AXIS_VALUE *axis_values, unsigned int axis_values_count,
+        struct list **cached_list, REFIID riid, void **obj)
 {
     struct dwritefactory *factory = impl_from_IDWriteFactory7(iface);
     struct fontfacecached *cached;
@@ -979,6 +980,8 @@ HRESULT factory_get_cached_fontface(IDWriteFactory7 *iface, IDWriteFontFile * co
         /* skip earlier */
         if (cached_face_index != index || cached_simulations != simulations)
             continue;
+        if (!fontface_has_axis_values(cached->fontface, axis_values, axis_values_count))
+            continue;
 
         hr = IDWriteFontFace5_GetFiles(cached->fontface, &count, &file);
         if (FAILED(hr))
@@ -1022,9 +1025,9 @@ struct fontfacecached *factory_cache_fontface(IDWriteFactory7 *iface, struct lis
     return cached;
 }
 
-static HRESULT WINAPI dwritefactory_CreateFontFace(IDWriteFactory7 *iface, DWRITE_FONT_FACE_TYPE req_facetype,
-    UINT32 files_number, IDWriteFontFile* const* font_files, UINT32 index, DWRITE_FONT_SIMULATIONS simulations,
-    IDWriteFontFace **fontface)
+HRESULT factory_create_fontface(IDWriteFactory7 *iface, DWRITE_FONT_FACE_TYPE req_facetype, IDWriteFontFile *file,
+        UINT32 index, DWRITE_FONT_SIMULATIONS simulations, const DWRITE_FONT_AXIS_VALUE *axis_values,
+        unsigned int axis_values_count, IDWriteFontFace **fontface)
 {
     DWRITE_FONT_FILE_TYPE file_type;
     DWRITE_FONT_FACE_TYPE face_type;
@@ -1034,9 +1037,6 @@ static HRESULT WINAPI dwritefactory_CreateFontFace(IDWriteFactory7 *iface, DWRIT
     BOOL is_supported;
     UINT32 face_count;
     HRESULT hr;
-
-    TRACE("%p, %d, %u, %p, %u, %#x, %p.\n", iface, req_facetype, files_number, font_files, index,
-        simulations, fontface);
 
     *fontface = NULL;
 
@@ -1049,7 +1049,7 @@ static HRESULT WINAPI dwritefactory_CreateFontFace(IDWriteFactory7 *iface, DWRIT
     if (!is_simulation_valid(simulations))
         return E_INVALIDARG;
 
-    if (FAILED(hr = get_filestream_from_file(*font_files, &stream)))
+    if (FAILED(hr = get_filestream_from_file(file, &stream)))
         return hr;
 
     /* check actual file/face type */
@@ -1069,23 +1069,35 @@ static HRESULT WINAPI dwritefactory_CreateFontFace(IDWriteFactory7 *iface, DWRIT
         goto failed;
     }
 
-    hr = factory_get_cached_fontface(iface, font_files, index, simulations, &fontfaces,
+    hr = factory_get_cached_fontface(iface, &file, index, simulations, axis_values, axis_values_count, &fontfaces,
             &IID_IDWriteFontFace, (void **)fontface);
     if (hr != S_FALSE)
         goto failed;
 
     desc.factory = iface;
     desc.face_type = req_facetype;
-    desc.file = *font_files;
+    desc.file = file;
     desc.stream = stream;
     desc.index = index;
     desc.simulations = simulations;
+    desc.axis_values = axis_values;
+    desc.axis_values_count = axis_values_count;
     desc.font_data = NULL;
     hr = create_fontface(&desc, fontfaces, (IDWriteFontFace5 **)fontface);
 
 failed:
     IDWriteFontFileStream_Release(stream);
     return hr;
+}
+
+static HRESULT WINAPI dwritefactory_CreateFontFace(IDWriteFactory7 *iface, DWRITE_FONT_FACE_TYPE req_facetype,
+    UINT32 files_number, IDWriteFontFile* const* font_files, UINT32 index, DWRITE_FONT_SIMULATIONS simulations,
+    IDWriteFontFace **fontface)
+{
+    TRACE("%p, %d, %u, %p, %u, %#x, %p.\n", iface, req_facetype, files_number, font_files, index,
+        simulations, fontface);
+
+    return factory_create_fontface(iface, req_facetype, *font_files, index, simulations, NULL, 0, fontface);
 }
 
 static HRESULT WINAPI dwritefactory_CreateRenderingParams(IDWriteFactory7 *iface, IDWriteRenderingParams **params)

@@ -20,6 +20,7 @@
 
 #define COBJMACROS
 
+#include <math.h>
 #include <stdint.h>
 #include <intrin.h>
 #include "dwrite_private.h"
@@ -47,6 +48,8 @@ WINE_DEFAULT_DEBUG_CHANNEL(dwrite);
 #define MS_META_TAG DWRITE_MAKE_OPENTYPE_TAG('m','e','t','a')
 #define MS_KERN_TAG DWRITE_MAKE_OPENTYPE_TAG('k','e','r','n')
 #define MS_FVAR_TAG DWRITE_MAKE_OPENTYPE_TAG('f','v','a','r')
+#define MS_AVAR_TAG DWRITE_MAKE_OPENTYPE_TAG('a','v','a','r')
+#define MS_MVAR_TAG DWRITE_MAKE_OPENTYPE_TAG('M','V','A','R')
 #define MS_STAT_TAG DWRITE_MAKE_OPENTYPE_TAG('S','T','A','T')
 
 /* 'sbix' formats */
@@ -1198,7 +1201,8 @@ enum OPENTYPE_STRING_ID
     OPENTYPE_STRING_SAMPLE_TEXT,
     OPENTYPE_STRING_POSTSCRIPT_CID_NAME,
     OPENTYPE_STRING_WWS_FAMILY_NAME,
-    OPENTYPE_STRING_WWS_SUBFAMILY_NAME
+    OPENTYPE_STRING_WWS_SUBFAMILY_NAME,
+    OPENTYPE_STRING_VARIATIONS_POSTSCRIPT_PREFIX = 25,
 };
 
 static const UINT16 dwriteid_to_opentypeid[DWRITE_INFORMATIONAL_STRING_WEIGHT_STRETCH_STYLE_FAMILY_NAME + 1] =
@@ -1304,6 +1308,29 @@ struct var_axis_record
     uint16_t flags;
     uint16_t nameid;
 };
+
+#pragma pack(push,1)
+struct stat_header
+{
+    uint16_t major_version;
+    uint16_t minor_version;
+    uint16_t axis_size;
+    uint16_t axis_count;
+    uint32_t axes_offset;
+    uint16_t value_count;
+    uint32_t value_offsets;
+    uint16_t fallback_name; /* since version 1.1 */
+};
+
+struct stat_axis_record
+{
+    uint32_t tag;
+    uint16_t name_id;
+    uint16_t ordering;
+};
+#pragma pack(pop)
+
+#define STAT_VALUE_ELIDABLE 0x0002
 
 static const void *table_read_ensure(const struct dwrite_fonttable *table, unsigned int offset, unsigned int size)
 {
@@ -2006,9 +2033,179 @@ void opentype_get_font_typo_metrics(struct file_stream_desc *stream_desc, unsign
         IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, os2.context);
 }
 
-void opentype_get_font_metrics(struct file_stream_desc *stream_desc, DWRITE_FONT_METRICS1 *metrics, DWRITE_CARET_METRICS *caret)
+/* Table 'MVAR': how metrics of a variable font follow its axes. */
+struct metrics_variations
+{
+    IDWriteFontFileStream *stream;
+    struct dwrite_fonttable mvar;
+    unsigned int axis_count;
+    float *coords;      /* normalized, -1.0 to 1.0 */
+};
+
+static float table_read_f2dot14(const struct dwrite_fonttable *table, unsigned int offset)
+{
+    return (int16_t)table_read_be_word(table, offset) / 16384.0f;
+}
+
+/* Normalized axis values, adjusted with the segments of table 'avar'. */
+static void opentype_get_normalized_coords(const struct file_stream_desc *stream_desc, const struct dwrite_font_axes *axes,
+        float *coords)
+{
+    unsigned int i, j, count, offset = 8;
+    struct dwrite_fonttable avar;
+    BOOL has_avar;
+
+    opentype_get_font_table(stream_desc, MS_AVAR_TAG, &avar);
+    has_avar = table_read_be_word(&avar, 0) == 1 && table_read_be_word(&avar, 6) == axes->var_count;
+
+    for (i = 0; i < axes->var_count; ++i)
+    {
+        float value, from, to, prev_from = -1.0f, prev_to = -1.0f;
+        const struct dwrite_var_axis *axis;
+
+        for (j = 0; j + 1 < axes->count; ++j)
+            if (axes->axis[j].attributes & DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE && axes->axis[j].fvar_index == i) break;
+        axis = &axes->axis[j];
+        value = axes->values[j].value;
+
+        if (value < axis->default_value)
+            value = (value - axis->default_value) / (axis->default_value - axis->min_value);
+        else if (value > axis->default_value)
+            value = (value - axis->default_value) / (axis->max_value - axis->default_value);
+        else
+            value = 0.0f;
+        coords[i] = value;
+
+        if (!has_avar) continue;
+        count = table_read_be_word(&avar, offset);
+        offset += 2;
+        for (j = 0; j < count; ++j)
+        {
+            from = table_read_f2dot14(&avar, offset + j * 4);
+            to = table_read_f2dot14(&avar, offset + j * 4 + 2);
+            if (value == from)
+            {
+                coords[i] = to;
+                break;
+            }
+            if (value < from)
+            {
+                if (j) coords[i] = prev_to + (to - prev_to) * (value - prev_from) / (from - prev_from);
+                break;
+            }
+            prev_from = from;
+            prev_to = to;
+        }
+        offset += count * 4;
+    }
+
+    if (avar.context) IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, avar.context);
+}
+
+static void metrics_variations_init(struct metrics_variations *var, const struct file_stream_desc *stream_desc,
+        const struct dwrite_font_axes *axes)
+{
+    memset(var, 0, sizeof(*var));
+
+    if (font_axes_match(axes, NULL, 0)) return;
+
+    var->stream = stream_desc->stream;
+    opentype_get_font_table(stream_desc, MS_MVAR_TAG, &var->mvar);
+    if (table_read_be_word(&var->mvar, 0) != 1 || !(var->coords = malloc(axes->var_count * sizeof(*var->coords)))) return;
+
+    var->axis_count = axes->var_count;
+    opentype_get_normalized_coords(stream_desc, axes, var->coords);
+}
+
+static void metrics_variations_release(struct metrics_variations *var)
+{
+    free(var->coords);
+    if (var->mvar.context) IDWriteFontFileStream_ReleaseFileFragment(var->stream, var->mvar.context);
+}
+
+/* How much a region of the axes counts for the current values. */
+static float metrics_variations_get_scalar(const struct metrics_variations *var, unsigned int regions, unsigned int index)
+{
+    unsigned int i, offset;
+    float scalar = 1.0f;
+
+    if (table_read_be_word(&var->mvar, regions) != var->axis_count) return 0.0f;
+    if (index >= table_read_be_word(&var->mvar, regions + 2)) return 0.0f;
+
+    offset = regions + 4 + index * var->axis_count * 6;
+    for (i = 0; i < var->axis_count; ++i, offset += 6)
+    {
+        float start = table_read_f2dot14(&var->mvar, offset);
+        float peak = table_read_f2dot14(&var->mvar, offset + 2);
+        float end = table_read_f2dot14(&var->mvar, offset + 4);
+        float coord = var->coords[i];
+
+        if (peak == 0.0f || coord == peak || start > peak || peak > end || (start < 0.0f && end > 0.0f)) continue;
+        if (coord <= start || coord >= end) return 0.0f;
+        if (coord < peak) scalar *= (coord - start) / (peak - start);
+        else scalar *= (end - coord) / (end - peak);
+    }
+
+    return scalar;
+}
+
+static int metrics_variations_get(const struct metrics_variations *var, const char *name)
+{
+    unsigned int i, record_size, record_count, store, data, item, region_count, word_count, word_size, offset;
+    const struct dwrite_fonttable *table = &var->mvar;
+    float delta = 0.0f;
+    unsigned int tag;
+
+    if (!var->coords) return 0;
+
+    memcpy(&tag, name, sizeof(tag));
+    record_size = table_read_be_word(table, 6);
+    record_count = table_read_be_word(table, 8);
+    store = table_read_be_word(table, 10);
+    if (record_size < 8 || !store || table_read_be_word(table, store) != 1) return 0;
+
+    for (i = 0; i < record_count; ++i)
+        if (table_read_dword(table, 12 + i * record_size) == tag) break;
+    if (i == record_count) return 0;
+
+    data = table_read_be_word(table, 12 + i * record_size + 4);
+    item = table_read_be_word(table, 12 + i * record_size + 6);
+    if (data >= table_read_be_word(table, store + 6)) return 0;
+    data = store + table_read_be_dword(table, store + 8 + data * 4);
+    if (item >= table_read_be_word(table, data)) return 0;
+
+    word_count = table_read_be_word(table, data + 2);
+    word_size = word_count & 0x8000 ? 4 : 2;
+    word_count &= 0x7fff;
+    region_count = table_read_be_word(table, data + 4);
+    if (word_count > region_count) return 0;
+
+    offset = data + 6 + region_count * 2 + item * (word_count * word_size + (region_count - word_count) * word_size / 2);
+    for (i = 0; i < region_count; ++i)
+    {
+        unsigned int size = i < word_count ? word_size : word_size / 2;
+        const uint8_t *ptr;
+        int value;
+
+        if (!(ptr = table_read_ensure(table, offset, size))) return 0;
+        if (size == 4) value = table_read_be_dword(table, offset);
+        else if (size == 2) value = (int16_t)table_read_be_word(table, offset);
+        else value = (int8_t)*ptr;
+        offset += size;
+
+        if (value)
+            delta += value * metrics_variations_get_scalar(var, store + table_read_be_dword(table, store + 2),
+                    table_read_be_word(table, data + 6 + i * 2));
+    }
+
+    return lroundf(delta);
+}
+
+void opentype_get_font_metrics(struct file_stream_desc *stream_desc, const struct dwrite_font_axes *axes,
+        DWRITE_FONT_METRICS1 *metrics, DWRITE_CARET_METRICS *caret)
 {
     struct dwrite_fonttable os2, head, post, hhea;
+    struct metrics_variations var;
 
     memset(metrics, 0, sizeof(*metrics));
 
@@ -2016,6 +2213,7 @@ void opentype_get_font_metrics(struct file_stream_desc *stream_desc, DWRITE_FONT
     opentype_get_font_table(stream_desc, MS_HEAD_TAG, &head);
     opentype_get_font_table(stream_desc, MS_POST_TAG, &post);
     opentype_get_font_table(stream_desc, MS_HHEA_TAG, &hhea);
+    metrics_variations_init(&var, stream_desc, axes);
 
     if (head.data)
     {
@@ -2033,6 +2231,9 @@ void opentype_get_font_metrics(struct file_stream_desc *stream_desc, DWRITE_FONT
             caret->slopeRise = table_read_be_word(&hhea, FIELD_OFFSET(struct tt_hhea, caretSlopeRise));
             caret->slopeRun = table_read_be_word(&hhea, FIELD_OFFSET(struct tt_hhea, caretSlopeRun));
             caret->offset = table_read_be_word(&hhea, FIELD_OFFSET(struct tt_hhea, caretOffset));
+            caret->slopeRise += metrics_variations_get(&var, "hcrs");
+            caret->slopeRun += metrics_variations_get(&var, "hcrn");
+            caret->offset += metrics_variations_get(&var, "hcof");
         }
         else
             memset(caret, 0, sizeof(*caret));
@@ -2057,32 +2258,50 @@ void opentype_get_font_metrics(struct file_stream_desc *stream_desc, DWRITE_FONT
                     table_read_be_word(&hhea, FIELD_OFFSET(struct tt_hhea, linegap)) - metrics->ascent - metrics->descent;
             metrics->lineGap = linegap > 0 ? linegap : 0;
         }
+        /* The estimated line gap stays that of the default style. */
+        metrics->ascent += metrics_variations_get(&var, "hcla");
+        metrics->descent += metrics_variations_get(&var, "hcld");
 
-        metrics->strikethroughPosition  = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, yStrikeoutPosition));
-        metrics->strikethroughThickness = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, yStrikeoutSize));
-        metrics->subscriptPositionX = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, ySubscriptXOffset));
+        metrics->strikethroughPosition  = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, yStrikeoutPosition))
+                + metrics_variations_get(&var, "stro");
+        metrics->strikethroughThickness = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, yStrikeoutSize))
+                + metrics_variations_get(&var, "strs");
+        metrics->subscriptPositionX = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, ySubscriptXOffset))
+                + metrics_variations_get(&var, "sbxo");
         /* Y offset is stored as positive offset below baseline */
-        metrics->subscriptPositionY = -table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, ySubscriptYOffset));
-        metrics->subscriptSizeX = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, ySubscriptXSize));
-        metrics->subscriptSizeY = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, ySubscriptYSize));
-        metrics->superscriptPositionX = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, ySuperscriptXOffset));
-        metrics->superscriptPositionY = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, ySuperscriptYOffset));
-        metrics->superscriptSizeX = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, ySuperscriptXSize));
-        metrics->superscriptSizeY = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, ySuperscriptYSize));
+        metrics->subscriptPositionY = -table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, ySubscriptYOffset))
+                - metrics_variations_get(&var, "sbyo");
+        metrics->subscriptSizeX = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, ySubscriptXSize))
+                + metrics_variations_get(&var, "sbxs");
+        metrics->subscriptSizeY = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, ySubscriptYSize))
+                + metrics_variations_get(&var, "sbys");
+        metrics->superscriptPositionX = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, ySuperscriptXOffset))
+                + metrics_variations_get(&var, "spxo");
+        metrics->superscriptPositionY = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, ySuperscriptYOffset))
+                + metrics_variations_get(&var, "spyo");
+        metrics->superscriptSizeX = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, ySuperscriptXSize))
+                + metrics_variations_get(&var, "spxs");
+        metrics->superscriptSizeY = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, ySuperscriptYSize))
+                + metrics_variations_get(&var, "spys");
 
         /* version 2 fields */
         if (version >= 2)
         {
             metrics->capHeight = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, sCapHeight));
             metrics->xHeight   = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, sxHeight));
+            metrics->capHeight += metrics_variations_get(&var, "cpht");
+            metrics->xHeight += metrics_variations_get(&var, "xhgt");
         }
 
         if (table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, fsSelection)) & OS2_FSSELECTION_USE_TYPO_METRICS)
         {
             SHORT descent = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, sTypoDescender));
-            metrics->ascent = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, sTypoAscender));
+            descent += metrics_variations_get(&var, "hdsc");
+            metrics->ascent = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, sTypoAscender))
+                    + metrics_variations_get(&var, "hasc");
             metrics->descent = descent < 0 ? -descent : 0;
-            metrics->lineGap = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, sTypoLineGap));
+            metrics->lineGap = table_read_be_word(&os2, FIELD_OFFSET(struct tt_os2, sTypoLineGap))
+                    + metrics_variations_get(&var, "hlgp");
             metrics->hasTypographicMetrics = TRUE;
         }
     }
@@ -2100,6 +2319,8 @@ void opentype_get_font_metrics(struct file_stream_desc *stream_desc, DWRITE_FONT
     {
         metrics->underlinePosition = table_read_be_word(&post, FIELD_OFFSET(struct tt_post, underlinePosition));
         metrics->underlineThickness = table_read_be_word(&post, FIELD_OFFSET(struct tt_post, underlineThickness));
+        metrics->underlinePosition += metrics_variations_get(&var, "undo");
+        metrics->underlineThickness += metrics_variations_get(&var, "unds");
     }
 
     if (metrics->underlineThickness == 0)
@@ -2121,6 +2342,7 @@ void opentype_get_font_metrics(struct file_stream_desc *stream_desc, DWRITE_FONT
         IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, post.context);
     if (hhea.data)
         IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, hhea.context);
+    metrics_variations_release(&var);
 }
 
 void opentype_get_font_properties(const struct file_stream_desc *stream_desc, struct dwrite_font_props *props)
@@ -2729,6 +2951,37 @@ HRESULT opentype_get_font_familyname(const struct file_stream_desc *stream_desc,
 
 /* FaceName locating order is WWS Face Name -> Preferred Face Name -> Face Name. If font claims to
    have 'Preferred Face Name' in WWS format, then WWS name is not used. */
+void get_logfont_facename(IDWriteLocalizedStrings *names, WCHAR *lfname)
+{
+    WCHAR localeW[LOCALE_NAME_MAX_LENGTH];
+    BOOL exists = FALSE;
+    UINT32 index;
+
+    *lfname = 0;
+
+    /* User locale is preferred, with fallback to en-us. */
+    if (GetSystemDefaultLocaleName(localeW, ARRAY_SIZE(localeW)))
+        IDWriteLocalizedStrings_FindLocaleName(names, localeW, &index, &exists);
+
+    if (!exists)
+        IDWriteLocalizedStrings_FindLocaleName(names, L"en-us", &index, &exists);
+
+    if (exists)
+    {
+        UINT32 length = 0;
+        WCHAR *nameW;
+
+        IDWriteLocalizedStrings_GetStringLength(names, index, &length);
+        if ((nameW = malloc((length + 1) * sizeof(WCHAR))))
+        {
+            *nameW = 0;
+            IDWriteLocalizedStrings_GetString(names, index, nameW, length + 1);
+            lstrcpynW(lfname, nameW, LF_FACESIZE);
+            free(nameW);
+        }
+    }
+}
+
 HRESULT opentype_get_font_facename(struct file_stream_desc *stream_desc, WCHAR *lfname, IDWriteLocalizedStrings **names)
 {
     struct dwrite_fonttable os2, name;
@@ -2755,36 +3008,10 @@ HRESULT opentype_get_font_facename(struct file_stream_desc *stream_desc, WCHAR *
     if (FAILED(hr))
         hr = opentype_get_font_strings_from_id(&name, OPENTYPE_STRING_FAMILY_NAME, names);
 
-    /* User locale is preferred, with fallback to en-us. */
     *lfname = 0;
     if (SUCCEEDED(opentype_get_font_strings_from_id(&name, OPENTYPE_STRING_FAMILY_NAME, &lfnames)))
     {
-        WCHAR localeW[LOCALE_NAME_MAX_LENGTH];
-        UINT32 index;
-        BOOL exists;
-
-        exists = FALSE;
-        if (GetSystemDefaultLocaleName(localeW, ARRAY_SIZE(localeW)))
-            IDWriteLocalizedStrings_FindLocaleName(lfnames, localeW, &index, &exists);
-
-        if (!exists)
-            IDWriteLocalizedStrings_FindLocaleName(lfnames, L"en-us", &index, &exists);
-
-        if (exists) {
-            UINT32 length = 0;
-            WCHAR *nameW;
-
-            IDWriteLocalizedStrings_GetStringLength(lfnames, index, &length);
-            nameW = malloc((length + 1) * sizeof(WCHAR));
-            if (nameW)
-            {
-                *nameW = 0;
-                IDWriteLocalizedStrings_GetString(lfnames, index, nameW, length + 1);
-                lstrcpynW(lfname, nameW, LF_FACESIZE);
-                free(nameW);
-            }
-        }
-
+        get_logfont_facename(lfnames, lfname);
         IDWriteLocalizedStrings_Release(lfnames);
     }
 
@@ -6735,15 +6962,6 @@ HRESULT opentype_get_kerning_pairs(struct dwrite_fontface *fontface, unsigned in
     return S_OK;
 }
 
-static void opentype_font_var_add_static_axis(struct dwrite_var_axis **axis, unsigned int *axis_count,
-        unsigned int tag, float value)
-{
-    struct dwrite_var_axis *entry = &(*axis)[(*axis_count)++];
-    entry->tag = tag;
-    entry->min_value = entry->max_value = entry->default_value = value;
-    entry->attributes = 0;
-}
-
 float opentype_get_width_axis_value(DWRITE_FONT_STRETCH stretch)
 {
     static const float values[] =
@@ -6762,100 +6980,753 @@ float opentype_get_width_axis_value(DWRITE_FONT_STRETCH stretch)
     return values[stretch];
 }
 
-HRESULT opentype_get_font_var_axis(const struct file_stream_desc *stream_desc, struct dwrite_var_axis **axis,
-        unsigned int *axis_count)
+struct stat_table
 {
-    BOOL has_wght = FALSE, has_wdth = FALSE, has_slnt = FALSE, has_ital = FALSE;
-    const struct var_axis_record *records;
+    const struct dwrite_fonttable *table;
+    unsigned int axis_count;
+    unsigned int axis_size;
+    unsigned int axes_offset;
+    unsigned int value_count;
+    unsigned int value_offsets;
+    unsigned int fallback_name;
+};
+
+struct stat_value
+{
+    unsigned int offset;
+    unsigned int format;
+    unsigned int axis;    /* number of axes for format 4 */
+    unsigned int flags;
+    unsigned int name_id;
+    int value;
+    int min_value;        /* format 2 */
+    int max_value;
+};
+
+/* Table 'STAT', which describes the styles of a font family. */
+static BOOL opentype_get_stat(const struct file_stream_desc *stream_desc, struct dwrite_fonttable *table,
+        struct stat_table *stat)
+{
+    opentype_get_font_table(stream_desc, MS_STAT_TAG, table);
+
+    if (!table_read_ensure(table, 0, FIELD_OFFSET(struct stat_header, fallback_name))) return FALSE;
+    if (table_read_be_word(table, FIELD_OFFSET(struct stat_header, major_version)) != 1) return FALSE;
+
+    stat->table = table;
+    stat->axis_size = table_read_be_word(table, FIELD_OFFSET(struct stat_header, axis_size));
+    stat->axis_count = table_read_be_word(table, FIELD_OFFSET(struct stat_header, axis_count));
+    stat->axes_offset = table_read_be_dword(table, FIELD_OFFSET(struct stat_header, axes_offset));
+    stat->value_count = table_read_be_word(table, FIELD_OFFSET(struct stat_header, value_count));
+    stat->value_offsets = table_read_be_dword(table, FIELD_OFFSET(struct stat_header, value_offsets));
+    stat->fallback_name = 0;
+    if (table_read_be_word(table, FIELD_OFFSET(struct stat_header, minor_version)))
+        stat->fallback_name = table_read_be_word(table, FIELD_OFFSET(struct stat_header, fallback_name));
+
+    if (stat->axis_size < sizeof(struct stat_axis_record)) return FALSE;
+    if (stat->axis_count && !table_read_ensure(table, stat->axes_offset, stat->axis_count * stat->axis_size)) return FALSE;
+    if (stat->value_count && !table_read_ensure(table, stat->value_offsets, stat->value_count * sizeof(uint16_t)))
+        return FALSE;
+
+    return TRUE;
+}
+
+static unsigned int stat_get_axis_tag(const struct stat_table *stat, unsigned int index)
+{
+    return table_read_dword(stat->table, stat->axes_offset + index * stat->axis_size +
+            FIELD_OFFSET(struct stat_axis_record, tag));
+}
+
+static unsigned int stat_get_axis_ordering(const struct stat_table *stat, unsigned int index)
+{
+    return table_read_be_word(stat->table, stat->axes_offset + index * stat->axis_size +
+            FIELD_OFFSET(struct stat_axis_record, ordering));
+}
+
+/* Index of an axis from its position in the names of the styles. */
+static unsigned int stat_get_ordered_axis(const struct stat_table *stat, unsigned int position)
+{
+    unsigned int i, j, count, ordering;
+
+    for (i = 0; i < stat->axis_count; ++i)
+    {
+        ordering = stat_get_axis_ordering(stat, i);
+        for (j = count = 0; j < stat->axis_count; ++j)
+        {
+            unsigned int other = stat_get_axis_ordering(stat, j);
+            if (other < ordering || (other == ordering && j < i)) ++count;
+        }
+        if (count == position) break;
+    }
+
+    return i;
+}
+
+static BOOL stat_get_value(const struct stat_table *stat, unsigned int index, struct stat_value *value)
+{
+    static const unsigned int min_size[] = { 0, 12, 20, 16, 8 };
+    unsigned int size;
+
+    value->offset = stat->value_offsets + table_read_be_word(stat->table, stat->value_offsets + index * sizeof(uint16_t));
+    value->format = table_read_be_word(stat->table, value->offset);
+    if (!value->format || value->format >= ARRAY_SIZE(min_size)) return FALSE;
+    value->axis = table_read_be_word(stat->table, value->offset + 2);
+    size = min_size[value->format];
+    if (value->format == 4) size += value->axis * 6;
+    if (!table_read_ensure(stat->table, value->offset, size)) return FALSE;
+
+    value->flags = table_read_be_word(stat->table, value->offset + 4);
+    value->name_id = table_read_be_word(stat->table, value->offset + 6);
+    value->value = value->min_value = value->max_value = 0;
+    if (value->format != 4) value->value = table_read_be_dword(stat->table, value->offset + 8);
+    if (value->format == 2)
+    {
+        value->min_value = table_read_be_dword(stat->table, value->offset + 12);
+        value->max_value = table_read_be_dword(stat->table, value->offset + 16);
+    }
+
+    return TRUE;
+}
+
+/* Axis and coordinate of an entry of format 4. */
+static unsigned int stat_get_multi_value(const struct stat_table *stat, const struct stat_value *value, unsigned int index,
+        int *coord)
+{
+    *coord = table_read_be_dword(stat->table, value->offset + 8 + index * 6 + 2);
+    return table_read_be_word(stat->table, value->offset + 8 + index * 6);
+}
+
+static DWRITE_FONT_STRETCH opentype_get_stretch_from_width(float width)
+{
+    DWRITE_FONT_STRETCH stretch;
+
+    for (stretch = DWRITE_FONT_STRETCH_ULTRA_CONDENSED; stretch < DWRITE_FONT_STRETCH_ULTRA_EXPANDED; ++stretch)
+    {
+        if (width < (opentype_get_width_axis_value(stretch) + opentype_get_width_axis_value(stretch + 1)) / 2.0f)
+            break;
+    }
+
+    return stretch;
+}
+
+/* Value of an axis from a list, or the default one, limited to what the font supports. */
+static float font_axis_get_value(const struct dwrite_var_axis *axis, const DWRITE_FONT_AXIS_VALUE *values,
+        unsigned int count)
+{
+    float value = axis->default_value;
+    unsigned int i;
+
+    for (i = 0; i < count; ++i)
+        if (values[i].axisTag == axis->tag) value = values[i].value;
+
+    return max(axis->min_value, min(axis->max_value, value));
+}
+
+BOOL font_axes_match(const struct dwrite_font_axes *axes, const DWRITE_FONT_AXIS_VALUE *values, unsigned int count)
+{
+    unsigned int i;
+
+    for (i = 0; i < axes->count; ++i)
+        if (axes->values[i].value != font_axis_get_value(&axes->axis[i], values, count)) return FALSE;
+
+    return TRUE;
+}
+
+struct dwrite_font_axes *addref_font_axes(struct dwrite_font_axes *axes)
+{
+    InterlockedIncrement(&axes->refcount);
+    return axes;
+}
+
+void release_font_axes(struct dwrite_font_axes *axes)
+{
+    if (axes && !InterlockedDecrement(&axes->refcount))
+        free(axes);
+}
+
+static void font_axes_add_static(struct dwrite_font_axes *axes, unsigned int tag, const struct dwrite_font_props *props)
+{
+    struct dwrite_var_axis *axis = &axes->axis[axes->count];
+    unsigned int i;
+    float value = 0.0f;
+
+    for (i = 0; i < axes->count; ++i)
+        if (axes->axis[i].tag == tag) return;
+
+    switch (tag)
+    {
+        case DWRITE_FONT_AXIS_TAG_WEIGHT:
+            value = props->weight;
+            break;
+        case DWRITE_FONT_AXIS_TAG_WIDTH:
+            value = opentype_get_width_axis_value(props->stretch);
+            break;
+        case DWRITE_FONT_AXIS_TAG_ITALIC:
+            value = props->style == DWRITE_FONT_STYLE_ITALIC ? 1.0f : 0.0f;
+            break;
+        case DWRITE_FONT_AXIS_TAG_SLANT:
+            value = props->slant_angle;
+            break;
+        default:
+            ;
+    }
+
+    axis->tag = tag;
+    axis->min_value = axis->max_value = axis->default_value = value;
+    axis->attributes = 0;
+    axes->values[axes->count].axisTag = tag;
+    axes->values[axes->count++].value = value;
+}
+
+/* Table 'fvar', with sizes checked. */
+static const struct fvar_header *opentype_get_fvar(const struct file_stream_desc *stream_desc,
+        struct dwrite_fonttable *table)
+{
+    unsigned int axis_count, instance_count, instance_size, offset;
     const struct fvar_header *header;
-    unsigned int i, count, tag, size;
-    struct dwrite_font_props props;
-    struct dwrite_fonttable fvar;
-    HRESULT hr = S_OK;
 
-    *axis = NULL;
-    *axis_count = 0;
+    opentype_get_font_table(stream_desc, MS_FVAR_TAG, table);
 
-    opentype_get_font_table(stream_desc, MS_FVAR_TAG, &fvar);
-
-    if (!(header = table_read_ensure(&fvar, 0, sizeof(*header)))) goto done;
+    if (!(header = table_read_ensure(table, 0, sizeof(*header)))) return NULL;
     if (!(GET_BE_WORD(header->major_version) == 1 && GET_BE_WORD(header->minor_version) == 0))
     {
         WARN("Unexpected fvar version.\n");
-        goto done;
+        return NULL;
     }
 
-    count = GET_BE_WORD(header->axis_count);
-    size = GET_BE_WORD(header->axis_size);
+    axis_count = GET_BE_WORD(header->axis_count);
+    if (!axis_count || GET_BE_WORD(header->axis_size) != sizeof(struct var_axis_record)) return NULL;
+    offset = GET_BE_WORD(header->axes_array_offset);
+    if (!table_read_ensure(table, offset, axis_count * sizeof(struct var_axis_record))) return NULL;
 
-    if (!count || size != sizeof(*records)) goto done;
-    if (!(records = table_read_ensure(&fvar, GET_BE_WORD(header->axes_array_offset), size * count))) goto done;
-
-    if (!(*axis = calloc(count + 4, sizeof(**axis))))
+    instance_count = GET_BE_WORD(header->instance_count);
+    instance_size = GET_BE_WORD(header->instance_size);
+    if (instance_count)
     {
-        hr = E_OUTOFMEMORY;
-        goto done;
+        if (instance_size < 2 * sizeof(uint16_t) + axis_count * sizeof(int32_t)) return NULL;
+        offset += axis_count * sizeof(struct var_axis_record);
+        if (!table_read_ensure(table, offset, instance_count * instance_size)) return NULL;
     }
 
-    for (i = 0; i < count; ++i)
+    return header;
+}
+
+static void font_axes_add_variable(struct dwrite_font_axes *axes, const struct var_axis_record *record, unsigned int index,
+        const DWRITE_FONT_AXIS_VALUE *values, unsigned int value_count)
+{
+    struct dwrite_var_axis *axis = &axes->axis[axes->count];
+
+    axis->tag = record->tag;
+    axis->default_value = GET_BE_FIXED(record->default_value);
+    axis->min_value = GET_BE_FIXED(record->min_value);
+    axis->max_value = GET_BE_FIXED(record->max_value);
+    axis->attributes = DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE;
+    if (GET_BE_WORD(record->flags) & 0x1)
+        axis->attributes |= DWRITE_FONT_AXIS_ATTRIBUTES_HIDDEN;
+    axis->fvar_index = index;
+    axes->values[axes->count].axisTag = axis->tag;
+    axes->values[axes->count++].value = font_axis_get_value(axis, values, value_count);
+    axes->var_count++;
+}
+
+/* Axes of a font with the given values, in the order of the 'STAT' table. The four that every font has are added if they
+   are missing. */
+HRESULT opentype_get_font_axes(const struct file_stream_desc *stream_desc, const struct dwrite_font_props *props,
+        const DWRITE_FONT_AXIS_VALUE *values, unsigned int value_count, struct dwrite_font_axes **ret)
+{
+    unsigned int i, j, order, tag, max_count, count = 0;
+    const struct var_axis_record *records = NULL;
+    struct dwrite_fonttable fvar, stat = { 0 };
+    struct dwrite_font_props font_props;
+    const struct fvar_header *header;
+    struct stat_table table = { 0 };
+    struct dwrite_font_axes *axes;
+
+    *ret = NULL;
+
+    if (!props)
     {
-        (*axis)[i].tag = tag = records[i].tag;
-        (*axis)[i].default_value = GET_BE_FIXED(records[i].default_value);
-        (*axis)[i].min_value = GET_BE_FIXED(records[i].min_value);
-        (*axis)[i].max_value = GET_BE_FIXED(records[i].max_value);
-        if (GET_BE_WORD(records[i].flags) & 0x1)
-            (*axis)[i].attributes |= DWRITE_FONT_AXIS_ATTRIBUTES_HIDDEN;
-        /* FIXME: set DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE */
-
-        if (tag == DWRITE_FONT_AXIS_TAG_WEIGHT) has_wght = TRUE;
-        if (tag == DWRITE_FONT_AXIS_TAG_WIDTH) has_wdth = TRUE;
-        if (tag == DWRITE_FONT_AXIS_TAG_SLANT) has_slnt = TRUE;
-        if (tag == DWRITE_FONT_AXIS_TAG_ITALIC) has_ital = TRUE;
+        opentype_get_font_properties(stream_desc, &font_props);
+        props = &font_props;
     }
 
-    if (!has_wght || !has_wdth || !has_slnt || !has_ital)
+    if ((header = opentype_get_fvar(stream_desc, &fvar)))
     {
-        opentype_get_font_properties(stream_desc, &props);
-        if (!has_wght) opentype_font_var_add_static_axis(axis, &count, DWRITE_FONT_AXIS_TAG_WEIGHT, props.weight);
-        if (!has_ital) opentype_font_var_add_static_axis(axis, &count, DWRITE_FONT_AXIS_TAG_ITALIC,
-                props.style == DWRITE_FONT_STYLE_ITALIC ? 1.0f : 0.0f);
-        if (!has_wdth) opentype_font_var_add_static_axis(axis, &count, DWRITE_FONT_AXIS_TAG_WIDTH,
-                opentype_get_width_axis_value(props.stretch));
-        if (!has_slnt) opentype_font_var_add_static_axis(axis, &count, DWRITE_FONT_AXIS_TAG_SLANT, props.slant_angle);
+        count = GET_BE_WORD(header->axis_count);
+        records = table_read_ensure(&fvar, GET_BE_WORD(header->axes_array_offset), count * sizeof(*records));
+        if (!opentype_get_stat(stream_desc, &stat, &table)) table.axis_count = 0;
     }
 
-    *axis_count = count;
+    max_count = count + table.axis_count + 4;
+    if ((axes = calloc(1, sizeof(*axes) + max_count * (sizeof(*axes->axis) + sizeof(*axes->values)))))
+    {
+        axes->refcount = 1;
+        axes->axis = (struct dwrite_var_axis *)(axes + 1);
+        axes->values = (DWRITE_FONT_AXIS_VALUE *)(axes->axis + max_count);
 
-done:
-    if (fvar.context)
-        IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, fvar.context);
+        for (i = 0; i < count; ++i)
+        {
+            for (j = 0; j < table.axis_count; ++j)
+                if (stat_get_axis_tag(&table, j) == records[i].tag) break;
+            if (j == table.axis_count) font_axes_add_variable(axes, &records[i], i, values, value_count);
+        }
+
+        for (order = 0; order < table.axis_count; ++order)
+        {
+            tag = stat_get_axis_tag(&table, stat_get_ordered_axis(&table, order));
+            for (i = 0; i < count; ++i) if (records[i].tag == tag) break;
+            if (i < count) font_axes_add_variable(axes, &records[i], i, values, value_count);
+            else font_axes_add_static(axes, tag, props);
+        }
+
+        font_axes_add_static(axes, DWRITE_FONT_AXIS_TAG_WEIGHT, props);
+        font_axes_add_static(axes, DWRITE_FONT_AXIS_TAG_WIDTH, props);
+        font_axes_add_static(axes, DWRITE_FONT_AXIS_TAG_ITALIC, props);
+        font_axes_add_static(axes, DWRITE_FONT_AXIS_TAG_SLANT, props);
+    }
+
+    if (fvar.context) IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, fvar.context);
+    if (stat.context) IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, stat.context);
+
+    *ret = axes;
+
+    return axes ? S_OK : E_OUTOFMEMORY;
+}
+
+/* Values of the axes that can vary, in the order of the font. */
+void font_axes_get_variable_values(const struct dwrite_font_axes *axes, float *values)
+{
+    unsigned int i;
+
+    memset(values, 0, axes->var_count * sizeof(*values));
+    for (i = 0; i < axes->count; ++i)
+        if (axes->axis[i].attributes & DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE)
+            values[axes->axis[i].fvar_index] = axes->values[i].value;
+}
+
+static unsigned int opentype_get_named_style_count(const struct file_stream_desc *stream_desc)
+{
+    struct dwrite_fonttable fvar, stat;
+    const struct fvar_header *header;
+    struct stat_table table;
+    unsigned int count = 0;
+
+    if ((header = opentype_get_fvar(stream_desc, &fvar)) && (count = GET_BE_WORD(header->instance_count)))
+    {
+        /* The names of the styles come from this table. */
+        if (!opentype_get_stat(stream_desc, &stat, &table)) count = 0;
+        if (stat.context) IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, stat.context);
+    }
+    if (fvar.context) IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, fvar.context);
+
+    return count;
+}
+
+/* Number of named styles of a variable font that are listed as fonts. Hidden fonts of macOS have a PostScript name that
+   begins with a dot, and can have hundreds. */
+unsigned int opentype_get_instance_count(const struct file_stream_desc *stream_desc)
+{
+    unsigned int count = opentype_get_named_style_count(stream_desc);
+    IDWriteLocalizedStrings *names;
+    WCHAR nameW[2] = { 0 };
+
+    if (count && SUCCEEDED(opentype_get_font_info_strings(stream_desc, DWRITE_INFORMATIONAL_STRING_POSTSCRIPT_NAME, &names))
+            && names)
+    {
+        UINT32 length;
+
+        if (SUCCEEDED(IDWriteLocalizedStrings_GetStringLength(names, 0, &length)) && length)
+        {
+            WCHAR *str = malloc((length + 1) * sizeof(*str));
+
+            if (str && SUCCEEDED(IDWriteLocalizedStrings_GetString(names, 0, str, length + 1)))
+                nameW[0] = str[0];
+            free(str);
+        }
+        IDWriteLocalizedStrings_Release(names);
+    }
+
+    return nameW[0] == '.' ? 0 : count;
+}
+
+HRESULT opentype_get_instance_axis_values(const struct file_stream_desc *stream_desc, unsigned int index,
+        DWRITE_FONT_AXIS_VALUE **values, unsigned int *count)
+{
+    const struct var_axis_record *records;
+    const struct fvar_header *header;
+    struct dwrite_fonttable fvar;
+    unsigned int i, offset;
+    HRESULT hr = E_FAIL;
+
+    *values = NULL;
+    *count = 0;
+
+    if (index >= opentype_get_instance_count(stream_desc))
+        return E_FAIL;
+
+    if ((header = opentype_get_fvar(stream_desc, &fvar)))
+    {
+        *count = GET_BE_WORD(header->axis_count);
+        offset = GET_BE_WORD(header->axes_array_offset);
+        records = table_read_ensure(&fvar, offset, *count * sizeof(*records));
+        offset += *count * sizeof(*records) + index * GET_BE_WORD(header->instance_size) + 2 * sizeof(uint16_t);
+
+        if ((*values = calloc(*count, sizeof(**values))))
+        {
+            for (i = 0; i < *count; ++i)
+            {
+                (*values)[i].axisTag = records[i].tag;
+                (*values)[i].value = table_read_be_fixed(&fvar, offset + i * sizeof(int32_t));
+            }
+            hr = S_OK;
+        }
+        else
+        {
+            *count = 0;
+            hr = E_OUTOFMEMORY;
+        }
+    }
+    if (fvar.context) IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, fvar.context);
 
     return hr;
 }
 
 /* GDI counts each named style of a variable font in its index, DirectWrite only the fonts of a collection. */
 unsigned int opentype_get_index_from_gdi(IDWriteFontFileStream *stream, DWRITE_FONT_FACE_TYPE face_type,
-        unsigned int face_count, unsigned int index)
+        unsigned int face_count, unsigned int index, unsigned int *instance)
 {
     struct file_stream_desc stream_desc = { stream, face_type };
 
     for (stream_desc.face_index = 0; stream_desc.face_index + 1 < face_count; ++stream_desc.face_index)
     {
-        const struct fvar_header *header;
-        struct dwrite_fonttable fvar, stat;
-        unsigned int count = 0;
+        unsigned int count = max(opentype_get_named_style_count(&stream_desc), 1);
 
-        opentype_get_font_table(&stream_desc, MS_FVAR_TAG, &fvar);
-        opentype_get_font_table(&stream_desc, MS_STAT_TAG, &stat);
-        if (stat.exists && (header = table_read_ensure(&fvar, 0, sizeof(*header))))
-            count = GET_BE_WORD(header->instance_count);
-        if (fvar.context) IDWriteFontFileStream_ReleaseFileFragment(stream, fvar.context);
-        if (stat.context) IDWriteFontFileStream_ReleaseFileFragment(stream, stat.context);
-
-        count = max(count, 1);
         if (index < count) break;
         index -= count;
     }
 
+    *instance = index;
     return stream_desc.face_index;
+}
+
+/* Coordinate on one of the axes that can vary, 0 if the font has no such axis. */
+static int font_axes_get_coordinate(const struct dwrite_font_axes *axes, unsigned int tag)
+{
+    unsigned int i;
+
+    for (i = 0; i < axes->count; ++i)
+        if (axes->values[i].axisTag == tag && axes->axis[i].attributes & DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE)
+            return lroundf(axes->values[i].value * 65536.0f);
+
+    return 0;
+}
+
+/* Find the entry for several axes that is nearest to the font. */
+static BOOL stat_find_multi_value(const struct stat_table *stat, const struct dwrite_font_axes *axes,
+        struct stat_value *ret, uint64_t *best_diff)
+{
+    struct stat_value value;
+    BOOL found = FALSE;
+    unsigned int i, j;
+
+    for (i = 0; i < stat->value_count; ++i)
+    {
+        uint64_t diff = 0;
+
+        if (!stat_get_value(stat, i, &value) || value.format != 4 || value.axis < 2) continue;
+        for (j = 0; j < value.axis; ++j)
+        {
+            unsigned int axis;
+            int64_t coord;
+            int entry;
+
+            axis = stat_get_multi_value(stat, &value, j, &entry);
+            if (axis >= stat->axis_count) break;
+            coord = font_axes_get_coordinate(axes, stat_get_axis_tag(stat, axis));
+            coord -= entry;
+            diff += coord < 0 ? -coord : coord;
+        }
+        if (j < value.axis) continue;
+        if (!found || diff < *best_diff)
+        {
+            found = TRUE;
+            *ret = value;
+            *best_diff = diff;
+        }
+    }
+
+    return found;
+}
+
+/* Find the entry for one axis that is nearest to a coordinate. */
+static BOOL stat_find_single_value(const struct stat_table *stat, unsigned int axis, int coord, struct stat_value *ret)
+{
+    int64_t diff, best_diff = 0;
+    struct stat_value value;
+    BOOL found = FALSE;
+    unsigned int i;
+
+    for (i = 0; i < stat->value_count; ++i)
+    {
+        if (!stat_get_value(stat, i, &value)) continue;
+        if (value.format == 4)
+        {
+            if (value.axis != 1 || stat_get_multi_value(stat, &value, 0, &value.value) != axis) continue;
+        }
+        else if (value.axis != axis)
+            continue;
+
+        diff = (int64_t)coord - value.value;
+        if (diff < 0) diff = -diff;
+        if (value.format == 2 && coord >= value.min_value && coord < value.max_value) diff = 0;
+        if (!found || diff < best_diff || (diff && diff == best_diff && value.value > ret->value))
+        {
+            found = TRUE;
+            *ret = value;
+            best_diff = diff;
+        }
+    }
+
+    return found;
+}
+
+static BOOL is_wws_axis(unsigned int tag)
+{
+    return tag == DWRITE_FONT_AXIS_TAG_WEIGHT || tag == DWRITE_FONT_AXIS_TAG_WIDTH ||
+            tag == DWRITE_FONT_AXIS_TAG_ITALIC || tag == DWRITE_FONT_AXIS_TAG_SLANT;
+}
+
+struct style_name
+{
+    IDWriteLocalizedStrings *strings;
+    BOOL in_win32_family; /* else in the subfamily */
+    BOOL in_wws_family;   /* else in the face name */
+};
+
+/* Append a string in the given locale, or else in English. */
+static BOOL append_localized_string(WCHAR *str, unsigned int size, IDWriteLocalizedStrings *strings, const WCHAR *locale,
+        WCHAR separator)
+{
+    unsigned int len = wcslen(str);
+    BOOL exists, localized;
+    UINT32 index;
+
+    if (!strings) return FALSE;
+
+    IDWriteLocalizedStrings_FindLocaleName(strings, locale, &index, &localized);
+    if (!localized)
+    {
+        IDWriteLocalizedStrings_FindLocaleName(strings, L"en-us", &index, &exists);
+        if (!exists) index = 0;
+    }
+
+    if (len + 2 > size) return FALSE;
+    if (len) str[len++] = separator;
+    if (FAILED(IDWriteLocalizedStrings_GetString(strings, index, str + len, size - len))) str[len] = 0;
+
+    return localized;
+}
+
+enum style_name_type
+{
+    STYLE_NAME_ALL,
+    STYLE_NAME_WIN32_FAMILY,
+    STYLE_NAME_WIN32_FACE,
+    STYLE_NAME_WWS_FAMILY,
+    STYLE_NAME_WWS_FACE,
+};
+
+/* Join names of a style, in every locale of the family name. They follow the family name, or replace it. */
+static HRESULT create_style_strings(IDWriteLocalizedStrings *family, BOOL add_family, const struct style_name *names,
+        unsigned int name_count, enum style_name_type type, IDWriteLocalizedStrings *fallback, WCHAR separator,
+        IDWriteLocalizedStrings **ret)
+{
+    unsigned int i, j, count = get_localizedstrings_count(family);
+    HRESULT hr;
+
+    if (FAILED(hr = create_localizedstrings(ret))) return hr;
+
+    for (i = 0; i < count; ++i)
+    {
+        WCHAR locale[LOCALE_NAME_MAX_LENGTH], str[512];
+        BOOL localized = add_family;
+
+        if (FAILED(IDWriteLocalizedStrings_GetLocaleName(family, i, locale, ARRAY_SIZE(locale)))) continue;
+        str[0] = 0;
+        if (add_family) append_localized_string(str, ARRAY_SIZE(str), family, locale, 0);
+
+        for (j = 0; j < name_count; ++j)
+        {
+            if (type == STYLE_NAME_WIN32_FAMILY && !names[j].in_win32_family) continue;
+            if (type == STYLE_NAME_WIN32_FACE && names[j].in_win32_family) continue;
+            if (type == STYLE_NAME_WWS_FAMILY && !names[j].in_wws_family) continue;
+            if (type == STYLE_NAME_WWS_FACE && names[j].in_wws_family) continue;
+            localized |= append_localized_string(str, ARRAY_SIZE(str), names[j].strings, locale, separator);
+        }
+        if (!str[0]) localized |= append_localized_string(str, ARRAY_SIZE(str), fallback, locale, separator);
+
+        if (localized || !wcsicmp(locale, L"en-us") || count == 1)
+        {
+            if (separator != ' ')
+            {
+                WCHAR *ptr;
+                for (ptr = str; *ptr; ++ptr) if (*ptr == ' ') *ptr = separator;
+            }
+            add_localizedstring(*ret, locale, str);
+        }
+    }
+
+    return S_OK;
+}
+
+void release_font_style(struct dwrite_font_style *style)
+{
+    unsigned int i;
+
+    for (i = 0; i < ARRAY_SIZE(style->names); ++i)
+        if (style->names[i]) IDWriteLocalizedStrings_Release(style->names[i]);
+}
+
+/* Describe a variable font with the given values. As in Windows, its names are those of the nearest entries of the 'STAT'
+   table, not those in the 'fvar' table. Without a 'STAT' table the names and properties don't depend on the values. */
+HRESULT opentype_get_font_style(const struct file_stream_desc *stream_desc, const struct dwrite_font_axes *axes,
+        const struct dwrite_font_props *props, struct dwrite_font_style *style)
+{
+    IDWriteLocalizedStrings *family = NULL, *fallback = NULL, *ps_name = NULL;
+    unsigned int i, order, tag, name_count = 0;
+    struct stat_value value, multi = { 0 };
+    struct dwrite_fonttable stat, name;
+    BOOL has_multi, multi_added = FALSE;
+    struct style_name names[16];
+    struct stat_table table;
+    uint64_t diff = 0;
+    HRESULT hr;
+    int coord;
+
+    memset(style, 0, sizeof(*style));
+    style->weight = props->weight;
+    style->stretch = props->stretch;
+    style->style = props->style;
+
+    if (!axes->var_count) return S_FALSE;
+
+    if (!opentype_get_stat(stream_desc, &stat, &table))
+    {
+        if (stat.context) IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, stat.context);
+        return S_FALSE;
+    }
+
+    for (i = 0; i < axes->count; ++i)
+    {
+        float axis_value = axes->values[i].value;
+
+        if (!(axes->axis[i].attributes & DWRITE_FONT_AXIS_ATTRIBUTES_VARIABLE)) continue;
+        switch (axes->values[i].axisTag)
+        {
+            case DWRITE_FONT_AXIS_TAG_WEIGHT:
+                style->weight = max(1, min(DWRITE_FONT_WEIGHT_ULTRA_BLACK, (int)axis_value));
+                break;
+            case DWRITE_FONT_AXIS_TAG_WIDTH:
+                style->stretch = opentype_get_stretch_from_width(axis_value);
+                break;
+            case DWRITE_FONT_AXIS_TAG_ITALIC:
+                if (axis_value == 1.0f) style->style = DWRITE_FONT_STYLE_ITALIC;
+                break;
+            case DWRITE_FONT_AXIS_TAG_SLANT:
+                if (axis_value != 0.0f && style->style == DWRITE_FONT_STYLE_NORMAL)
+                    style->style = DWRITE_FONT_STYLE_OBLIQUE;
+                break;
+            default:
+                ;
+        }
+    }
+
+    opentype_get_font_table(stream_desc, MS_NAME_TAG, &name);
+    if (FAILED(hr = opentype_get_font_strings_from_id(&name, OPENTYPE_STRING_TYPOGRAPHIC_FAMILY_NAME, &family)))
+        hr = opentype_get_font_strings_from_id(&name, OPENTYPE_STRING_FAMILY_NAME, &family);
+    if (FAILED(hr)) goto done;
+
+    /* An entry for several axes is used if it matches exactly, or if there are none for its axes alone. */
+    if ((has_multi = stat_find_multi_value(&table, axes, &multi, &diff)) && diff)
+    {
+        for (i = 0; i < multi.axis; ++i)
+            if (stat_find_single_value(&table, stat_get_multi_value(&table, &multi, i, &coord), 0, &value)) break;
+        if (i < multi.axis) has_multi = FALSE;
+    }
+
+    for (order = 0; order < table.axis_count; ++order)
+    {
+        BOOL in_win32_family = TRUE, in_wws_family;
+        unsigned int j;
+
+        i = stat_get_ordered_axis(&table, order);
+        tag = stat_get_axis_tag(&table, i);
+        in_wws_family = !is_wws_axis(tag);
+
+        for (j = 0; has_multi && j < multi.axis; ++j)
+            if (stat_get_multi_value(&table, &multi, j, &coord) == i) break;
+        if (has_multi && j < multi.axis)
+        {
+            if (multi_added) continue;
+            multi_added = TRUE;
+            value = multi;
+            in_wws_family = FALSE;
+            for (j = 0; j < multi.axis; ++j)
+                in_wws_family |= !is_wws_axis(stat_get_axis_tag(&table, stat_get_multi_value(&table, &multi, j, &coord)));
+        }
+        else
+        {
+            if (!stat_find_single_value(&table, i, font_axes_get_coordinate(axes, tag), &value)) continue;
+            if (tag == DWRITE_FONT_AXIS_TAG_WEIGHT)
+                in_win32_family = value.value != FW_NORMAL << 16 && value.value != FW_BOLD << 16;
+            else if (tag == DWRITE_FONT_AXIS_TAG_ITALIC)
+                in_win32_family = FALSE;
+        }
+
+        if (value.flags & STAT_VALUE_ELIDABLE) continue;
+        if (name_count == ARRAY_SIZE(names)) break;
+        if (FAILED(opentype_get_font_strings_from_id(&name, value.name_id, &names[name_count].strings))) continue;
+        names[name_count].in_win32_family = in_win32_family;
+        names[name_count++].in_wws_family = in_wws_family;
+    }
+
+    if (!table.fallback_name || FAILED(opentype_get_font_strings_from_id(&name, table.fallback_name, &fallback)))
+        opentype_get_font_strings_from_id(&name, OPENTYPE_STRING_SUBFAMILY_NAME, &fallback);
+    opentype_get_font_strings_from_id(&name, OPENTYPE_STRING_VARIATIONS_POSTSCRIPT_PREFIX, &ps_name);
+
+    IDWriteLocalizedStrings_AddRef(style->names[FONT_STYLE_TYPOGRAPHIC_FAMILY] = family);
+    create_style_strings(family, FALSE, names, name_count, STYLE_NAME_ALL, fallback, ' ',
+            &style->names[FONT_STYLE_TYPOGRAPHIC_FACE]);
+    create_style_strings(family, TRUE, names, name_count, STYLE_NAME_WWS_FAMILY, NULL, ' ',
+            &style->names[FONT_STYLE_WWS_FAMILY]);
+    create_style_strings(family, FALSE, names, name_count, STYLE_NAME_WWS_FACE, fallback, ' ',
+            &style->names[FONT_STYLE_WWS_FACE]);
+    create_style_strings(family, TRUE, names, name_count, STYLE_NAME_WIN32_FAMILY, NULL, ' ',
+            &style->names[FONT_STYLE_WIN32_FAMILY]);
+    create_style_strings(family, FALSE, names, name_count, STYLE_NAME_WIN32_FACE, fallback, ' ',
+            &style->names[FONT_STYLE_WIN32_FACE]);
+    create_style_strings(family, TRUE, names, name_count, STYLE_NAME_ALL, NULL, ' ',
+            &style->names[FONT_STYLE_FULL_NAME]);
+    create_style_strings(ps_name ? ps_name : family, TRUE, names, name_count, STYLE_NAME_ALL, NULL, '-',
+            &style->names[FONT_STYLE_POSTSCRIPT_NAME]);
+
+    for (i = 0; i < ARRAY_SIZE(style->names); ++i)
+    {
+        if (!style->names[i])
+        {
+            release_font_style(style);
+            memset(style->names, 0, sizeof(style->names));
+            hr = E_OUTOFMEMORY;
+            break;
+        }
+    }
+
+done:
+    for (i = 0; i < name_count; ++i) IDWriteLocalizedStrings_Release(names[i].strings);
+    if (family) IDWriteLocalizedStrings_Release(family);
+    if (fallback) IDWriteLocalizedStrings_Release(fallback);
+    if (ps_name) IDWriteLocalizedStrings_Release(ps_name);
+    if (name.context) IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, name.context);
+    if (stat.context) IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, stat.context);
+
+    return hr;
 }

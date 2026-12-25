@@ -28,6 +28,8 @@ struct create_font_object_params
     const void *data;
     UINT64 size;
     unsigned int index;
+    const float *coords;
+    unsigned int coord_count;
     UINT64 *object;
 };
 

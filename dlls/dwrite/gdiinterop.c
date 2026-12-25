@@ -769,8 +769,9 @@ static HRESULT WINAPI gdiinterop_CreateFontFaceFromHdc(IDWriteGdiInterop1 *iface
     struct font_fileinfo *fileinfo;
     DWRITE_FONT_FILE_TYPE filetype;
     DWRITE_FONT_FACE_TYPE facetype;
-    IDWriteFontFileStream *stream;
-    unsigned int face_index;
+    DWRITE_FONT_AXIS_VALUE *axis_values = NULL;
+    struct file_stream_desc stream_desc;
+    unsigned int instance, count = 0;
     IDWriteFontFile *file;
     BOOL is_supported;
     UINT32 facenum;
@@ -822,15 +823,19 @@ static HRESULT WINAPI gdiinterop_CreateFontFaceFromHdc(IDWriteGdiInterop1 *iface
     if (SUCCEEDED(hr)) {
         if (is_supported)
         {
-            face_index = info.face_index;
-            if (SUCCEEDED(get_filestream_from_file(file, &stream)))
+            stream_desc.face_type = facetype;
+            stream_desc.face_index = info.face_index;
+            if (SUCCEEDED(get_filestream_from_file(file, &stream_desc.stream)))
             {
-                face_index = opentype_get_index_from_gdi(stream, facetype, facenum, info.face_index);
-                IDWriteFontFileStream_Release(stream);
+                stream_desc.face_index = opentype_get_index_from_gdi(stream_desc.stream, facetype, facenum,
+                        info.face_index, &instance);
+                opentype_get_instance_axis_values(&stream_desc, instance, &axis_values, &count);
+                IDWriteFontFileStream_Release(stream_desc.stream);
             }
             /* Simulations flags values match DWRITE_FONT_SIMULATIONS */
-            hr = IDWriteFactory7_CreateFontFace(interop->factory, facetype, 1, &file, face_index,
-                    info.simulations, fontface);
+            hr = factory_create_fontface(interop->factory, facetype, file, stream_desc.face_index,
+                    info.simulations, axis_values, count, fontface);
+            free(axis_values);
         }
         else
             hr = DWRITE_E_FILEFORMAT;
