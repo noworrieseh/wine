@@ -29,6 +29,8 @@
 #endif
 
 #include <assert.h>
+#include "ntstatus.h"
+#define WIN32_NO_STATUS
 #include "ntgdi_private.h"
 #include "ntuser_private.h"
 #include "wine/server.h"
@@ -62,10 +64,230 @@ struct cursoricon_object
 };
 
 static struct list icon_cache = LIST_INIT( icon_cache );
+static struct list foreign_icons = LIST_INIT( foreign_icons );  /* copies of icons of other processes */
+
+struct icon_bitmap
+{
+    UINT width;
+    UINT height;
+    UINT bpp;
+};
+
+/* contents of an icon in the server */
+struct icon_data
+{
+    UINT               is_icon;
+    UINT               delay;
+    UINT               num_frames;   /* 0 if not animated */
+    UINT               num_steps;
+    UINT               width;
+    UINT               height;
+    POINT              hotspot;
+    struct icon_bitmap color;
+    struct icon_bitmap alpha;
+    struct icon_bitmap mask;
+    UINT               module_len;   /* size of the module name in bytes */
+    UINT               resname_len;  /* size of the resource name in bytes */
+    UINT               res_id;       /* resource id if there's no name */
+    /* user_handle_t   frames[num_steps]; */
+    /* WCHAR           module[], resname[]; */
+    /* BYTE            color[], alpha[], mask[]; */
+};
 
 static LONG has_set_cursor = 0;
 
-static struct cursoricon_object *get_icon_ptr( HICON handle )
+static UINT get_icon_bitmap_size( const struct icon_bitmap *bitmap )
+{
+    return (bitmap->width * bitmap->bpp + 15) / 16 * 2 * bitmap->height;
+}
+
+static void get_icon_bitmap_info( HBITMAP handle, struct icon_bitmap *bitmap )
+{
+    BITMAP bm;
+
+    memset( bitmap, 0, sizeof(*bitmap) );
+    if (!handle || !NtGdiExtGetObjectW( handle, sizeof(bm), &bm )) return;
+    bitmap->width  = bm.bmWidth;
+    bitmap->height = bm.bmHeight;
+    bitmap->bpp    = bm.bmPlanes * bm.bmBitsPixel;
+}
+
+/* store the contents of an icon in the server, so that it can be used by other processes */
+static void send_icon_data( const struct cursoricon_object *obj )
+{
+    struct icon_data data = { .is_icon = obj->is_icon, .delay = obj->delay };
+    UINT i, size, color_size = 0, alpha_size = 0, mask_size = 0;
+    NTSTATUS status;
+    char *buffer, *ptr;
+
+    if (obj->is_ani)
+    {
+        data.num_frames = obj->ani.num_frames;
+        data.num_steps  = obj->ani.num_steps;
+    }
+    else
+    {
+        data.width   = obj->frame.width;
+        data.height  = obj->frame.height;
+        data.hotspot = obj->frame.hotspot;
+        get_icon_bitmap_info( obj->frame.color, &data.color );
+        get_icon_bitmap_info( obj->frame.alpha, &data.alpha );
+        get_icon_bitmap_info( obj->frame.mask, &data.mask );
+        color_size = get_icon_bitmap_size( &data.color );
+        alpha_size = get_icon_bitmap_size( &data.alpha );
+        mask_size  = get_icon_bitmap_size( &data.mask );
+    }
+    data.module_len = obj->module.Length;
+    if (IS_INTRESOURCE( obj->resname )) data.res_id = LOWORD( obj->resname );
+    else data.resname_len = lstrlenW( obj->resname ) * sizeof(WCHAR);
+
+    size = sizeof(data) + data.num_steps * sizeof(user_handle_t) + data.module_len + data.resname_len +
+           color_size + alpha_size + mask_size;
+    if (!(buffer = malloc( size ))) return;
+
+    memcpy( buffer, &data, sizeof(data) );
+    ptr = buffer + sizeof(data);
+    for (i = 0; i < data.num_steps; i++, ptr += sizeof(user_handle_t))
+        *(user_handle_t *)ptr = wine_server_user_handle( obj->ani.frames[i] );
+    memcpy( ptr, obj->module.Buffer, data.module_len );
+    ptr += data.module_len;
+    if (data.resname_len) memcpy( ptr, obj->resname, data.resname_len );
+    ptr += data.resname_len;
+    if (color_size) NtGdiGetBitmapBits( obj->frame.color, color_size, ptr );
+    ptr += color_size;
+    if (alpha_size) NtGdiGetBitmapBits( obj->frame.alpha, alpha_size, ptr );
+    ptr += alpha_size;
+    if (mask_size) NtGdiGetBitmapBits( obj->frame.mask, mask_size, ptr );
+
+    SERVER_START_REQ( set_icon_data )
+    {
+        req->handle = wine_server_user_handle( obj->handle );
+        wine_server_add_data( req, buffer, size );
+        if ((status = wine_server_call( req ))) WARN( "icon %p: failed %#x\n", obj->handle, status );
+    }
+    SERVER_END_REQ;
+    free( buffer );
+}
+
+static void free_icon_contents( struct cursoricon_object *obj )
+{
+    if (obj->is_ani) free( obj->ani.frames );
+    else
+    {
+        if (obj->frame.alpha) NtGdiDeleteObjectApp( obj->frame.alpha );
+        if (obj->frame.color) NtGdiDeleteObjectApp( obj->frame.color );
+        if (obj->frame.mask)  NtGdiDeleteObjectApp( obj->frame.mask );
+    }
+    if (!IS_INTRESOURCE( obj->resname )) free( obj->resname );
+    if (obj->module.Length) free( obj->module.Buffer );
+    free( obj );
+}
+
+static HBITMAP create_icon_bitmap( const struct icon_bitmap *bitmap, const char **bits )
+{
+    UINT size = get_icon_bitmap_size( bitmap );
+    HBITMAP ret;
+
+    if (!size) return 0;
+    ret = NtGdiCreateBitmap( bitmap->width, bitmap->height, 1, bitmap->bpp, *bits );
+    *bits += size;
+    return ret;
+}
+
+/* copy an icon of another process, user lock must be held */
+static struct cursoricon_object *load_foreign_icon( HICON handle )
+{
+    struct cursoricon_object *obj = NULL;
+    const struct icon_data *data;
+    data_size_t size = 16384;
+    NTSTATUS status;
+    char *buffer = NULL;
+    const char *ptr;
+    UINT i;
+
+    do
+    {
+        free( buffer );
+        if (!(buffer = malloc( size ))) return NULL;
+        SERVER_START_REQ( get_icon_data )
+        {
+            req->handle = wine_server_user_handle( handle );
+            wine_server_set_reply( req, buffer, size );
+            status = wine_server_call( req );
+            size = reply->total;
+        }
+        SERVER_END_REQ;
+    } while (status == STATUS_BUFFER_OVERFLOW);
+
+    if (status || size < sizeof(*data) || !(obj = calloc( 1, sizeof(*obj) )))
+    {
+        WARN( "icon handle %p from other process: no contents, status %#x\n", handle, status );
+        free( buffer );
+        return NULL;
+    }
+
+    data = (const struct icon_data *)buffer;
+    ptr = (const char *)(data + 1);
+    obj->handle  = handle;
+    obj->is_icon = data->is_icon;
+    obj->delay   = data->delay;
+    if (data->num_steps && (obj->ani.frames = calloc( data->num_steps, sizeof(*obj->ani.frames) )))
+    {
+        obj->is_ani = TRUE;
+        obj->ani.num_frames = data->num_frames;
+        obj->ani.num_steps  = data->num_steps;
+        for (i = 0; i < data->num_steps; i++)
+            obj->ani.frames[i] = wine_server_ptr_handle( ((const user_handle_t *)ptr)[i] );
+    }
+    ptr += data->num_steps * sizeof(user_handle_t);
+
+    if (data->module_len && (obj->module.Buffer = malloc( data->module_len )))
+    {
+        memcpy( obj->module.Buffer, ptr, data->module_len );
+        obj->module.Length = data->module_len;
+    }
+    ptr += data->module_len;
+
+    if (!data->resname_len) obj->resname = (WCHAR *)MAKEINTRESOURCEW( data->res_id );
+    else if ((obj->resname = malloc( data->resname_len + sizeof(WCHAR) )))
+    {
+        memcpy( obj->resname, ptr, data->resname_len );
+        obj->resname[data->resname_len / sizeof(WCHAR)] = 0;
+    }
+    ptr += data->resname_len;
+
+    if (!obj->is_ani)
+    {
+        obj->frame.width   = data->width;
+        obj->frame.height  = data->height;
+        obj->frame.hotspot = data->hotspot;
+        obj->frame.color   = create_icon_bitmap( &data->color, &ptr );
+        obj->frame.alpha   = create_icon_bitmap( &data->alpha, &ptr );
+        obj->frame.mask    = create_icon_bitmap( &data->mask, &ptr );
+    }
+    free( buffer );
+    list_add_head( &foreign_icons, &obj->entry );
+    TRACE( "copied icon %p of other process\n", handle );
+    return obj;
+}
+
+/* free the copies of icons that no longer exist; must not be called while using an icon */
+static void purge_foreign_icons(void)
+{
+    struct cursoricon_object *obj, *next;
+
+    user_lock();
+    LIST_FOR_EACH_ENTRY_SAFE( obj, next, &foreign_icons, struct cursoricon_object, entry )
+    {
+        if (is_user_handle( obj->handle, NTUSER_OBJ_ICON )) continue;
+        list_remove( &obj->entry );
+        free_icon_contents( obj );
+    }
+    user_unlock();
+}
+
+/* get an icon of the current process */
+static struct cursoricon_object *get_own_icon_ptr( HICON handle )
 {
     struct cursoricon_object *obj = get_user_handle_ptr( handle, NTUSER_OBJ_ICON );
     if (obj == OBJ_OTHER_PROCESS)
@@ -74,6 +296,24 @@ static struct cursoricon_object *get_icon_ptr( HICON handle )
         obj = NULL;
     }
     return obj;
+}
+
+/* get an icon of any process */
+static struct cursoricon_object *get_icon_ptr( HICON handle )
+{
+    struct cursoricon_object *obj = get_user_handle_ptr( handle, NTUSER_OBJ_ICON );
+
+    if (obj != OBJ_OTHER_PROCESS) return obj;
+
+    user_lock();
+    if ((handle = get_full_user_handle( handle, NTUSER_OBJ_ICON )))
+    {
+        LIST_FOR_EACH_ENTRY( obj, &foreign_icons, struct cursoricon_object, entry )
+            if (obj->handle == handle) return obj;
+        if ((obj = load_foreign_icon( handle ))) return obj;
+    }
+    user_unlock();
+    return NULL;
 }
 
 BOOL process_wine_setcursor( HWND hwnd, HWND window, HCURSOR handle )
@@ -195,13 +435,7 @@ static BOOL free_icon_handle( HICON handle )
 
         assert( !obj->rsrc );  /* shared icons can't be freed */
 
-        if (!obj->is_ani)
-        {
-            if (obj->frame.alpha) NtGdiDeleteObjectApp( obj->frame.alpha );
-            if (obj->frame.color) NtGdiDeleteObjectApp( obj->frame.color );
-            if (obj->frame.mask)  NtGdiDeleteObjectApp( obj->frame.mask );
-        }
-        else
+        if (obj->is_ani)
         {
             for (i = 0; i < obj->ani.num_steps; i++)
             {
@@ -218,11 +452,8 @@ static BOOL free_icon_handle( HICON handle )
                     }
                 }
             }
-            free( obj->ani.frames );
         }
-        if (!IS_INTRESOURCE( obj->resname )) free( obj->resname );
-        if (obj->module.Length) free(obj->module.Buffer);
-        free( obj );
+        free_icon_contents( obj );
         KeUserDispatchCallback( &params.dispatch, sizeof(params), &ret_ptr, &ret_len );
         user_driver->pDestroyCursorIcon( handle );
         return TRUE;
@@ -240,7 +471,12 @@ BOOL WINAPI NtUserDestroyCursor( HCURSOR cursor, ULONG arg )
 
     TRACE( "%p\n", cursor );
 
-    if (!(obj = get_icon_ptr( cursor ))) return FALSE;
+    if ((obj = get_user_handle_ptr( cursor, NTUSER_OBJ_ICON )) == OBJ_OTHER_PROCESS)
+    {
+        RtlSetLastWin32Error( ERROR_DESTROY_OBJECT_OF_OTHER_THREAD );
+        return FALSE;
+    }
+    if (!obj) return FALSE;
     shared = obj->is_shared;
     release_user_handle_ptr( obj );
     ret = NtUserGetCursor() != cursor;
@@ -257,7 +493,7 @@ BOOL WINAPI NtUserSetCursorIconData( HCURSOR cursor, UNICODE_STRING *module, UNI
     struct cursoricon_object *obj;
     UINT i, j;
 
-    if (!(obj = get_icon_ptr( cursor ))) return FALSE;
+    if (!(obj = get_own_icon_ptr( cursor ))) return FALSE;
 
     if (obj->is_ani || obj->frame.width)
     {
@@ -348,6 +584,7 @@ BOOL WINAPI NtUserSetCursorIconData( HCURSOR cursor, UNICODE_STRING *module, UNI
         }
     }
 
+    send_icon_data( obj );
     release_user_handle_ptr( obj );
     return TRUE;
 }
@@ -487,6 +724,7 @@ BOOL WINAPI NtUserGetIconInfo( HICON icon, ICONINFO *info, UNICODE_STRING *modul
     struct cursoricon_object *obj, *frame_obj;
     BOOL ret = TRUE;
 
+    purge_foreign_icons();
     if (!(obj = get_icon_ptr( icon )))
     {
         RtlSetLastWin32Error( ERROR_INVALID_CURSOR_HANDLE );
@@ -564,6 +802,7 @@ BOOL WINAPI NtUserDrawIconEx( HDC hdc, INT x0, INT y0, HICON icon, INT width,
     TRACE_(icon)( "(hdc=%p,pos=%d.%d,hicon=%p,extend=%d.%d,step=%d,br=%p,flags=0x%08x)\n",
                   hdc, x0, y0, icon, width, height, step, brush, flags );
 
+    purge_foreign_icons();
     if (!(obj = get_icon_frame_ptr( icon, step )))
     {
         FIXME_(icon)("Error retrieving icon frame %d\n", step);
@@ -733,7 +972,7 @@ HICON create_small_icon( HICON handle )
     frame.hotspot.x = frame.width / 2;
     frame.hotspot.y = frame.height / 2;
 
-    if (!(obj = get_user_handle_ptr( handle, NTUSER_OBJ_ICON )) || obj == OBJ_OTHER_PROCESS) return 0;
+    if (!(obj = get_icon_ptr( handle ))) return 0;
     frame.color = copy_bitmap( obj->frame.color, &size );
     frame.alpha = copy_bitmap( obj->frame.alpha, &size );
     frame.mask = copy_bitmap( obj->frame.mask, &size );

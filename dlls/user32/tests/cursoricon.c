@@ -306,6 +306,68 @@ static BOOL (WINAPI *pGetIconInfoExW)(HICON,ICONINFOEXW *);
 
 static const BOOL is_win64 = (sizeof(void *) > sizeof(int));
 
+static HICON create_colored_icon(int size, DWORD color)
+{
+    BITMAPINFO bmi = {{ .biSize = sizeof(bmi.bmiHeader), .biWidth = size, .biHeight = -size, .biPlanes = 1, .biBitCount = 32 }};
+    ICONINFO info = { .fIcon = TRUE };
+    DWORD *bits;
+    HICON icon;
+    int i;
+
+    info.hbmColor = CreateDIBSection(0, &bmi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+    info.hbmMask = CreateBitmap(size, size, 1, 1, NULL);
+    for (i = 0; i < size * size; i++) bits[i] = 0xff000000 | color;
+    icon = CreateIconIndirect(&info);
+    ok(icon != NULL, "CreateIconIndirect failed, error %lu\n", GetLastError());
+    DeleteObject(info.hbmColor);
+    DeleteObject(info.hbmMask);
+    return icon;
+}
+
+/* returns size << 24 | color, or 0 if the handle is not valid */
+static DWORD get_icon_size_and_color(HICON icon)
+{
+    BITMAPINFO bmi = {{ .biSize = sizeof(bmi.bmiHeader), .biWidth = 8, .biHeight = -8, .biPlanes = 1, .biBitCount = 32 }};
+    HBITMAP bitmap, old_bitmap;
+    ICONINFO info;
+    DWORD *bits, ret;
+    BITMAP bm;
+    HDC hdc;
+
+    SetLastError(0xdeadbeef);
+    if (!GetIconInfo(icon, &info))
+    {
+        ok(GetLastError() == ERROR_INVALID_CURSOR_HANDLE, "got error %lu\n", GetLastError());
+        return 0;
+    }
+    GetObjectA(info.hbmColor, sizeof(bm), &bm);
+    DeleteObject(info.hbmColor);
+    DeleteObject(info.hbmMask);
+
+    hdc = CreateCompatibleDC(0);
+    bitmap = CreateDIBSection(0, &bmi, DIB_RGB_COLORS, (void **)&bits, NULL, 0);
+    old_bitmap = SelectObject(hdc, bitmap);
+    ok(DrawIconEx(hdc, 0, 0, icon, 8, 8, 0, 0, DI_NORMAL), "DrawIconEx failed\n");
+    GdiFlush();
+    ret = (bm.bmWidth << 24) | (bits[4 * 8 + 4] & 0xffffff);
+    SelectObject(hdc, old_bitmap);
+    DeleteObject(bitmap);
+    DeleteDC(hdc);
+    return ret;
+}
+
+static UINT count_cursor_frames(HCURSOR cursor)
+{
+    HDC hdc = CreateCompatibleDC(0);
+    HBITMAP bitmap = SelectObject(hdc, CreateBitmap(32, 32, 1, 32, NULL));
+    UINT step = 0;
+
+    while (step < 100 && DrawIconEx(hdc, 0, 0, cursor, 32, 32, step, 0, DI_NORMAL)) step++;
+    DeleteObject(SelectObject(hdc, bitmap));
+    DeleteDC(hdc);
+    return step;
+}
+
 static LRESULT CALLBACK callback_child(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
     switch (msg)
@@ -320,9 +382,9 @@ static LRESULT CALLBACK callback_child(HWND hwnd, UINT msg, WPARAM wParam, LPARA
 
             memset(&info, 0, sizeof(info));
             ret = GetIconInfo(cursor, &info);
-            todo_wine ok(ret, "GetIconInfoEx failed with error %lu\n", GetLastError());
-            todo_wine ok(info.hbmColor != NULL, "info.hmbColor was not set\n");
-            todo_wine ok(info.hbmMask != NULL, "info.hmbColor was not set\n");
+            ok(ret, "GetIconInfoEx failed with error %lu\n", GetLastError());
+            ok(info.hbmColor != NULL, "info.hmbColor was not set\n");
+            ok(info.hbmMask != NULL, "info.hmbColor was not set\n");
             DeleteObject(info.hbmColor);
             DeleteObject(info.hbmMask);
 
@@ -335,6 +397,19 @@ static LRESULT CALLBACK callback_child(HWND hwnd, UINT msg, WPARAM wParam, LPARA
                 "Last error: %lu\n", error);
             return TRUE;
         }
+        /* Use an icon of the parent, returns the size and the color. */
+        case WM_USER+2:
+            return get_icon_size_and_color((HICON)lParam);
+
+        /* Draw the frames of a cursor of the parent, returns their number. */
+        case WM_USER+4:
+            return count_cursor_frames((HCURSOR)lParam);
+
+        /* Get an icon of the parent's window or class, returns the handle. */
+        case WM_USER+3:
+            if (wParam <= ICON_SMALL2) return SendMessageA(parent, WM_GETICON, wParam, 0);
+            return GetClassLongPtrA(parent, (int)wParam);
+
         case WM_DESTROY:
             PostQuitMessage(0);
             return 0;
@@ -391,6 +466,94 @@ static void do_child(void)
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
     }
+}
+
+#define check_child_icon(a, b) check_child_icon_(__LINE__, a, b)
+static void check_child_icon_(int line, HICON icon, DWORD expect)
+{
+    DWORD ret = SendMessageA(child, WM_USER+2, 0, (LPARAM)icon);
+    ok_(__FILE__, line)(ret == expect, "got %#lx, expected %#lx\n", ret, expect);
+}
+
+/* icons of this process used by the child process */
+static void test_foreign_icons(void)
+{
+    HICON icon, icon2, ret, small_icon;
+    int small_size = GetSystemMetrics(SM_CXSMICON);
+    ICONINFO info;
+    UINT steps;
+
+    /* any icon can be used */
+    icon = create_colored_icon(32, 0x102030);
+    check_child_icon(icon, 0x20102030);
+    icon2 = create_colored_icon(64, 0x405060);
+    check_child_icon(icon2, 0x40405060);
+    check_child_icon(icon, 0x20102030);
+    ret = CopyIcon(icon);
+    check_child_icon(ret, 0x20102030);
+    DestroyIcon(ret);
+    check_child_icon(ret, 0);
+
+    /* icons of a window */
+    SendMessageA(parent, WM_SETICON, ICON_BIG, (LPARAM)icon);
+    ret = (HICON)SendMessageA(child, WM_USER+3, ICON_BIG, 0);
+    ok(ret == icon, "got %p, expected %p\n", ret, icon);
+    ret = (HICON)SendMessageA(child, WM_USER+3, ICON_SMALL, 0);
+    ok(!ret, "got %p\n", ret);
+    small_icon = (HICON)SendMessageA(child, WM_USER+3, ICON_SMALL2, 0);
+    ok(small_icon && small_icon != icon, "got %p\n", small_icon);
+    check_child_icon(small_icon, (small_size << 24) | 0x102030);
+
+    /* destroying it makes it invalid everywhere, but the handle stays */
+    DestroyIcon(icon);
+    check_child_icon(icon, 0);
+    ret = (HICON)SendMessageA(child, WM_USER+3, ICON_BIG, 0);
+    ok(ret == icon, "got %p, expected %p\n", ret, icon);
+    check_child_icon(small_icon, (small_size << 24) | 0x102030);
+
+    /* a new icon replaces the derived small one */
+    ret = (HICON)SendMessageA(parent, WM_SETICON, ICON_BIG, (LPARAM)icon2);
+    ok(ret == icon, "got %p, expected %p\n", ret, icon);
+    check_child_icon(small_icon, 0);
+    SendMessageA(parent, WM_SETICON, ICON_BIG, 0);
+
+    /* icons of a class */
+    SetClassLongPtrA(parent, GCLP_HICON, (LONG_PTR)icon2);
+    ret = (HICON)SendMessageA(child, WM_USER+3, GCLP_HICON, 0);
+    ok(ret == icon2, "got %p, expected %p\n", ret, icon2);
+    small_icon = (HICON)SendMessageA(child, WM_USER+3, GCLP_HICONSM, 0);
+    ok(small_icon == (HICON)GetClassLongPtrA(parent, GCLP_HICONSM), "got %p\n", small_icon);
+    ok(small_icon && small_icon != icon2, "got %p\n", small_icon);
+    check_child_icon(small_icon, (small_size << 24) | 0x405060);
+    SetClassLongPtrA(parent, GCLP_HICON, 0);
+    check_child_icon(small_icon, 0);
+    ret = (HICON)SendMessageA(child, WM_USER+3, GCLP_HICONSM, 0);
+    ok(!ret, "got %p\n", ret);
+
+    /* set an icon on a window of the child */
+    SendMessageA(child, WM_SETICON, ICON_BIG, (LPARAM)icon2);
+    ret = (HICON)SendMessageA(child, WM_GETICON, ICON_BIG, 0);
+    ok(ret == icon2, "got %p, expected %p\n", ret, icon2);
+    ret = (HICON)SendMessageA(child, WM_GETICON, ICON_SMALL2, 0);
+    ok(ret && ret != icon2, "got %p\n", ret);
+    ok(GetIconInfo(ret, &info), "GetIconInfo failed, error %lu\n", GetLastError());
+    DeleteObject(info.hbmColor);
+    DeleteObject(info.hbmMask);
+    ret = (HICON)SendMessageA(child, WM_SETICON, ICON_BIG, 0);
+    ok(ret == icon2, "got %p, expected %p\n", ret, icon2);
+    DestroyIcon(icon2);
+
+    /* animated cursor */
+    empty_anicursor3.header.header.num_steps = 3; /* changed by other tests */
+    ret = CreateIconFromResourceEx((BYTE *)&empty_anicursor3, sizeof(empty_anicursor3), FALSE, 0x00030000, 32, 32, 0);
+    ok(ret != NULL, "CreateIconFromResourceEx failed, error %lu\n", GetLastError());
+    steps = count_cursor_frames(ret);
+    ok(steps == 3, "got %u frames\n", steps);
+    steps = SendMessageA(child, WM_USER+4, 0, (LPARAM)ret);
+    ok(steps == 3, "got %u frames\n", steps);
+    DestroyCursor(ret);
+    steps = SendMessageA(child, WM_USER+4, 0, (LPARAM)ret);
+    ok(!steps, "got %u frames\n", steps);
 }
 
 static void test_child_process(void)
@@ -463,6 +626,8 @@ static void test_child_process(void)
 
     /* Destroy the cursor. */
     SendMessageA(child, WM_USER+1, 0, (LPARAM) cursor);
+
+    test_foreign_icons();
 
     SendMessageA(child, WM_CLOSE, 0, 0);
     wait_child_process( &info );

@@ -1054,6 +1054,8 @@ struct class_info
     user_handle_t        background;
     user_handle_t        icon;
     user_handle_t        icon_small;
+    user_handle_t        icon_internal;
+    int                  __pad;
     mod_handle_t         instance;
     client_ptr_t         wndproc;
     client_ptr_t         menu_name;
@@ -4640,6 +4642,8 @@ struct destroy_class_reply
 };
 
 
+#define CLASS_INFO_ICON_INTERNAL (-1000)
+
 
 struct set_class_info_request
 {
@@ -5763,6 +5767,34 @@ struct free_user_handle_reply
 
 
 
+struct set_icon_data_request
+{
+    struct request_header __header;
+    user_handle_t  handle;
+    /* VARARG(data,bytes); */
+};
+struct set_icon_data_reply
+{
+    struct reply_header __header;
+};
+
+
+
+struct get_icon_data_request
+{
+    struct request_header __header;
+    user_handle_t  handle;
+};
+struct get_icon_data_reply
+{
+    struct reply_header __header;
+    data_size_t    total;
+    /* VARARG(data,bytes); */
+    char __pad_12[4];
+};
+
+
+
 struct set_cursor_request
 {
     struct request_header __header;
@@ -6593,6 +6625,8 @@ enum request
     REQ_set_window_layered_info,
     REQ_alloc_user_handle,
     REQ_free_user_handle,
+    REQ_set_icon_data,
+    REQ_get_icon_data,
     REQ_set_cursor,
     REQ_get_cursor_history,
     REQ_get_rawinput_buffer,
@@ -6910,6 +6944,8 @@ union generic_request
     struct set_window_layered_info_request set_window_layered_info_request;
     struct alloc_user_handle_request alloc_user_handle_request;
     struct free_user_handle_request free_user_handle_request;
+    struct set_icon_data_request set_icon_data_request;
+    struct get_icon_data_request get_icon_data_request;
     struct set_cursor_request set_cursor_request;
     struct get_cursor_history_request get_cursor_history_request;
     struct get_rawinput_buffer_request get_rawinput_buffer_request;
@@ -7225,6 +7261,8 @@ union generic_reply
     struct set_window_layered_info_reply set_window_layered_info_reply;
     struct alloc_user_handle_reply alloc_user_handle_reply;
     struct free_user_handle_reply free_user_handle_reply;
+    struct set_icon_data_reply set_icon_data_reply;
+    struct get_icon_data_reply get_icon_data_reply;
     struct set_cursor_reply set_cursor_reply;
     struct get_cursor_history_reply get_cursor_history_reply;
     struct get_rawinput_buffer_reply get_rawinput_buffer_reply;
@@ -7259,6 +7297,6 @@ union generic_reply
     struct notify_shell_hook_reply notify_shell_hook_reply;
 };
 
-#define SERVER_PROTOCOL_VERSION 995
+#define SERVER_PROTOCOL_VERSION 996
 
 #endif /* __WINE_WINE_SERVER_PROTOCOL_H */

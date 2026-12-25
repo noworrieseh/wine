@@ -100,10 +100,25 @@ static const user_entry_t *alloc_user_entry( struct obj_locator locator, unsigne
     return entry;
 }
 
+/* contents of an icon, only used by the clients */
+struct icon_data
+{
+    data_size_t size;
+    char        data[1];
+};
+
+#define CLIENT_OBJECT ((void *)-1)  /* object of a client-side handle without data */
+
 static void free_user_entry( user_entry_t *entry )
 {
     user_entry_t *handles = shared_session->user_entries;
     size_t index = entry - handles;
+
+    if (entry->type == NTUSER_OBJ_ICON)
+    {
+        struct icon_data *icon = set_server_object( entry, NULL );
+        if (icon != CLIENT_OBJECT) free( icon );
+    }
 
     WriteRelease64( &entry->uniq, MAKELONG(0, entry->generation) );
     entry->offset = freelist;
@@ -221,7 +236,7 @@ void free_process_user_handles( struct process *process )
 /* allocate an arbitrary user handle */
 DECL_HANDLER(alloc_user_handle)
 {
-    reply->handle = alloc_user_handle( (void *)-1 /* never used */, NULL, req->type );
+    reply->handle = alloc_user_handle( CLIENT_OBJECT, NULL, req->type );
 }
 
 
@@ -234,4 +249,45 @@ DECL_HANDLER(free_user_handle)
         free_user_entry( entry );
     else
         set_error( STATUS_INVALID_HANDLE );
+}
+
+
+/* store the contents of an icon or cursor */
+DECL_HANDLER(set_icon_data)
+{
+    data_size_t size = get_req_data_size();
+    struct icon_data *icon, *old;
+    user_entry_t *entry;
+
+    if (!(entry = handle_to_entry( req->handle )) || entry->type != NTUSER_OBJ_ICON)
+    {
+        set_error( STATUS_INVALID_HANDLE );
+        return;
+    }
+    if (entry->pid != get_process_id( current->process ))
+    {
+        set_error( STATUS_ACCESS_DENIED );
+        return;
+    }
+    if (!(icon = mem_alloc( offsetof( struct icon_data, data[size] )))) return;
+    icon->size = size;
+    memcpy( icon->data, get_req_data(), size );
+    old = set_server_object( entry, icon );
+    if (old != CLIENT_OBJECT) free( old );
+}
+
+
+/* get the contents of an icon or cursor */
+DECL_HANDLER(get_icon_data)
+{
+    const struct icon_data *icon;
+
+    if (!(icon = get_user_object( req->handle, NTUSER_OBJ_ICON )) || icon == CLIENT_OBJECT)
+    {
+        set_error( STATUS_INVALID_HANDLE );
+        return;
+    }
+    reply->total = icon->size;
+    if (icon->size <= get_reply_max_size()) set_reply_data( icon->data, icon->size );
+    else set_error( STATUS_BUFFER_OVERFLOW );
 }

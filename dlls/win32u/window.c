@@ -226,6 +226,26 @@ void *get_user_handle_ptr( HANDLE handle, unsigned short type )
 }
 
 /***********************************************************************
+ *           is_user_handle
+ *
+ * Check that a full handle of any process still exists.
+ */
+BOOL is_user_handle( HANDLE handle, unsigned short type )
+{
+    return is_valid_entry( handle, type );
+}
+
+/***********************************************************************
+ *           get_full_user_handle
+ */
+HANDLE get_full_user_handle( HANDLE handle, unsigned short type )
+{
+    struct user_entry entry;
+
+    return get_user_entry( handle, type, &entry, &handle ) ? handle : 0;
+}
+
+/***********************************************************************
  *           next_thread_user_object
  *
  * user_lock must be held by caller.

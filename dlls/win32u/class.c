@@ -634,6 +634,7 @@ ATOM WINAPI NtUserRegisterClassExWOW( const WNDCLASSEXW *wc, UNICODE_STRING *nam
             .background = wine_server_user_handle( wc->hbrBackground ),
             .icon       = wine_server_user_handle( wc->hIcon ),
             .icon_small = wine_server_user_handle( wc->hIconSm ),
+            .icon_internal = wine_server_user_handle( icon_internal ),
             .instance   = wine_server_client_ptr( instance ),
             .wndproc    = wine_server_client_ptr( wndproc ),
             .menu_name  = wine_server_client_ptr( menu_name ),
@@ -948,6 +949,7 @@ static ULONG_PTR set_class_long_size( HWND hwnd, INT offset, LONG_PTR newval, UI
         struct object_lock lock = OBJECT_LOCK_INIT;
         HICON icon = 0, icon_small = 0;
         const class_shm_t *class_shm;
+        ULONG_PTR old_internal;
         NTSTATUS status;
 
         while ((status = get_shared_class( class, &lock, &class_shm )) == STATUS_PENDING)
@@ -958,6 +960,8 @@ static ULONG_PTR set_class_long_size( HWND hwnd, INT offset, LONG_PTR newval, UI
 
         NtUserDestroyCursor( class->icon_internal, 0 );
         class->icon_internal = icon_small ? 0 : create_small_icon( icon );
+        server_set_class_info( hwnd, CLASS_INFO_ICON_INTERNAL, HandleToUlong( class->icon_internal ),
+                               sizeof(ULONG), &old_internal, ansi );
     }
 
     release_class_ptr( class );
@@ -995,7 +999,6 @@ static ULONG_PTR get_class_long_size( HWND hwnd, INT offset, UINT size, BOOL ans
     ULONG_PTR ret = 0;
     BOOL valid = TRUE;
     NTSTATUS status;
-    CLASS *class;
 
     while ((status = get_shared_window_class( hwnd, &lock, &class_shm )) == STATUS_PENDING)
     {
@@ -1008,7 +1011,10 @@ static ULONG_PTR get_class_long_size( HWND hwnd, INT offset, UINT size, BOOL ans
         case GCL_CBWNDEXTRA:     ret = class_shm->info.win_extra; break;
         case GCLP_HMODULE:       ret = class_shm->info.instance; break;
         case GCLP_HICON:         ret = class_shm->info.icon; break;
-        case GCLP_HICONSM:       ret = class_shm->info.icon_small; break;
+        case GCLP_HICONSM:
+            ret = class_shm->info.icon_small;
+            if (!ret) ret = class_shm->info.icon_internal;
+            break;
         case GCLP_HCURSOR:       ret = class_shm->info.cursor; break;
         case GCLP_HBRBACKGROUND: ret = class_shm->info.background; break;
         case GCLP_MENUNAME:      ret = (ULONG_PTR)wine_server_get_ptr( class_shm->info.menu_name ); break;
@@ -1031,12 +1037,6 @@ static ULONG_PTR get_class_long_size( HWND hwnd, INT offset, UINT size, BOOL ans
     }
 
     if (offset == GCLP_WNDPROC) return (ULONG_PTR)get_winproc( (WNDPROC)ret, ansi );
-    /* FIXME: the internal small icon is not available for other processes */
-    if (offset == GCLP_HICONSM && !ret && (class = get_class_ptr( hwnd, FALSE )) && class != OBJ_OTHER_PROCESS)
-    {
-        ret = (UINT_PTR)class->icon_internal;
-        release_class_ptr( class );
-    }
     return ret;
 }
 

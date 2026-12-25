@@ -1070,6 +1070,8 @@ struct class_info
     user_handle_t        background;         /* default background */
     user_handle_t        icon;               /* default icon */
     user_handle_t        icon_small;         /* default cursor (small) */
+    user_handle_t        icon_internal;      /* small icon derived from the default icon */
+    int                  __pad;
     mod_handle_t         instance;           /* module instance */
     client_ptr_t         wndproc;            /* class window proc */
     client_ptr_t         menu_name;          /* pointer to menu name in client address space */
@@ -3375,6 +3377,8 @@ enum caret_state
 @END
 
 
+#define CLASS_INFO_ICON_INTERNAL (-1000)  /* offset of the derived small icon in set_class_info */
+
 /* Set some information in a class */
 @REQ(set_class_info)
     user_handle_t  window;        /* handle to the window */
@@ -4053,6 +4057,22 @@ struct handle_info
 @REQ(free_user_handle)
     unsigned short type;          /* user object type */
     user_handle_t  handle;        /* handle to free*/
+@END
+
+
+/* Store the contents of an icon or cursor, for other processes */
+@REQ(set_icon_data)
+    user_handle_t  handle;        /* handle to the icon */
+    VARARG(data,bytes);           /* contents, only used by the client */
+@END
+
+
+/* Get the contents of an icon or cursor of any process */
+@REQ(get_icon_data)
+    user_handle_t  handle;        /* handle to the icon */
+@REPLY
+    data_size_t    total;         /* size of the contents */
+    VARARG(data,bytes);           /* contents */
 @END
 
 

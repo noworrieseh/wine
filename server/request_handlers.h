@@ -285,6 +285,8 @@ DECL_HANDLER(get_window_layered_info);
 DECL_HANDLER(set_window_layered_info);
 DECL_HANDLER(alloc_user_handle);
 DECL_HANDLER(free_user_handle);
+DECL_HANDLER(set_icon_data);
+DECL_HANDLER(get_icon_data);
 DECL_HANDLER(set_cursor);
 DECL_HANDLER(get_cursor_history);
 DECL_HANDLER(get_rawinput_buffer);
@@ -599,6 +601,8 @@ static const req_handler req_handlers[REQ_NB_REQUESTS] =
     (req_handler)req_set_window_layered_info,
     (req_handler)req_alloc_user_handle,
     (req_handler)req_free_user_handle,
+    (req_handler)req_set_icon_data,
+    (req_handler)req_get_icon_data,
     (req_handler)req_set_cursor,
     (req_handler)req_get_cursor_history,
     (req_handler)req_get_rawinput_buffer,
@@ -652,7 +656,7 @@ C_ASSERT( sizeof(object_id_t) == 8 );
 C_ASSERT( sizeof(process_id_t) == 4 );
 C_ASSERT( sizeof(short int) == 2 );
 C_ASSERT( sizeof(struct async_data) == 40 );
-C_ASSERT( sizeof(struct class_info) == 56 );
+C_ASSERT( sizeof(struct class_info) == 64 );
 C_ASSERT( sizeof(struct context_data) == 1712 );
 C_ASSERT( sizeof(struct cursor_pos) == 24 );
 C_ASSERT( sizeof(struct fd_desc) == 24 );
@@ -2236,6 +2240,12 @@ C_ASSERT( sizeof(struct alloc_user_handle_reply) == 16 );
 C_ASSERT( offsetof(struct free_user_handle_request, type) == 12 );
 C_ASSERT( offsetof(struct free_user_handle_request, handle) == 16 );
 C_ASSERT( sizeof(struct free_user_handle_request) == 24 );
+C_ASSERT( offsetof(struct set_icon_data_request, handle) == 12 );
+C_ASSERT( sizeof(struct set_icon_data_request) == 16 );
+C_ASSERT( offsetof(struct get_icon_data_request, handle) == 12 );
+C_ASSERT( sizeof(struct get_icon_data_request) == 16 );
+C_ASSERT( offsetof(struct get_icon_data_reply, total) == 8 );
+C_ASSERT( sizeof(struct get_icon_data_reply) == 16 );
 C_ASSERT( offsetof(struct set_cursor_request, flags) == 12 );
 C_ASSERT( offsetof(struct set_cursor_request, handle) == 16 );
 C_ASSERT( offsetof(struct set_cursor_request, show_count) == 20 );
