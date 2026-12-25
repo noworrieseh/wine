@@ -1,0 +1,13 @@
+[Version]
+Signature="$CHICAGO$"
+ClassGuid={4d36e96f-e325-11ce-bfc1-08002be10318}
+Class=Mouse
+
+[Manufacturer]
+Wine=mfg_section
+
+[mfg_section]
+HID-compliant mouse=device_section,HID_DEVICE_UP:0001_U:0002
+
+[device_section.Services]
+AddService = ,0x2

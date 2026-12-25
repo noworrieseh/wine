@@ -18,3 +18,9 @@
 
 /* @makedep: input.inf */
 1 WINE_DATA_FILE input.inf
+
+/* @makedep: msmouse.inf */
+2 WINE_DATA_FILE msmouse.inf
+
+/* @makedep: keyboard.inf */
+3 WINE_DATA_FILE keyboard.inf
