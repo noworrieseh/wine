@@ -108,6 +108,7 @@ struct dos_drive
     struct list           entry;       /* entry in drives list */
     struct volume        *volume;      /* volume for this drive */
     int                   drive;       /* drive letter (0 = A: etc.) */
+    BOOL                  manual;      /* letter was assigned by the user */
     struct mount_point   *mount;       /* DosDevices mount point */
 };
 
@@ -814,6 +815,7 @@ static NTSTATUS create_dos_device( struct volume *volume, const char *udi, int l
 
     if (!(drive = malloc( sizeof(*drive) ))) return STATUS_NO_MEMORY;
     drive->drive = letter;
+    drive->manual = FALSE;
     drive->mount = NULL;
 
     if (volume)
@@ -1073,6 +1075,180 @@ static void set_drive_info( struct dos_drive *drive, int letter, struct volume *
     }
 }
 
+/* The drive letters of fixed volumes are remembered in HKLM\Software\Wine\Volumes. The name of a value is the
+ * uuid of the volume, the data is the letter, or empty if the user has removed the letter. */
+
+static BOOL get_volume_value_name( const GUID *guid, WCHAR name[39] )
+{
+    static const GUID null_guid;
+
+    if (!guid || IsEqualGUID( guid, &null_guid )) return FALSE;
+    swprintf( name, 39, L"{%08x-%04x-%04x-%02x%02x-%02x%02x%02x%02x%02x%02x}", guid->Data1, guid->Data2, guid->Data3,
+              guid->Data4[0], guid->Data4[1], guid->Data4[2], guid->Data4[3],
+              guid->Data4[4], guid->Data4[5], guid->Data4[6], guid->Data4[7] );
+    return TRUE;
+}
+
+/* get the letter of a volume. Returns FALSE if nothing is known, and letter -1 if it shouldn't have one */
+static BOOL get_volume_letter( const GUID *guid, int *letter )
+{
+    WCHAR name[39], data[8];
+    DWORD size = sizeof(data);
+
+    *letter = -1;
+    if (!get_volume_value_name( guid, name )) return FALSE;
+    if (RegGetValueW( HKEY_LOCAL_MACHINE, L"Software\\Wine\\Volumes", name, RRF_RT_REG_SZ, NULL, data, &size )) return FALSE;
+    if (data[0] >= 'a' && data[0] < 'a' + MAX_DOS_DRIVES && data[1] == ':') *letter = data[0] - 'a';
+    return TRUE;
+}
+
+static void set_volume_letter( const GUID *guid, int letter )
+{
+    WCHAR name[39], data[] = L"a:";
+    HKEY hkey;
+
+    if (!get_volume_value_name( guid, name )) return;
+    if (RegCreateKeyW( HKEY_LOCAL_MACHINE, L"Software\\Wine\\Volumes", &hkey )) return;
+    if (letter == -1) data[0] = 0;
+    else data[0] += letter;
+    RegSetValueExW( hkey, name, 0, REG_SZ, (const BYTE *)data, (lstrlenW( data ) + 1) * sizeof(WCHAR) );
+    RegCloseKey( hkey );
+}
+
+/* check if the user has assigned a letter to a volume that doesn't have one of ours */
+static BOOL has_manual_letter( const char *udi, const char *mount_point )
+{
+    struct dos_drive *drive;
+    BOOL ret = FALSE;
+
+    LIST_FOR_EACH_ENTRY( drive, &drives_list, struct dos_drive, entry )
+    {
+        if (!drive->manual && drive->volume->udi && !strcmp( udi, drive->volume->udi )) return FALSE;
+        if (drive->manual && mount_point && drive->volume->unix_mount &&
+            !strcmp( mount_point, drive->volume->unix_mount )) ret = TRUE;
+    }
+    return ret;
+}
+
+/* get the letters that are remembered for other volumes */
+static unsigned int get_reserved_letters( const GUID *guid )
+{
+    WCHAR name[39], value[64], data[8];
+    DWORD i, size, len, type;
+    unsigned int mask = 0;
+    HKEY hkey;
+
+    if (!get_volume_value_name( guid, name )) name[0] = 0;
+    if (RegOpenKeyW( HKEY_LOCAL_MACHINE, L"Software\\Wine\\Volumes", &hkey )) return 0;
+    for (i = 0;; i++)
+    {
+        LSTATUS ret;
+
+        len = ARRAY_SIZE(value);
+        size = sizeof(data);
+        ret = RegEnumValueW( hkey, i, value, &len, NULL, &type, (BYTE *)data, &size );
+        if (ret == ERROR_MORE_DATA) continue;
+        if (ret) break;
+        if (type != REG_SZ || size < 2 * sizeof(WCHAR) || !wcsicmp( value, name )) continue;
+        if (data[0] >= 'a' && data[0] < 'a' + MAX_DOS_DRIVES && data[1] == ':') mask |= 1 << (data[0] - 'a');
+    }
+    RegCloseKey( hkey );
+    return mask;
+}
+
+static void delete_drive_type( int letter )
+{
+    WCHAR name[] = L"a:";
+    HKEY hkey;
+
+    if (RegOpenKeyW( HKEY_LOCAL_MACHINE, L"Software\\Wine\\Drives", &hkey )) return;
+    name[0] += letter;
+    RegDeleteValueW( hkey, name );
+    RegCloseKey( hkey );
+}
+
+/* Volumes can go away while Wine isn't running, and get another unix device when they come back.
+ * Remove the drives that were created for them, unless they still lead to the same volume. */
+static void check_drives(void)
+{
+    char dosdev[] = "a::", device[4096], current[4096], path[4096];
+    struct
+    {
+        GUID guid;
+        BOOL valid;    /* created for a volume that is mounted */
+        BOOL changed;  /* it has another unix device now */
+        char *path;
+        char *current;
+    } drives[MAX_DOS_DRIVES];
+    unsigned int i, j;
+    int letter;
+
+    memset( drives, 0, sizeof(drives) );
+    for (i = 0; i < MAX_DOS_DRIVES; i++)
+    {
+        struct get_dosdev_symlink_params get_params = { dosdev, device, sizeof(device) };
+        struct check_drive_params check_params = { dosdev, device, current, sizeof(current), &drives[i].guid };
+        struct set_dosdev_symlink_params set_params = { dosdev, NULL };
+        BOOL remove = FALSE;
+        NTSTATUS status;
+
+        dosdev[0] = 'a' + i;
+        dosdev[2] = ':';
+        if (MOUNTMGR_CALL( get_dosdev_symlink, &get_params )) continue;
+        dosdev[2] = 0;
+        if ((status = MOUNTMGR_CALL( check_drive, &check_params )) == STATUS_NOT_SUPPORTED) continue;
+
+        if (status) remove = TRUE;
+        else if (get_volume_letter( &drives[i].guid, &letter )) remove = (letter != i);
+        else remove = (get_reserved_letters( NULL ) & (1 << i)) != 0;  /* another volume with the same path */
+
+        if (remove)
+        {
+            TRACE( "removing %c: for %s\n", 'a' + i, debugstr_a(device) );
+            MOUNTMGR_CALL( set_dosdev_symlink, &set_params );
+            dosdev[2] = ':';
+            MOUNTMGR_CALL( set_dosdev_symlink, &set_params );
+            delete_drive_type( i );
+            continue;
+        }
+
+        get_params.dest = path;
+        if (MOUNTMGR_CALL( get_dosdev_symlink, &get_params )) continue;
+        drives[i].valid = TRUE;
+        drives[i].changed = strcmp( device, current ) != 0;
+        drives[i].path = strdup( path );
+        drives[i].current = strdup( current );
+    }
+
+    for (i = 0; i < MAX_DOS_DRIVES; i++)
+    {
+        struct set_dosdev_symlink_params set_params = { dosdev, drives[i].current };
+
+        if (!drives[i].valid || !drives[i].changed) continue;
+        for (j = 0; j < MAX_DOS_DRIVES; j++)  /* is there a better drive for the same volume? */
+            if (j != i && drives[j].valid && (!drives[j].changed || j < i) && !strcmp( drives[i].path, drives[j].path )) break;
+
+        dosdev[0] = 'a' + i;
+        if (j < MAX_DOS_DRIVES)
+        {
+            TRACE( "removing %c:, same volume as %c:\n", 'a' + i, 'a' + j );
+            set_params.dest = NULL;
+            dosdev[2] = 0;
+            MOUNTMGR_CALL( set_dosdev_symlink, &set_params );
+            delete_drive_type( i );
+            drives[i].valid = FALSE;
+        }
+        dosdev[2] = ':';
+        MOUNTMGR_CALL( set_dosdev_symlink, &set_params );
+    }
+
+    for (i = 0; i < MAX_DOS_DRIVES; i++)
+    {
+        free( drives[i].path );
+        free( drives[i].current );
+    }
+}
+
 /* create devices for mapped drives */
 static void create_drive_devices(void)
 {
@@ -1083,6 +1259,8 @@ static void create_drive_devices(void)
     HKEY drives_key;
     enum device_type drive_type;
     WCHAR driveW[] = L"a:";
+
+    check_drives();
 
     if (RegOpenKeyW( HKEY_LOCAL_MACHINE, L"Software\\Wine\\Drives", &drives_key )) drives_key = 0;
 
@@ -1125,6 +1303,7 @@ static void create_drive_devices(void)
         {
             /* don't reset uuid if we used an existing volume */
             const GUID *guid = volume ? NULL : get_default_uuid(i);
+            drive->manual = !unix_device;
             set_volume_info( drive->volume, drive, unix_device, link, drive_type, guid, NULL, NULL );
         }
         if (volume) release_volume( volume );
@@ -1281,6 +1460,7 @@ NTSTATUS add_dos_device( int letter, const char *udi, const char *unix_device,
     NTSTATUS status = STATUS_SUCCESS;
     struct dos_drive *drive, *next;
     struct volume *volume;
+    BOOL created = FALSE;
     int notify = -1;
     char dosdev[] = "a::";
 
@@ -1289,12 +1469,23 @@ NTSTATUS add_dos_device( int letter, const char *udi, const char *unix_device,
 
     if (letter == -1)  /* auto-assign a letter */
     {
-        struct add_drive_params params = { unix_device, type, &letter };
+        struct add_drive_params params = { unix_device, type, -1, get_reserved_letters( guid ), &letter };
+
+        if (type == DEVICE_HARDDISK_VOL)
+        {
+            if (get_volume_letter( guid, &params.preferred ))
+            {
+                if (params.preferred == -1) goto no_letter;
+            }
+            else if (has_manual_letter( udi, mount_point )) goto no_letter;
+        }
+
         if ((status = MOUNTMGR_CALL( add_drive, &params ))) goto done;
+        if (type == DEVICE_HARDDISK_VOL && letter != params.preferred) set_volume_letter( guid, letter );
 
         LIST_FOR_EACH_ENTRY_SAFE( drive, next, &drives_list, struct dos_drive, entry )
         {
-            if (drive->volume->udi && !strcmp( udi, drive->volume->udi )) goto found;
+            if (!drive->manual && drive->volume->udi && !strcmp( udi, drive->volume->udi )) goto found;
             if (drive->drive == letter) delete_dos_device( drive );
         }
     }
@@ -1320,6 +1511,8 @@ NTSTATUS add_dos_device( int letter, const char *udi, const char *unix_device,
     }
 
     if ((status = create_dos_device( volume, udi, letter, type, &drive ))) goto done;
+    drive->manual = !udi;
+    created = TRUE;
 
 found:
     if (!guid && !volume) guid = get_default_uuid( letter );
@@ -1327,7 +1520,7 @@ found:
     set_drive_info( drive, letter, volume );
     dosdev[0] = 'a' + drive->drive;
     dosdev[2] = 0;
-    if (!mount_point || !volume->unix_mount || strcmp( mount_point, volume->unix_mount ))
+    if (created || !mount_point || !volume->unix_mount || strcmp( mount_point, volume->unix_mount ))
     {
         struct set_dosdev_symlink_params params = { dosdev, mount_point };
         MOUNTMGR_CALL( set_dosdev_symlink, &params );
@@ -1362,6 +1555,11 @@ done:
     LeaveCriticalSection( &device_section );
     if (notify != -1) send_notify( notify, DBT_DEVICEARRIVAL );
     return status;
+
+no_letter:
+    if (volume) release_volume( volume );
+    LeaveCriticalSection( &device_section );
+    return add_volume( udi, unix_device, mount_point, type, guid, NULL, label, scsi_info );
 }
 
 /* remove an existing dos drive, by letter or udi */
@@ -1370,7 +1568,7 @@ NTSTATUS remove_dos_device( int letter, const char *udi )
     NTSTATUS status = STATUS_NO_SUCH_DEVICE;
     HKEY hkey;
     struct dos_drive *drive;
-    char dosdev[] = "a:";
+    char dosdev[] = "a::";
     int notify = -1;
 
     EnterCriticalSection( &device_section );
@@ -1380,13 +1578,22 @@ NTSTATUS remove_dos_device( int letter, const char *udi )
 
         if (udi)
         {
-            if (!drive->volume->udi) continue;
+            if (drive->manual || !drive->volume->udi) continue;
             if (strcmp( udi, drive->volume->udi )) continue;
             set_volume_udi( drive->volume, NULL );
         }
-        else if (drive->drive != letter) continue;
+        else
+        {
+            if (drive->drive != letter) continue;
+            /* removed by the user, don't add it again */
+            if (!drive->manual && drive->volume->device->type == DEVICE_HARDDISK_VOL)
+                set_volume_letter( &drive->volume->guid, -1 );
+        }
 
         dosdev[0] = 'a' + drive->drive;
+        if (drive->volume->device->type == DEVICE_HARDDISK_VOL)  /* the letter is remembered in the registry */
+            MOUNTMGR_CALL( set_dosdev_symlink, &params );
+        dosdev[2] = 0;
         MOUNTMGR_CALL( set_dosdev_symlink, &params );
 
         /* clear the registry key too */

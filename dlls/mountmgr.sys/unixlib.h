@@ -62,7 +62,18 @@ struct add_drive_params
 {
     const char *device;
     enum device_type type;
+    int preferred;          /* letter to use if it's available, or -1 */
+    unsigned int reserved;  /* mask of letters to use only if there's no other */
     int *letter;
+};
+
+struct check_drive_params
+{
+    const char *dev;     /* DOS device name of the drive */
+    const char *device;  /* unix device it was created for */
+    char *current;       /* returned device that is mounted now */
+    ULONG size;
+    GUID *guid;          /* returned volume uuid, zero if none */
 };
 
 struct size_info
@@ -190,6 +201,7 @@ enum mountmgr_funcs
     unix_run_loop,
     unix_dequeue_device_op,
     unix_add_drive,
+    unix_check_drive,
     unix_get_dosdev_symlink,
     unix_set_dosdev_symlink,
     unix_get_volume_size_info,

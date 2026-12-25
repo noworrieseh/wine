@@ -47,6 +47,8 @@
 #endif
 #ifdef __APPLE__
 # include <CoreFoundation/CoreFoundation.h>
+# include <sys/attr.h>
+# include <sys/mount.h>
 # include <sys/param.h>
 #endif
 #include <unistd.h>
@@ -217,7 +219,7 @@ static NTSTATUS add_drive( void *args )
     char *path, *p;
     char in_use[26];
     struct stat dev_st, drive_st;
-    int drive, first, last, avail = 0;
+    int drive, first, last, avail = 0, reserved;
 
     if (stat( params->device, &dev_st ) == -1 || !is_valid_device( &dev_st )) return STATUS_NO_SUCH_DEVICE;
 
@@ -245,7 +247,7 @@ static NTSTATUS add_drive( void *args )
 
     while (avail != -1)
     {
-        avail = -1;
+        avail = reserved = -1;
         for (drive = first; drive < last; drive++)
         {
             if (in_use[drive]) continue;  /* already checked */
@@ -254,11 +256,15 @@ static NTSTATUS add_drive( void *args )
             {
                 if (lstat( path, &drive_st ) == -1 && errno == ENOENT)  /* this is a candidate */
                 {
-                    if (avail == -1)
+                    if (avail == -1 || drive == params->preferred)
                     {
                         p[2] = 0;
                         /* if mount point symlink doesn't exist either, it's available */
-                        if (lstat( path, &drive_st ) == -1 && errno == ENOENT) avail = drive;
+                        if (lstat( path, &drive_st ) == -1 && errno == ENOENT)
+                        {
+                            if (drive == params->preferred || !(params->reserved & (1 << drive))) avail = drive;
+                            else if (reserved == -1) reserved = drive;
+                        }
                         p[2] = ':';
                     }
                 }
@@ -268,9 +274,13 @@ static NTSTATUS add_drive( void *args )
             {
                 in_use[drive] = 1;
                 if (!is_valid_device( &drive_st )) continue;
-                if (dev_st.st_rdev == drive_st.st_rdev) goto done;
+                if (dev_st.st_rdev != drive_st.st_rdev) continue;
+                /* the device name may have belonged to another volume before */
+                if (drive == params->preferred) goto done;
+                if (params->preferred == -1 && !(params->reserved & (1 << drive))) goto done;
             }
         }
+        if (avail == -1) avail = reserved;
         if (avail != -1)
         {
             /* try to use the one we found */
@@ -287,6 +297,45 @@ done:
     free( path );
     *params->letter = drive;
     return STATUS_SUCCESS;
+}
+
+/* check if a drive that was created for a volume still leads to a mounted one */
+static NTSTATUS check_drive( void *args )
+{
+#ifdef __APPLE__
+    const struct check_drive_params *params = args;
+    struct attrlist attrs = { .bitmapcount = ATTR_BIT_MAP_COUNT, .volattr = ATTR_VOL_INFO | ATTR_VOL_UUID };
+    struct
+    {
+        uint32_t len;
+        uuid_t   uuid;
+    } buffer;
+    char *path, mount_point[MAXPATHLEN];
+    struct statfs fs;
+    ssize_t len;
+
+    /* other ones were made by the user */
+    if (strncmp( params->device, "/dev/rdisk", 10 )) return STATUS_NOT_SUPPORTED;
+
+    if (!(path = get_dosdevices_path( params->dev ))) return STATUS_NO_MEMORY;
+    len = readlink( path, mount_point, sizeof(mount_point) - 1 );
+    free( path );
+    if (len == -1) return STATUS_NO_SUCH_DEVICE;
+    mount_point[len] = 0;
+
+    if (statfs( mount_point, &fs ) == -1 || strcmp( fs.f_mntonname, mount_point ) ||
+        strncmp( fs.f_mntfromname, "/dev/", 5 )) return STATUS_NO_SUCH_DEVICE;
+
+    if (snprintf( params->current, params->size, "/dev/r%s", fs.f_mntfromname + 5 ) >= params->size)
+        return STATUS_BUFFER_TOO_SMALL;
+
+    memset( params->guid, 0, sizeof(*params->guid) );
+    if (!getattrlist( mount_point, &attrs, &buffer, sizeof(buffer), 0 ) && buffer.len == sizeof(buffer))
+        memcpy( params->guid, buffer.uuid, sizeof(*params->guid) );
+    return STATUS_SUCCESS;
+#else
+    return STATUS_NOT_SUPPORTED;
+#endif
 }
 
 static NTSTATUS get_dosdev_symlink( void *args )
@@ -639,6 +688,7 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
     run_loop,
     dequeue_device_op,
     add_drive,
+    check_drive,
     get_dosdev_symlink,
     set_dosdev_symlink,
     get_volume_size_info,

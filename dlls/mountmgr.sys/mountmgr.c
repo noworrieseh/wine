@@ -406,7 +406,7 @@ static void CALLBACK device_op( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3 )
                     info.guid, info.serial, info.label, info.scsi_info );
         break;
     case REMOVE_DEVICE:
-        if (!remove_dos_device( -1, info.udi )) remove_volume( info.udi );
+        if (remove_dos_device( -1, info.udi )) remove_volume( info.udi );
         break;
     }
 }
