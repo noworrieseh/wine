@@ -671,8 +671,7 @@ static HRESULT WINAPI ISF_Desktop_fnGetDisplayNameOf (IShellFolder2 * iface,
 
             _ILSimpleGetTextW(pidl, pszPath + cLen, MAX_PATH - cLen);
 
-            if (!_ILIsFolder(pidl))
-                SHELL_FS_ProcessDisplayFilename(pszPath, dwFlags);
+            SHELL_FS_GetFileDisplayName(This->sPathTarget, pidl, pszPath, dwFlags);
         }
     }
     else

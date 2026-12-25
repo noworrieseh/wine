@@ -783,7 +783,7 @@ static BOOL SHELL_FS_HideExtension(LPCWSTR szPath)
     return doHide;
 }
     
-void SHELL_FS_ProcessDisplayFilename(LPWSTR szPath, DWORD dwFlags)
+static void SHELL_FS_ProcessDisplayFilename(LPWSTR szPath, DWORD dwFlags)
 {
     /*FIXME: MSDN also mentions SHGDN_FOREDITING which is not yet handled. */
     if (!(dwFlags & SHGDN_FORPARSING) &&
@@ -791,6 +791,35 @@ void SHELL_FS_ProcessDisplayFilename(LPWSTR szPath, DWORD dwFlags)
         if (SHELL_FS_HideExtension(szPath) && szPath[0] != '.')
             PathRemoveExtensionW(szPath);
     }
+}
+
+/* replace the name of a file by the one that the desktop.ini of its folder has for display */
+static BOOL get_localized_name( const WCHAR *folder, WCHAR *name, DWORD size )
+{
+    WCHAR path[MAX_PATH], module[MAX_PATH];
+    HMODULE handle;
+    int id, len;
+
+    if (!folder || !PathCombineW( path, folder, name )) return FALSE;
+    if (FAILED(SHGetLocalizedName( path, module, ARRAY_SIZE(module), &id ))) return FALSE;
+    if (!id)
+    {
+        lstrcpynW( name, module, size );
+        return TRUE;
+    }
+    if (!ExpandEnvironmentStringsW( module, path, ARRAY_SIZE(path) )) return FALSE;
+    if (!(handle = LoadLibraryExW( path, NULL, LOAD_LIBRARY_AS_DATAFILE ))) return FALSE;
+    /* the name stays as it is when the string doesn't exist */
+    if ((len = LoadStringW( handle, id, path, ARRAY_SIZE(path) ))) lstrcpynW( name, path, size );
+    FreeLibrary( handle );
+    return len != 0;
+}
+
+/* turn the name of a file or folder in FOLDER into the one for display */
+void SHELL_FS_GetFileDisplayName( const WCHAR *folder, LPCITEMIDLIST pidl, WCHAR name[MAX_PATH], DWORD flags )
+{
+    if (!(flags & SHGDN_FORPARSING) && get_localized_name( folder, name, MAX_PATH )) return;
+    if (!_ILIsFolder( pidl )) SHELL_FS_ProcessDisplayFilename( name, flags );
 }
 
 static void get_display_name( WCHAR dest[MAX_PATH], const WCHAR *path, LPCITEMIDLIST pidl, BOOL is_unix )
@@ -880,7 +909,7 @@ IShellFolder_fnGetDisplayNameOf (IShellFolder2 * iface, LPCITEMIDLIST pidl,
                               IsEqualCLSID( This->pclsid, &CLSID_UnixFolder ));
         }
         else _ILSimpleGetTextW(pidl, pszPath, MAX_PATH);
-        if (!_ILIsFolder(pidl)) SHELL_FS_ProcessDisplayFilename(pszPath, dwFlags);
+        SHELL_FS_GetFileDisplayName(This->sPathTarget, pidl, pszPath, dwFlags);
     } else {
         hr = SHELL32_GetDisplayNameOfChild(iface, pidl, dwFlags, pszPath, MAX_PATH);
     }

@@ -1166,8 +1166,43 @@ LRESULT CALLBACK ShellHookProc(DWORD a, DWORD b, DWORD c)
  */
 HRESULT WINAPI SHGetLocalizedName(LPCWSTR path, LPWSTR module, UINT size, INT *res)
 {
-    FIXME("%s %p %u %p: stub\n", debugstr_w(path), module, size, res);
-    return E_NOTIMPL;
+    WCHAR ini[MAX_PATH], value[INFOTIPSIZE], *start = value, *id;
+    const WCHAR *file;
+    DWORD attrs;
+
+    TRACE("%s %p %u %p\n", debugstr_w(path), module, size, res);
+
+    if (!path || !module || !size || !res) return E_INVALIDARG;
+    module[0] = 0;
+    *res = 0;
+
+    if (GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return HRESULT_FROM_WIN32(GetLastError());
+
+    file = PathFindFileNameW(path);
+    if (file == path || file - path >= ARRAY_SIZE(ini)) return E_INVALIDARG;
+    lstrcpynW(ini, path, file - path + 1);
+
+    /* like other settings in desktop.ini, names only count in a folder with one of these attributes */
+    attrs = GetFileAttributesW(ini);
+    if (attrs == INVALID_FILE_ATTRIBUTES || !(attrs & (FILE_ATTRIBUTE_READONLY | FILE_ATTRIBUTE_SYSTEM)))
+        return E_INVALIDARG;
+
+    if (!PathAppendW(ini, L"desktop.ini")) return E_FAIL;
+    if (!GetPrivateProfileStringW(L"LocalizedFileNames", file, L"", value, ARRAY_SIZE(value), ini)) return E_FAIL;
+
+    if (value[0] == '@' && (id = wcsrchr(value, ',')))
+    {
+        *id++ = 0;
+        start++;
+        *res = abs(wcstol(id, NULL, 10));
+    }
+    if (wcslen(start) >= size)
+    {
+        *res = 0;
+        return HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
+    }
+    wcscpy(module, start);
+    return S_OK;
 }
 
 /***********************************************************************

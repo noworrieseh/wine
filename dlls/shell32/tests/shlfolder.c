@@ -2342,6 +2342,138 @@ cleanup:
     RemoveDirectoryA(".\\testfolder");
 }
 
+static void test_localized_file_names(void)
+{
+    static const char ini[] =
+        "[LocalizedFileNames]\r\n"
+        "plain.txt=Plain name\r\n"
+        "Resource.txt=@%s,-1\r\n"
+        "version.txt=@%s,-1;v2\r\n"
+        "missing.txt=@%s,-65000\r\n"
+        "nomodule.txt=@winetest_nomodule.dll,-1\r\n"
+        "empty.txt=\r\n"
+        "folder=Folder name\r\n";
+    static const struct
+    {
+        const WCHAR *file;
+        HRESULT      hr;
+        int          id;
+        const WCHAR *module;    /* NULL for the test program */
+        const WCHAR *name;
+    }
+    tests[] =
+    {
+        { L"plain.txt",    S_OK,   0,     L"Plain name",            L"Plain name" },
+        { L"resource.txt", S_OK,   1,     NULL,                     L"Folder Name Resource" },
+        { L"version.txt",  S_OK,   1,     NULL,                     L"Folder Name Resource" },
+        { L"missing.txt",  S_OK,   65000, NULL,                     NULL },
+        { L"nomodule.txt", S_OK,   1,     L"winetest_nomodule.dll", NULL },
+        { L"empty.txt",    E_FAIL, 0,     L"",                      NULL },
+        { L"other.txt",    E_FAIL, 0,     L"",                      NULL },
+        { L"folder",       S_OK,   0,     L"Folder name",           L"Folder name" },
+    };
+    static const DWORD attrs[] = { FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_SYSTEM };
+    WCHAR dir[MAX_PATH], path[MAX_PATH], module[MAX_PATH], exe[MAX_PATH], file_name[MAX_PATH], *ext;
+    char exeA[MAX_PATH], buffer[4 * MAX_PATH];
+    unsigned int i, j;
+    SHFILEINFOW info;
+    IShellFolder *parent;
+    LPCITEMIDLIST child;
+    LPITEMIDLIST pidl;
+    STRRET strret;
+    HANDLE file;
+    HRESULT hr;
+    DWORD size;
+    BOOL ret;
+    int id;
+
+    GetModuleFileNameA( NULL, exeA, ARRAY_SIZE(exeA) );
+    GetModuleFileNameW( NULL, exe, ARRAY_SIZE(exe) );
+    GetTempPathW( ARRAY_SIZE(dir), dir );
+    lstrcatW( dir, L"winetest_localized" );
+    ret = CreateDirectoryW( dir, NULL );
+    ok( ret, "got error %lu.\n", GetLastError() );
+
+    for (i = 0; i < ARRAY_SIZE(tests); i++)
+    {
+        swprintf( path, ARRAY_SIZE(path), L"%s\\%s", dir, tests[i].file );
+        if (!wcschr( tests[i].file, '.' )) CreateDirectoryW( path, NULL );
+        else CloseHandle( CreateFileW( path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL ));
+    }
+    size = sprintf( buffer, ini, exeA, exeA, exeA );
+    swprintf( path, ARRAY_SIZE(path), L"%s\\desktop.ini", dir );
+    file = CreateFileW( path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS, 0, NULL );
+    ret = WriteFile( file, buffer, size, &size, NULL );
+    ok( ret, "got error %lu.\n", GetLastError() );
+    CloseHandle( file );
+
+    for (j = 0; j < ARRAY_SIZE(attrs); j++)
+    {
+        ret = SetFileAttributesW( dir, attrs[j] );
+        ok( ret, "got error %lu.\n", GetLastError() );
+
+        for (i = 0; i < ARRAY_SIZE(tests); i++)
+        {
+            winetest_push_context( "attributes %#lx, %s", attrs[j], debugstr_w(tests[i].file) );
+
+            swprintf( path, ARRAY_SIZE(path), L"%s\\%s", dir, tests[i].file );
+            lstrcpyW( module, L"xxx" );
+            id = 1234;
+            hr = SHGetLocalizedName( path, module, ARRAY_SIZE(module), &id );
+            if (!j)
+            {
+                ok( hr == E_INVALIDARG, "got %#lx.\n", hr );
+                ok( !module[0], "got %s.\n", debugstr_w(module) );
+                ok( !id, "got %d.\n", id );
+            }
+            else
+            {
+                ok( hr == tests[i].hr, "got %#lx.\n", hr );
+                ok( !lstrcmpiW( module, tests[i].module ? tests[i].module : exe ), "got %s.\n", debugstr_w(module) );
+                ok( id == tests[i].id, "got %d.\n", id );
+            }
+
+            /* without a name in desktop.ini it depends on the settings whether the extension is shown */
+            memset( &info, 0, sizeof(info) );
+            ret = SHGetFileInfoW( path, 0, &info, sizeof(info), SHGFI_DISPLAYNAME );
+            ok( ret, "SHGetFileInfoW failed.\n" );
+            lstrcpyW( file_name, tests[i].file );
+            if ((ext = wcschr( file_name, '.' )) && !wcschr( info.szDisplayName, '.' )) *ext = 0;
+            ok( !lstrcmpiW( info.szDisplayName, j && tests[i].name ? tests[i].name : file_name ),
+                "got %s.\n", debugstr_w(info.szDisplayName) );
+
+            hr = SHParseDisplayName( path, NULL, &pidl, 0, NULL );
+            ok( hr == S_OK, "got %#lx.\n", hr );
+            hr = SHBindToParent( pidl, &IID_IShellFolder, (void **)&parent, &child );
+            ok( hr == S_OK, "got %#lx.\n", hr );
+            hr = IShellFolder_GetDisplayNameOf( parent, child, SHGDN_INFOLDER | SHGDN_FORPARSING, &strret );
+            ok( hr == S_OK, "got %#lx.\n", hr );
+            hr = StrRetToBufW( &strret, child, file_name, ARRAY_SIZE(file_name) );
+            ok( hr == S_OK, "got %#lx.\n", hr );
+            ok( !lstrcmpiW( file_name, tests[i].file ), "got %s.\n", debugstr_w(file_name) );
+            IShellFolder_Release( parent );
+            ILFree( pidl );
+
+            winetest_pop_context();
+        }
+    }
+
+    swprintf( path, ARRAY_SIZE(path), L"%s\\nothere.txt", dir );
+    hr = SHGetLocalizedName( path, module, ARRAY_SIZE(module), &id );
+    ok( hr == HRESULT_FROM_WIN32(ERROR_FILE_NOT_FOUND), "got %#lx.\n", hr );
+
+    SetFileAttributesW( dir, FILE_ATTRIBUTE_NORMAL );
+    for (i = 0; i < ARRAY_SIZE(tests); i++)
+    {
+        swprintf( path, ARRAY_SIZE(path), L"%s\\%s", dir, tests[i].file );
+        if (!DeleteFileW( path )) RemoveDirectoryW( path );
+    }
+    swprintf( path, ARRAY_SIZE(path), L"%s\\desktop.ini", dir );
+    DeleteFileW( path );
+    ret = RemoveDirectoryW( dir );
+    ok( ret, "got error %lu.\n", GetLastError() );
+}
+
 static void test_SHCreateShellItem(void)
 {
     IShellItem *shellitem, *shellitem2;
@@ -6373,6 +6505,7 @@ START_TEST(shlfolder)
     test_SHGetFolderPathA();
     test_SHGetFolderPathAndSubDirA();
     test_LocalizedNames();
+    test_localized_file_names();
     test_SHCreateShellItem();
     test_SHCreateShellItemArray();
     test_ShellItemArrayEnumItems();
