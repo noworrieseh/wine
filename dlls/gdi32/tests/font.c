@@ -8104,6 +8104,112 @@ static void test_add_font_path(void)
     SetCurrentDirectoryW( cwd );
 }
 
+static void draw_bitmap_font( HDC hdc, DWORD *bits, int width, int height, LOGFONTW *lf, TEXTMETRICW *tm )
+{
+    HFONT font = CreateFontIndirectW( lf ), prev = SelectObject( hdc, font );
+
+    memset( bits, 0xff, width * height * sizeof(*bits) );
+    GetTextMetricsW( hdc, tm );
+    ok( TextOutW( hdc, 0, 0, L"Ag", 2 ), "TextOutW failed\n" );
+    GdiFlush();
+    DeleteObject( SelectObject( hdc, prev ));
+}
+
+/* a bitmap font is enlarged by repeating its pixels, and slanted by one pixel for every two rows */
+static void test_bitmap_font_simulation(void)
+{
+    enum { width = 256, height = 128, scale = 3 };
+    BITMAPINFO bmi = {{ sizeof(bmi.bmiHeader), width, -height, 1, 32 }};
+    DWORD *small, *large, *bits;
+    HDC hdc = CreateCompatibleDC( 0 );
+    TEXTMETRICW tm, tm_large, tm_italic;
+    HFONT font, prev_font;
+    SIZE size, size_italic;
+    HBITMAP bmp, prev;
+    ABC abc, abc_italic;
+    int x, y, diff, black;
+    LOGFONTW lf;
+
+    bmp = CreateDIBSection( hdc, &bmi, DIB_RGB_COLORS, (void **)&bits, NULL, 0 );
+    prev = SelectObject( hdc, bmp );
+    small = malloc( width * height * sizeof(*small) );
+    large = malloc( width * height * sizeof(*large) );
+
+    GetObjectW( GetStockObject( SYSTEM_FONT ), sizeof(lf), &lf );
+    lf.lfWidth = 0;
+    lf.lfQuality = NONANTIALIASED_QUALITY;
+
+    draw_bitmap_font( hdc, bits, width, height, &lf, &tm );
+    memcpy( small, bits, width * height * sizeof(*small) );
+    if (tm.tmPitchAndFamily & (TMPF_VECTOR | TMPF_TRUETYPE) || tm.tmHeight * scale > height)
+    {
+        skip( "the system font isn't a small bitmap font\n" );
+        goto done;
+    }
+
+    lf.lfHeight = tm.tmHeight * scale;
+    draw_bitmap_font( hdc, bits, width, height, &lf, &tm_large );
+    memcpy( large, bits, width * height * sizeof(*large) );
+    ok( tm_large.tmHeight == tm.tmHeight * scale, "got height %ld, expected %ld\n", tm_large.tmHeight, tm.tmHeight * scale );
+
+    for (y = diff = black = 0; y < tm_large.tmHeight; y++)
+    {
+        for (x = 0; x < width; x++)
+        {
+            BOOL set = !(large[y * width + x] & 0xffffff);
+            if (set) black++;
+            if (set != !(small[y / scale * width + x / scale] & 0xffffff)) diff++;
+        }
+    }
+    ok( black > 0, "nothing was drawn\n" );
+    ok( !diff, "%d of %d pixels differ\n", diff, black );
+
+    /* italic, not enlarged */
+    lf.lfHeight = tm.tmHeight;
+    lf.lfItalic = TRUE;
+    draw_bitmap_font( hdc, bits, width, height, &lf, &tm_italic );
+    ok( tm_italic.tmHeight == tm.tmHeight, "got height %ld, expected %ld\n", tm_italic.tmHeight, tm.tmHeight );
+    ok( tm_italic.tmItalic == 255, "got italic %u\n", tm_italic.tmItalic );
+    ok( tm_italic.tmOverhang == tm.tmOverhang + (tm.tmHeight - 1) / 2, "got overhang %ld, height %ld\n",
+        tm_italic.tmOverhang, tm.tmHeight );
+
+    for (y = diff = 0; y < tm.tmHeight; y++)
+    {
+        int offset = (tm.tmHeight - 1) / 2 - y / 2;
+        for (x = 0; x < width; x++)
+        {
+            BOOL set = x >= offset && !(small[y * width + x - offset] & 0xffffff);
+            if (set != !(bits[y * width + x] & 0xffffff)) diff++;
+        }
+    }
+    ok( !diff, "%d pixels differ\n", diff );
+
+    font = CreateFontIndirectW( &lf );
+    prev_font = SelectObject( hdc, font );
+    GetTextExtentPoint32W( hdc, L"Ag", 2, &size_italic );
+    ok( GetCharABCWidthsW( hdc, 'A', 'A', &abc_italic ), "GetCharABCWidthsW failed\n" );
+    DeleteObject( SelectObject( hdc, prev_font ));
+    lf.lfItalic = FALSE;
+    font = CreateFontIndirectW( &lf );
+    prev_font = SelectObject( hdc, font );
+    GetTextExtentPoint32W( hdc, L"Ag", 2, &size );
+    ok( GetCharABCWidthsW( hdc, 'A', 'A', &abc ), "GetCharABCWidthsW failed\n" );
+    DeleteObject( SelectObject( hdc, prev_font ));
+    ok( size_italic.cx == size.cx, "got width %ld, expected %ld\n", size_italic.cx, size.cx );
+    ok( abc_italic.abcA == abc.abcA, "got %d, expected %d\n", abc_italic.abcA, abc.abcA );
+    ok( abc_italic.abcB == abc.abcB + (tm.tmHeight - 1) / 2, "got %u, expected %lu\n",
+        abc_italic.abcB, abc.abcB + (tm.tmHeight - 1) / 2 );
+    ok( abc_italic.abcC == abc.abcC - (tm.tmHeight - 1) / 2, "got %d, expected %ld\n",
+        abc_italic.abcC, abc.abcC - (tm.tmHeight - 1) / 2 );
+
+done:
+    free( small );
+    free( large );
+    SelectObject( hdc, prev );
+    DeleteObject( bmp );
+    DeleteDC( hdc );
+}
+
 static void test_GetFontResourceInfo(void)
 {
     static const struct
@@ -8345,6 +8451,7 @@ START_TEST(font)
      */
     test_vertical_font();
     test_CreateScalableFontResource();
+    test_bitmap_font_simulation();
     test_GetFontResourceInfo();
 
     winetest_get_mainargs( &argv );

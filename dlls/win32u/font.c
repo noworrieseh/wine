@@ -4228,6 +4228,8 @@ static void scale_outline_font_metrics( const struct gdi_font *font, OUTLINETEXT
         otm->otmTextMetrics.tmAveCharWidth++;
         otm->otmTextMetrics.tmMaxCharWidth++;
     }
+    if (font->fake_italic && !font->scalable)
+        otm->otmTextMetrics.tmOverhang += (otm->otmTextMetrics.tmHeight - 1) / 2;
     SCALE_X(otm->otmTextMetrics.tmAveCharWidth);
     SCALE_X(otm->otmTextMetrics.tmMaxCharWidth);
 
@@ -4442,6 +4444,7 @@ static void scale_font_metrics( struct gdi_font *font, TEXTMETRICW *tm )
         tm->tmAveCharWidth++;
         tm->tmMaxCharWidth++;
     }
+    if (font->fake_italic && !font->scalable) tm->tmOverhang += (tm->tmHeight - 1) / 2;
     SCALE_X(tm->tmAveCharWidth);
     SCALE_X(tm->tmMaxCharWidth);
 

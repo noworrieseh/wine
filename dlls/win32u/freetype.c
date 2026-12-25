@@ -2418,8 +2418,8 @@ static FT_Matrix *get_transform_matrices( struct gdi_font *font, BOOL vertical, 
         needs_transform = TRUE;
     }
 
-    /* Slant transform */
-    if (font->fake_italic)
+    /* Slant transform; bitmap fonts are slanted when their pixels are drawn */
+    if (font->fake_italic && font->scalable)
     {
         FT_Matrix slant_mat;
         slant_mat.xx = (1 << 16);
@@ -2708,8 +2708,39 @@ static void compute_metrics( struct gdi_font *font, FT_BBox bbox, const FT_Glyph
 
 static const BYTE masks[8] = {0x80, 0x40, 0x20, 0x10, 0x08, 0x04, 0x02, 0x01};
 
+/* how the glyph of a bitmap font is drawn; Windows enlarges it by repeating its pixels, then makes it bold, then slants it */
+struct bitmap_glyph
+{
+    const FT_Bitmap *bitmap;
+    const FT_Matrix *matrix;  /* scaling, or NULL */
+    BOOL             bold;    /* one pixel wider */
+    int              slant;   /* offset of the first row of the character cell, one pixel less for every two rows */
+    int              top;     /* first row of the glyph in the character cell */
+};
+
+static BOOL get_bitmap_glyph_pixel( const struct bitmap_glyph *glyph, int x, int y )
+{
+    const FT_Bitmap *bitmap = glyph->bitmap;
+    const FT_Matrix *matrix = glyph->matrix;
+    int i, src_x, src_y = y;
+
+    if (glyph->slant) x -= glyph->slant - (glyph->top + y) / 2;
+
+    /* FIXME: rotated bitmap fonts are not supported */
+    if (matrix && (matrix->yx || matrix->xx <= 0 || matrix->yy <= 0)) matrix = NULL;
+    if (matrix) src_y = (((LONGLONG)y << 16) + 0x8000) / matrix->yy;
+    if (src_y >= bitmap->rows) return FALSE;
+
+    for (i = 0; i <= (glyph->bold ? 1 : 0) && x >= 0; i++, x--)
+    {
+        src_x = matrix ? (((LONGLONG)x << 16) + 0x8000) / matrix->xx : x;
+        if (src_x < bitmap->width && (bitmap->buffer[src_y * bitmap->pitch + src_x / 8] & masks[src_x % 8])) return TRUE;
+    }
+    return FALSE;
+}
+
 static DWORD get_mono_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox,
-                                    BOOL fake_bold, const FT_Matrix *matrices,
+                                    const struct bitmap_glyph *bitmap_glyph, const FT_Matrix *matrices,
                                     DWORD buflen, BYTE *buf )
 {
     DWORD width  = (bbox.xMax - bbox.xMin ) >> 6;
@@ -2717,8 +2748,7 @@ static DWORD get_mono_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox,
     DWORD pitch  = ((width + 31) >> 5) << 2;
     DWORD needed = pitch * height;
     FT_Bitmap ft_bitmap;
-    BYTE *src, *dst;
-    INT w, h, x;
+    DWORD x, y;
 
     if (!buf || !buflen) return needed;
     if (!needed) return GDI_ERROR;  /* empty glyph */
@@ -2727,27 +2757,11 @@ static DWORD get_mono_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox,
     switch (glyph->format)
     {
     case FT_GLYPH_FORMAT_BITMAP:
-        src = glyph->bitmap.buffer;
-        dst = buf;
-        w = min( pitch, (glyph->bitmap.width + 7) >> 3 );
-        h = min( height, glyph->bitmap.rows );
-        while (h--)
-        {
-            if (!fake_bold)
-                memcpy( dst, src, w );
-            else
-            {
-                dst[0] = 0;
-                for (x = 0; x < w; x++)
-                {
-                    dst[x] = (dst[x] & 0x80) | (src[x] >> 1) | src[x];
-                    if (x + 1 < pitch)
-                        dst[x + 1] = (src[x] & 0x01) << 7;
-                }
-            }
-            src += glyph->bitmap.pitch;
-            dst += pitch;
-        }
+        memset( buf, 0, buflen );
+        for (y = 0; y < height; y++, buf += pitch)
+            for (x = 0; x < width; x++)
+                if (get_bitmap_glyph_pixel( bitmap_glyph, x, y ))
+                    buf[x / 8] |= masks[x % 8];
         break;
 
     case FT_GLYPH_FORMAT_OUTLINE:
@@ -2775,7 +2789,7 @@ static DWORD get_mono_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox,
 }
 
 static DWORD get_antialias_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox, UINT format,
-                                         BOOL fake_bold, const FT_Matrix *matrices,
+                                         const struct bitmap_glyph *bitmap_glyph, const FT_Matrix *matrices,
                                          DWORD buflen, BYTE *buf )
 {
     DWORD width  = (bbox.xMax - bbox.xMin ) >> 6;
@@ -2783,8 +2797,8 @@ static DWORD get_antialias_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox, UINT 
     DWORD pitch  = (width + 3) / 4 * 4;
     DWORD needed = pitch * height;
     FT_Bitmap ft_bitmap;
-    INT w, h, x, max_level;
-    BYTE *src, *dst;
+    DWORD x, y;
+    INT max_level;
 
     if (!buf || !buflen) return needed;
     if (!needed) return GDI_ERROR;  /* empty glyph */
@@ -2795,25 +2809,11 @@ static DWORD get_antialias_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox, UINT 
     switch (glyph->format)
     {
     case FT_GLYPH_FORMAT_BITMAP:
-        src = glyph->bitmap.buffer;
-        dst = buf;
         memset( buf, 0, buflen );
-
-        w = min( pitch, glyph->bitmap.width );
-        h = min( height, glyph->bitmap.rows );
-        while (h--)
-        {
-            for (x = 0; x < w; x++)
-            {
-                if (src[x / 8] & masks[x % 8])
-                {
-                    dst[x] = max_level;
-                    if (fake_bold && x + 1 < pitch) dst[x + 1] = max_level;
-                }
-            }
-            src += glyph->bitmap.pitch;
-            dst += pitch;
-        }
+        for (y = 0; y < height; y++, buf += pitch)
+            for (x = 0; x < width; x++)
+                if (get_bitmap_glyph_pixel( bitmap_glyph, x, y ))
+                    buf[x] = max_level;
         break;
 
     case FT_GLYPH_FORMAT_OUTLINE:
@@ -2853,14 +2853,13 @@ static DWORD get_antialias_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox, UINT 
 }
 
 static DWORD get_subpixel_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox, UINT format,
-                                        BOOL fake_bold, const FT_Matrix *matrices,
+                                        const struct bitmap_glyph *bitmap_glyph, const FT_Matrix *matrices,
                                         GLYPHMETRICS *gm, DWORD buflen, BYTE *buf )
 {
     DWORD width  = (bbox.xMax - bbox.xMin ) >> 6;
     DWORD height = (bbox.yMax - bbox.yMin ) >> 6;
     DWORD pitch, needed = 0;
-    BYTE *src, *dst;
-    INT  w, h, x;
+    DWORD x, y;
 
     switch (glyph->format)
     {
@@ -2872,30 +2871,17 @@ static DWORD get_subpixel_glyph_bitmap( FT_GlyphSlot glyph, FT_BBox bbox, UINT f
         if (!needed) return GDI_ERROR;  /* empty glyph */
         if (needed > buflen) return GDI_ERROR;
 
-        src = glyph->bitmap.buffer;
-        dst = buf;
         memset( buf, 0, buflen );
-
-        w = min( width, glyph->bitmap.width );
-        h = min( height, glyph->bitmap.rows );
-        while (h--)
-        {
-            for (x = 0; x < w; x++)
-            {
-                if ( src[x / 8] & masks[x % 8] )
-                {
-                    ((unsigned int *)dst)[x] = ~0u;
-                    if (fake_bold && x + 1 < width) ((unsigned int *)dst)[x + 1] = ~0u;
-                }
-            }
-            src += glyph->bitmap.pitch;
-            dst += pitch;
-        }
+        for (y = 0; y < height; y++, buf += pitch)
+            for (x = 0; x < width; x++)
+                if (get_bitmap_glyph_pixel( bitmap_glyph, x, y ))
+                    ((unsigned int *)buf)[x] = ~0u;
         break;
 
     case FT_GLYPH_FORMAT_OUTLINE:
       {
-        INT src_pitch, src_width, src_height, x_shift, y_shift;
+        BYTE *src, *dst;
+        INT w, h, src_pitch, src_width, src_height, x_shift, y_shift;
         INT sub_stride, hmul, vmul;
         const INT *sub_order;
         const INT rgb_order[3] = { 0, 1, 2 };
@@ -3239,6 +3225,7 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT 
     FT_BBox bbox;
     FT_Int load_flags = get_load_flags(format);
     FT_Matrix transform_matrices[3], *matrices = NULL;
+    struct bitmap_glyph bitmap_glyph = { &ft_face->glyph->bitmap };
     BOOL vertical_metrics;
 
     TRACE("%p, %04x, %08x, %p, %08x, %p, %p\n", font, glyph, format, lpgm, buflen, buf, lpmat);
@@ -3271,8 +3258,9 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT 
 
     metrics = ft_face->glyph->metrics;
     if(font->fake_bold) {
+        /* a bitmap font gets one pixel wider, after it was enlarged */
         if (!get_bold_glyph_outline(ft_face->glyph, font->ppem, &metrics) && metrics.width)
-            metrics.width += 1 << 6;
+            metrics.width += matrices ? pFT_MulDiv( 1 << 6, 1 << 16, matrices[matrix_unrotated].xx ) : 1 << 6;
     }
 
     /* Some poorly-created fonts contain glyphs that exceed the boundaries set
@@ -3301,27 +3289,47 @@ static UINT freetype_get_glyph_outline( struct gdi_font *font, UINT glyph, UINT 
     bbox = get_transformed_bbox( &metrics, matrices );
     compute_metrics( font, bbox, &metrics, tategaki, vertical_metrics, matrices, lpgm, abc );
 
+    if (ft_face->glyph->format == FT_GLYPH_FORMAT_BITMAP)
+    {
+        if (matrices) bitmap_glyph.matrix = &matrices[matrix_vert];
+        bitmap_glyph.bold = font->fake_bold;
+        if (font->fake_italic && !font->scalable)
+        {
+            const TEXTMETRICW *tm = &base_font->otm.otmTextMetrics;
+            int height = tm->tmHeight * font->scale_y;
+
+            abc->abcB += (height - 1) / 2;
+            abc->abcC -= (height - 1) / 2;
+            bitmap_glyph.slant = (height - 1) / 2;
+            /* Windows draws a font that is bold and enlarged one pixel further to the right */
+            if (font->fake_bold && font->scale_y > 1) bitmap_glyph.slant++;
+            bitmap_glyph.top = max( 0, tm->tmAscent * font->scale_y - (int)(bbox.yMax >> 6) );
+            bbox.xMax += bitmap_glyph.slant << 6;
+            lpgm->gmBlackBoxX += bitmap_glyph.slant;
+        }
+    }
+
     switch (format)
     {
     case GGO_METRICS:
         return 1;  /* FIXME */
 
     case GGO_BITMAP:
-        return get_mono_glyph_bitmap( ft_face->glyph, bbox, font->fake_bold,
+        return get_mono_glyph_bitmap( ft_face->glyph, bbox, &bitmap_glyph,
                                       matrices, buflen, buf );
 
     case GGO_GRAY2_BITMAP:
     case GGO_GRAY4_BITMAP:
     case GGO_GRAY8_BITMAP:
     case WINE_GGO_GRAY16_BITMAP:
-        return get_antialias_glyph_bitmap( ft_face->glyph, bbox, format, font->fake_bold,
+        return get_antialias_glyph_bitmap( ft_face->glyph, bbox, format, &bitmap_glyph,
                                            matrices, buflen, buf );
 
     case WINE_GGO_HRGB_BITMAP:
     case WINE_GGO_HBGR_BITMAP:
     case WINE_GGO_VRGB_BITMAP:
     case WINE_GGO_VBGR_BITMAP:
-        return get_subpixel_glyph_bitmap( ft_face->glyph, bbox, format, font->fake_bold,
+        return get_subpixel_glyph_bitmap( ft_face->glyph, bbox, format, &bitmap_glyph,
                                           matrices, lpgm, buflen, buf );
 
     case GGO_NATIVE:
@@ -3430,6 +3438,8 @@ static BOOL freetype_set_bitmap_text_metrics( struct gdi_font *font )
 
     if(font->fake_bold)
         TM.tmWeight = FW_BOLD;
+    if (font->fake_italic)
+        TM.tmItalic = 255;
 #undef TM
 
     return TRUE;
