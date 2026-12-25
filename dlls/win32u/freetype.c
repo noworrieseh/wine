@@ -1190,14 +1190,14 @@ static int add_unix_face( const char *unix_name, const WCHAR *file, void *data_p
     if (!(unix_face = unix_face_create( unix_name, data_ptr, data_size, face_index, flags )))
         return 0;
 
+    if (num_faces) *num_faces = unix_face->num_faces;
+
     if (unix_face->family_name[0] == '.') /* Ignore fonts with names beginning with a dot */
     {
         TRACE("Ignoring %s since its family name begins with a dot\n", debugstr_a(unix_name));
         unix_face_destroy( unix_face );
         return 0;
     }
-
-    if (num_faces) *num_faces = unix_face->num_faces;
 
     /* the named styles of a variable font are listed in its place */
     if (num_instances && !HIWORD(face_index) && unix_face->num_instances)
