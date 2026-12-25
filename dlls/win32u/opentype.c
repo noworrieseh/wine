@@ -236,6 +236,9 @@ struct tt_stat_value
 
 #define STAT_VALUE_ELIDABLE 0x0002
 
+/* Windows marks the values of variable fonts, which are 16.16 numbers, with this one instead of STAMP_DESIGNVECTOR */
+#define STAMP_DESIGNVECTOR_VARIABLE (0x8000000 + 't' + ('v' << 8))
+
 enum OPENTYPE_PLATFORM_ID
 {
     OPENTYPE_PLATFORM_UNICODE = 0,
@@ -962,6 +965,37 @@ UINT opentype_get_instance_count( const void *data, size_t size, const struct tt
 
     if (!fvar || !get_stat( data, size, ttc_sfnt_v1, &len )) return 0;
     return GET_BE_WORD( fvar->instance_count );
+}
+
+/* Axis values of a variable font as EnumFontFamiliesEx() returns them, in the order of the font. The number of the named
+ * style is 0 for the default style, else it starts with 1. */
+void opentype_get_design_vector( const void *data, size_t size, const struct ttc_sfnt_v1 *ttc_sfnt_v1,
+                                 UINT instance, DESIGNVECTOR *vector )
+{
+    const struct tt_fvar *fvar = get_fvar( data, size, ttc_sfnt_v1 );
+    const struct tt_fvar_instance *style = NULL;
+    const struct tt_fvar_axis *axis;
+    USHORT i, axis_count, axis_size;
+    const char *axes;
+
+    memset( vector, 0, sizeof(*vector) );
+    vector->dvReserved = STAMP_DESIGNVECTOR;
+    if (!fvar) return;
+
+    axes = (const char *)fvar + GET_BE_WORD( fvar->axes_offset );
+    axis_count = GET_BE_WORD( fvar->axis_count );
+    axis_size = GET_BE_WORD( fvar->axis_size );
+    if (instance && instance <= GET_BE_WORD( fvar->instance_count ))
+        style = (const struct tt_fvar_instance *)(axes + axis_count * axis_size +
+                                                  (instance - 1) * GET_BE_WORD( fvar->instance_size ));
+
+    vector->dvReserved = STAMP_DESIGNVECTOR_VARIABLE;
+    vector->dvNumAxes = min( axis_count, MM_MAX_NUMAXES );
+    for (i = 0; i < vector->dvNumAxes; i++)
+    {
+        axis = (const struct tt_fvar_axis *)(axes + i * axis_size);
+        vector->dvValues[i] = GET_BE_DWORD( style ? style->coordinates[i] : axis->def );
+    }
 }
 
 /* find the entry for several axes that is nearest to the named style */

@@ -8301,22 +8301,93 @@ static INT CALLBACK enum_variable_font_proc( const LOGFONTW *lf, const TEXTMETRI
 }
 
 /* each named style of a variable font is a font of its own, with the names from the STAT table */
+struct design_vector_params
+{
+    WCHAR full_name[LF_FULLFACESIZE];
+    DESIGNVECTOR vector;
+    DWORD axes_stamp, axes_count;
+    int count;
+};
+
+static int CALLBACK design_vector_procW( const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM lp )
+{
+    const ENUMLOGFONTEXDVW *elf = (const ENUMLOGFONTEXDVW *)lf;
+    const ENUMTEXTMETRICW *etm = (const ENUMTEXTMETRICW *)tm;
+    struct design_vector_params *params = (struct design_vector_params *)lp;
+
+    if (params->full_name[0] && wcscmp( elf->elfEnumLogfontEx.elfFullName, params->full_name )) return 1;
+    params->vector = elf->elfDesignVector;
+    params->axes_stamp = etm->etmAxesList.axlReserved;
+    params->axes_count = etm->etmAxesList.axlNumAxes;
+    params->count++;
+    return 0;
+}
+
+static int CALLBACK design_vector_procA( const LOGFONTA *lf, const TEXTMETRICA *tm, DWORD type, LPARAM lp )
+{
+    const ENUMLOGFONTEXDVA *elf = (const ENUMLOGFONTEXDVA *)lf;
+    const ENUMTEXTMETRICA *etm = (const ENUMTEXTMETRICA *)tm;
+    struct design_vector_params *params = (struct design_vector_params *)lp;
+    WCHAR name[LF_FULLFACESIZE];
+
+    MultiByteToWideChar( CP_ACP, 0, (char *)elf->elfEnumLogfontEx.elfFullName, -1, name, ARRAY_SIZE(name) );
+    if (params->full_name[0] && wcscmp( name, params->full_name )) return 1;
+    params->vector = elf->elfDesignVector;
+    params->axes_stamp = etm->etmAxesList.axlReserved;
+    params->axes_count = etm->etmAxesList.axlNumAxes;
+    params->count++;
+    return 0;
+}
+
+static void check_design_vector( HDC hdc, const WCHAR *family, const WCHAR *full_name, DWORD stamp, DWORD count, LONG weight, LONG width )
+{
+    struct design_vector_params params;
+    LOGFONTW lfw = { .lfCharSet = DEFAULT_CHARSET };
+    LOGFONTA lfa = { .lfCharSet = DEFAULT_CHARSET };
+    int i;
+
+    lstrcpynW( lfw.lfFaceName, family, LF_FACESIZE );
+    WideCharToMultiByte( CP_ACP, 0, lfw.lfFaceName, -1, lfa.lfFaceName, LF_FACESIZE, NULL, NULL );
+
+    for (i = 0; i < 2; i++)
+    {
+        winetest_push_context( "%s, %s", i ? "A" : "W", wine_dbgstr_w( family ));
+        memset( &params, 0, sizeof(params) );
+        if (full_name) wcscpy( params.full_name, full_name );
+        if (i) EnumFontFamiliesExA( hdc, &lfa, design_vector_procA, (LPARAM)&params, 0 );
+        else EnumFontFamiliesExW( hdc, &lfw, design_vector_procW, (LPARAM)&params, 0 );
+        ok( params.count == 1, "font not found\n" );
+        ok( params.vector.dvReserved == stamp, "got stamp %#lx\n", params.vector.dvReserved );
+        ok( params.vector.dvNumAxes == count, "got %lu axes\n", params.vector.dvNumAxes );
+        if (count)
+        {
+            ok( params.vector.dvValues[0] == weight << 16, "got weight %#lx\n", params.vector.dvValues[0] );
+            ok( params.vector.dvValues[1] == width << 16, "got width %#lx\n", params.vector.dvValues[1] );
+        }
+        /* the axes are never described */
+        ok( params.axes_stamp == STAMP_AXESLIST, "got stamp %#lx\n", params.axes_stamp );
+        ok( !params.axes_count, "got %lu axes\n", params.axes_count );
+        winetest_pop_context();
+    }
+}
+
 static void test_variable_font(void)
 {
     static const struct
     {
         const WCHAR *family, *full_name, *style;
         int weight, selection, width;
+        LONG axis_weight, axis_width;
     }
     tests[] =
     {
-        { L"WineTestVariable Light", L"WineTestVariable Light", L"Light", 300, 0x40, 220 },
-        { L"WineTestVariable", L"WineTestVariable Regular", L"Regular", 400, 0x40, 300 },
-        { L"WineTestVariable Medium", L"WineTestVariable Medium", L"Medium", 500, 0x60, 340 },
+        { L"WineTestVariable Light", L"WineTestVariable Light", L"Light", 300, 0x40, 220, 300, 100 },
+        { L"WineTestVariable", L"WineTestVariable Regular", L"Regular", 400, 0x40, 300, 400, 100 },
+        { L"WineTestVariable Medium", L"WineTestVariable Medium", L"Medium", 500, 0x60, 340, 500, 100 },
         /* 680 in the font, 700 is the nearest one that has a name */
-        { L"WineTestVariable", L"WineTestVariable Bold", L"Bold", 700, 0x60, 412 },
-        { L"WineTestVariable Condensed", L"WineTestVariable Bold Condensed", L"Bold Condensed", 700, 0x60, 360 },
-        { L"WineTestVariable Light Condensed", L"WineTestVariable Light Condensed", L"Light Condensed", 300, 0x40, 160 },
+        { L"WineTestVariable", L"WineTestVariable Bold", L"Bold", 700, 0x60, 412, 680, 100 },
+        { L"WineTestVariable Condensed", L"WineTestVariable Bold Condensed", L"Bold Condensed", 700, 0x60, 360, 700, 75 },
+        { L"WineTestVariable Light Condensed", L"WineTestVariable Light Condensed", L"Light Condensed", 300, 0x40, 160, 300, 75 },
     };
     /* the nearest weight is chosen, and a font is made bold if it is at least 200 too light */
     static const struct
@@ -8378,6 +8449,7 @@ static void test_variable_font(void)
         ok( !ret, "font not found\n" );
         ok( !wcscmp( elf.elfStyle, tests[i].style ), "got style %s\n", wine_dbgstr_w( elf.elfStyle ));
         ok( elf.elfLogFont.lfWeight == tests[i].weight, "got weight %ld\n", elf.elfLogFont.lfWeight );
+        check_design_vector( hdc, tests[i].family, tests[i].full_name, 0x08007674, 2, tests[i].axis_weight, tests[i].axis_width );
 
         lf.lfHeight = -1000;
         lf.lfWeight = tests[i].weight;
@@ -8434,6 +8506,10 @@ static void test_variable_font(void)
         DeleteObject( SelectObject( hdc, old_font ));
         winetest_pop_context();
     }
+
+    /* fonts that aren't variable */
+    check_design_vector( hdc, L"Tahoma", NULL, STAMP_DESIGNVECTOR, 0, 0, 0 );
+    check_design_vector( hdc, L"MS Sans Serif", NULL, STAMP_DESIGNVECTOR, 0, 0, 0 );
     DeleteDC( hdc );
 
 done:

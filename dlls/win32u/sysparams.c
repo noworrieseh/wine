@@ -5481,7 +5481,7 @@ static void get_real_fontname( LOGFONTW *lf, WCHAR fullname[LF_FACESIZE] )
     release_display_dc( hdc );
 
     if (count)
-        lstrcpyW( fullname, enum_entry.lf.elfFullName );
+        lstrcpyW( fullname, enum_entry.lf.elfEnumLogfontEx.elfFullName );
     else
         lstrcpyW( fullname, lf->lfFaceName );
 }

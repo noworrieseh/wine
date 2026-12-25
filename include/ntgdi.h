@@ -215,7 +215,7 @@ typedef struct DC_ATTR
 struct font_enum_entry
 {
     DWORD            type;
-    ENUMLOGFONTEXW   lf;
+    ENUMLOGFONTEXDVW lf;
     NEWTEXTMETRICEXW tm;
 };
 

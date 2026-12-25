@@ -1226,12 +1226,15 @@ static BOOL enum_fonts(PHYSDEV dev, LPLOGFONTW plf, font_enum_proc proc, LPARAM 
     PSDRV_DEVMODE *devmode = pdev->devmode;
     struct installed_font *installed_font;
     struct font_data *cur;
-    ENUMLOGFONTEXW lf;
+    ENUMLOGFONTEXDVW lf;
     NEWTEXTMETRICEXW tm;
     const WCHAR *name;
     BOOL ret;
     UINT fm;
     int i;
+
+    memset(&lf.elfDesignVector, 0, sizeof(lf.elfDesignVector));
+    lf.elfDesignVector.dvReserved = STAMP_DESIGNVECTOR;
 
     ret = next->funcs->pEnumFonts(next, plf, proc, lp);
     if (!ret) return FALSE;
@@ -1255,8 +1258,8 @@ static BOOL enum_fonts(PHYSDEV dev, LPLOGFONTW plf, font_enum_proc proc, LPARAM 
                 continue;
 
             TRACE("Got '%s'\n", cur->name);
-            fm = get_font_metric(cur, &tm, &lf);
-            if (!(ret = (*proc)(&lf.elfLogFont, (TEXTMETRICW *)&tm, fm, lp)))
+            fm = get_font_metric(cur, &tm, &lf.elfEnumLogfontEx);
+            if (!(ret = (*proc)(&lf.elfEnumLogfontEx.elfLogFont, (TEXTMETRICW *)&tm, fm, lp)))
                 break;
         }
     }
@@ -1271,8 +1274,8 @@ static BOOL enum_fonts(PHYSDEV dev, LPLOGFONTW plf, font_enum_proc proc, LPARAM 
 
             name = (WCHAR *)((char *)cur->metrics + cur->metrics->dpwszFamilyName);
             TRACE("Got '%s'\n", cur->name);
-            fm = get_font_metric(cur, &tm, &lf);
-            if (!(ret = (*proc)(&lf.elfLogFont, (TEXTMETRICW *)&tm, fm, lp)))
+            fm = get_font_metric(cur, &tm, &lf.elfEnumLogfontEx);
+            if (!(ret = (*proc)(&lf.elfEnumLogfontEx.elfLogFont, (TEXTMETRICW *)&tm, fm, lp)))
                 break;
         }
     }

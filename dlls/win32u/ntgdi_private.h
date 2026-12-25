@@ -278,6 +278,7 @@ struct gdi_font
     LOGFONTW               lf;
     FMAT2                  matrix;
     UINT                   face_index;    /* named style of a variable font in the high word, starting at 1 */
+    DESIGNVECTOR           design_vector; /* axis values of a variable font */
     UINT                   file_index;    /* number of the font in the file, counting the named styles */
     UINT                   weight;
     INT                    scale_y;
@@ -403,6 +404,8 @@ struct opentype_instance
         BOOL   in_family;  /* also part of the family name */
     } names[16];
 };
+extern void opentype_get_design_vector( const void *data, size_t size, const struct ttc_sfnt_v1 *ttc_sfnt_v1,
+                                        UINT instance, DESIGNVECTOR *vector );
 extern UINT opentype_get_instance_count( const void *data, size_t size, const struct ttc_sfnt_v1 *ttc_sfnt_v1 );
 extern BOOL opentype_get_instance( const void *data, size_t size, const struct ttc_sfnt_v1 *ttc_sfnt_v1,
                                    UINT index, struct opentype_instance *instance );

@@ -2197,6 +2197,7 @@ INT WINAPI EnumFontFamiliesExW( HDC hdc, LOGFONTW *lf, FONTENUMPROCW efproc,
     struct font_enum_entry buf[32], *entries = buf;
     const WCHAR *face_name = NULL;
     DWORD charset, face_name_len = 0;
+    ENUMTEXTMETRICW etm;
     ULONG count, i;
     INT ret = 1;
 
@@ -2221,11 +2222,16 @@ INT WINAPI EnumFontFamiliesExW( HDC hdc, LOGFONTW *lf, FONTENUMPROCW efproc,
         ret = NtGdiEnumFonts( hdc, 0, 0, face_name_len, face_name, charset, &count, entries );
     }
     count /= sizeof(*entries);
+    /* always empty, even for variable fonts */
+    memset( &etm.etmAxesList, 0, sizeof(etm.etmAxesList) );
+    etm.etmAxesList.axlReserved = STAMP_AXESLIST;
     for (i = 0; ret && i < count; i++)
     {
-        load_script_name( entries[i].lf.elfScript[0], entries[i].lf.elfScript );
-        ret = efproc( (const LOGFONTW *)&entries[i].lf, (const TEXTMETRICW *)&entries[i].tm,
-                      entries[i].type, lparam );
+        ENUMLOGFONTEXW *elf = &entries[i].lf.elfEnumLogfontEx;
+
+        load_script_name( elf->elfScript[0], elf->elfScript );
+        etm.etmNewTextMetricEx = entries[i].tm;
+        ret = efproc( &elf->elfLogFont, (const TEXTMETRICW *)&etm, entries[i].type, lparam );
     }
 
     if (entries != buf) HeapFree( GetProcessHeap(), 0, entries );
@@ -2242,11 +2248,14 @@ static INT WINAPI enum_proc_WtoA( const LOGFONTW *lf, const TEXTMETRICW *tm,
                                   DWORD type, LPARAM lparam )
 {
     struct enum_proc_paramsWtoA *params = (struct enum_proc_paramsWtoA *)lparam;
-    ENUMLOGFONTEXA lfA;
-    NEWTEXTMETRICEXA tmA;
+    ENUMLOGFONTEXDVA lfA;
+    ENUMTEXTMETRICA tmA;
 
-    logfontex_WtoA( (const ENUMLOGFONTEXW *)lf, &lfA );
-    text_metric_ex_WtoA( (const NEWTEXTMETRICEXW *)tm, &tmA );
+    logfontex_WtoA( (const ENUMLOGFONTEXW *)lf, &lfA.elfEnumLogfontEx );
+    lfA.elfDesignVector = ((const ENUMLOGFONTEXDVW *)lf)->elfDesignVector;
+    text_metric_ex_WtoA( (const NEWTEXTMETRICEXW *)tm, &tmA.etmNewTextMetricEx );
+    memset( &tmA.etmAxesList, 0, sizeof(tmA.etmAxesList) );
+    tmA.etmAxesList.axlReserved = STAMP_AXESLIST;
     return params->proc( (const LOGFONTA *)&lfA, (const TEXTMETRICA *)&tmA, type, params->lparam );
 }
 

@@ -617,7 +617,11 @@ typedef struct
 DECL_WINELIB_TYPE_AW(ENUMLOGFONTEX)
 DECL_WINELIB_TYPE_AW(LPENUMLOGFONTEX)
 
-#define MM_MAX_NUMAXES    16
+#define MM_MAX_NUMAXES      16
+#define MM_MAX_AXES_NAMELEN 16
+
+#define STAMP_DESIGNVECTOR  (0x8000000 + 'd' + ('v' << 8))
+#define STAMP_AXESLIST      (0x8000000 + 'a' + ('l' << 8))
 
 typedef struct
 {
@@ -1241,6 +1245,55 @@ typedef struct
 } NEWTEXTMETRICEXW;
 
 DECL_WINELIB_TYPE_AW(NEWTEXTMETRICEX)
+
+typedef struct
+{
+    LONG  axMinValue;
+    LONG  axMaxValue;
+    BYTE  axAxisName[MM_MAX_AXES_NAMELEN];
+} AXISINFOA, *PAXISINFOA;
+
+typedef struct
+{
+    LONG  axMinValue;
+    LONG  axMaxValue;
+    WCHAR axAxisName[MM_MAX_AXES_NAMELEN];
+} AXISINFOW, *PAXISINFOW;
+
+DECL_WINELIB_TYPE_AW(AXISINFO)
+DECL_WINELIB_TYPE_AW(PAXISINFO)
+
+typedef struct
+{
+    DWORD     axlReserved;
+    DWORD     axlNumAxes;
+    AXISINFOA axlAxisInfo[MM_MAX_NUMAXES];
+} AXESLISTA, *PAXESLISTA;
+
+typedef struct
+{
+    DWORD     axlReserved;
+    DWORD     axlNumAxes;
+    AXISINFOW axlAxisInfo[MM_MAX_NUMAXES];
+} AXESLISTW, *PAXESLISTW;
+
+DECL_WINELIB_TYPE_AW(AXESLIST)
+DECL_WINELIB_TYPE_AW(PAXESLIST)
+
+typedef struct
+{
+    NEWTEXTMETRICEXA etmNewTextMetricEx;
+    AXESLISTA        etmAxesList;
+} ENUMTEXTMETRICA, *PENUMTEXTMETRICA;
+
+typedef struct
+{
+    NEWTEXTMETRICEXW etmNewTextMetricEx;
+    AXESLISTW        etmAxesList;
+} ENUMTEXTMETRICW, *PENUMTEXTMETRICW;
+
+DECL_WINELIB_TYPE_AW(ENUMTEXTMETRIC)
+DECL_WINELIB_TYPE_AW(PENUMTEXTMETRIC)
 
 #if defined(STRICT)
 

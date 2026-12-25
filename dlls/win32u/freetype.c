@@ -2312,8 +2312,10 @@ static UINT get_file_index( const void *data, SIZE_T size, UINT face_index )
 
 static BOOL freetype_load_font( struct gdi_font *font )
 {
+    const struct ttc_sfnt_v1 *ttc_sfnt_v1;
     struct font_private_data *data;
     INT width = 0, height;
+    DWORD num_faces;
     FT_Face ft_face;
     void *data_ptr;
     SIZE_T data_size;
@@ -2347,6 +2349,9 @@ static BOOL freetype_load_font( struct gdi_font *font )
 
     data->ft_face = ft_face;
     font->file_index = get_file_index( data_ptr, data_size, font->face_index );
+    font->design_vector.dvReserved = STAMP_DESIGNVECTOR;
+    if (opentype_get_ttc_sfnt_v1( data_ptr, data_size, LOWORD(font->face_index), &num_faces, &ttc_sfnt_v1 ))
+        opentype_get_design_vector( data_ptr, data_size, ttc_sfnt_v1, HIWORD(font->face_index), &font->design_vector );
     font->scalable = FT_IS_SCALABLE( ft_face );
     if (!font->fs.fsCsb[0]) get_fontsig( ft_face, &font->fs );
     if (!font->ntmFlags) font->ntmFlags = get_ntm_flags( ft_face );

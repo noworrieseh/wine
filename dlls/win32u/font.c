@@ -3329,7 +3329,7 @@ static BOOL font_DeleteDC( PHYSDEV dev )
 
 struct gdi_font_enum_data
 {
-    ENUMLOGFONTEXW elf;
+    ENUMLOGFONTEXDVW elfdv;
     NEWTEXTMETRICEXW ntm;
 };
 
@@ -3422,8 +3422,9 @@ static UINT get_font_type( const NEWTEXTMETRICEXW *ntm )
     return ret;
 }
 
-static BOOL get_face_enum_data( struct gdi_font_face *face, ENUMLOGFONTEXW *elf, NEWTEXTMETRICEXW *ntm )
+static BOOL get_face_enum_data( struct gdi_font_face *face, ENUMLOGFONTEXDVW *elfdv, NEWTEXTMETRICEXW *ntm )
 {
+    ENUMLOGFONTEXW *elf = &elfdv->elfEnumLogfontEx;
     struct gdi_font *font;
     LOGFONTW lf = { .lfHeight = -4096 /* preferable EM Square size */ };
 
@@ -3502,6 +3503,7 @@ static BOOL get_face_enum_data( struct gdi_font_face *face, ENUMLOGFONTEXW *elf,
     lstrcpynW( elf->elfLogFont.lfFaceName, (WCHAR *)font->otm.otmpFamilyName, LF_FACESIZE );
     lstrcpynW( elf->elfFullName, (WCHAR *)font->otm.otmpFaceName, LF_FULLFACESIZE );
     lstrcpynW( elf->elfStyle, (WCHAR *)font->otm.otmpStyleName, LF_FACESIZE );
+    elfdv->elfDesignVector = font->design_vector;
 
     free_gdi_font( font );
     return TRUE;
@@ -3527,7 +3529,8 @@ static BOOL enum_face_charsets( const struct gdi_font_family *family, struct gdi
                                 struct enum_charset *list, DWORD count, font_enum_proc proc, LPARAM lparam,
                                 const WCHAR *subst )
 {
-    ENUMLOGFONTEXW elf;
+    ENUMLOGFONTEXDVW elfdv;
+    ENUMLOGFONTEXW *elf = &elfdv.elfEnumLogfontEx;
     NEWTEXTMETRICEXW ntm;
     UINT type, i;
 
@@ -3536,7 +3539,7 @@ static BOOL enum_face_charsets( const struct gdi_font_family *family, struct gdi
         struct gdi_font_enum_data *data;
 
         if (!(data = calloc( 1, sizeof(*data) )) ||
-            !get_face_enum_data( face, &data->elf, &data->ntm ))
+            !get_face_enum_data( face, &data->elfdv, &data->ntm ))
         {
             free( data );
             return TRUE;
@@ -3544,24 +3547,24 @@ static BOOL enum_face_charsets( const struct gdi_font_family *family, struct gdi
         face->cached_enum_data = data;
     }
 
-    elf = face->cached_enum_data->elf;
+    elfdv = face->cached_enum_data->elfdv;
     ntm = face->cached_enum_data->ntm;
     type = get_font_type( &ntm );
 
     /* font replacement */
     if (family != face->family)
     {
-        lstrcpynW( elf.elfLogFont.lfFaceName, family->family_name, LF_FACESIZE );
-        lstrcpynW( elf.elfFullName, face->full_name, LF_FULLFACESIZE );
+        lstrcpynW( elf->elfLogFont.lfFaceName, family->family_name, LF_FACESIZE );
+        lstrcpynW( elf->elfFullName, face->full_name, LF_FULLFACESIZE );
     }
-    if (subst) lstrcpynW( elf.elfLogFont.lfFaceName, subst, LF_FACESIZE );
+    if (subst) lstrcpynW( elf->elfLogFont.lfFaceName, subst, LF_FACESIZE );
 
     for (i = 0; i < count; i++)
     {
         if (face->fs.fsCsb[0] == 0)  /* OEM */
         {
-            elf.elfLogFont.lfCharSet = ntm.ntmTm.tmCharSet = OEM_CHARSET;
-            elf.elfScript[0] = 32;
+            elf->elfLogFont.lfCharSet = ntm.ntmTm.tmCharSet = OEM_CHARSET;
+            elf->elfScript[0] = 32;
             i = count; /* break out of loop after enumeration */
         }
         else
@@ -3569,17 +3572,17 @@ static BOOL enum_face_charsets( const struct gdi_font_family *family, struct gdi
             if (!(face->fs.fsCsb[0] & list[i].mask)) continue;
             /* use the DEFAULT_CHARSET case only if no other charset is present */
             if (list[i].charset == DEFAULT_CHARSET && (face->fs.fsCsb[0] & ~list[i].mask)) continue;
-            elf.elfLogFont.lfCharSet = ntm.ntmTm.tmCharSet = list[i].charset;
+            elf->elfLogFont.lfCharSet = ntm.ntmTm.tmCharSet = list[i].charset;
             /* caller may fill elfScript with the actual string, see load_script_name */
-            elf.elfScript[0] = list[i].script;
+            elf->elfScript[0] = list[i].script;
         }
         TRACE( "face %s full %s style %s charset = %d type %d script %s it %d weight %d ntmflags %08x\n",
-               debugstr_w(elf.elfLogFont.lfFaceName), debugstr_w(elf.elfFullName), debugstr_w(elf.elfStyle),
-               elf.elfLogFont.lfCharSet, type, debugstr_w(elf.elfScript),
-               elf.elfLogFont.lfItalic, elf.elfLogFont.lfWeight, ntm.ntmTm.ntmFlags );
+               debugstr_w(elf->elfLogFont.lfFaceName), debugstr_w(elf->elfFullName), debugstr_w(elf->elfStyle),
+               elf->elfLogFont.lfCharSet, type, debugstr_w(elf->elfScript),
+               elf->elfLogFont.lfItalic, elf->elfLogFont.lfWeight, ntm.ntmTm.ntmFlags );
         /* release section before callback (FIXME) */
         pthread_mutex_unlock( &font_lock );
-        if (!proc( &elf.elfLogFont, (TEXTMETRICW *)&ntm, type, lparam )) return FALSE;
+        if (!proc( &elf->elfLogFont, (TEXTMETRICW *)&ntm, type, lparam )) return FALSE;
         pthread_mutex_lock( &font_lock );
     }
     return TRUE;
@@ -5304,7 +5307,7 @@ static INT enum_fonts( const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LP
     if (fe->buf && fe->count < fe->size)
     {
         fe->buf[fe->count].type = type;
-        fe->buf[fe->count].lf = *(const ENUMLOGFONTEXW *)lf;
+        fe->buf[fe->count].lf = *(const ENUMLOGFONTEXDVW *)lf;
         fe->buf[fe->count].tm = *(const NEWTEXTMETRICEXW *)tm;
     }
     fe->count++;
