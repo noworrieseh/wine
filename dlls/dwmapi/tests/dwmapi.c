@@ -153,6 +153,50 @@ cleanup:
     DestroyWindow(hwnd);
 }
 
+static void test_DWMWA_CLOAKED(void)
+{
+    DWORD cloaked[2];
+    BOOL enabled = FALSE;
+    HWND hwnd, child;
+    HRESULT hr;
+
+    DwmIsCompositionEnabled(&enabled);
+    if (!enabled)
+    {
+        skip("DWM is disabled.\n");
+        return;
+    }
+
+    hwnd = CreateWindowW(L"static", L"static", WS_OVERLAPPEDWINDOW | WS_VISIBLE, 10, 10, 200, 200, NULL, NULL, NULL, NULL);
+    child = CreateWindowW(L"edit", L"edit", WS_CHILD | WS_VISIBLE, 0, 0, 50, 50, hwnd, NULL, NULL, NULL);
+
+    hr = DwmGetWindowAttribute(NULL, DWMWA_CLOAKED, cloaked, sizeof(DWORD));
+    ok(hr == E_HANDLE, "Got hr %#lx.\n", hr);
+    hr = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, NULL, sizeof(DWORD));
+    ok(hr == E_INVALIDARG, "Got hr %#lx.\n", hr);
+    hr = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, cloaked, sizeof(DWORD) - 1);
+    ok(hr == E_INVALIDARG, "Got hr %#lx.\n", hr);
+
+    cloaked[0] = cloaked[1] = 0xdeadbeef;
+    hr = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, cloaked, sizeof(cloaked));
+    ok(hr == S_OK, "Got hr %#lx.\n", hr);
+    ok(!cloaked[0], "Got %#lx.\n", cloaked[0]);
+    ok(cloaked[1] == 0xdeadbeef, "Got %#lx.\n", cloaked[1]);
+
+    cloaked[0] = 0xdeadbeef;
+    hr = DwmGetWindowAttribute(child, DWMWA_CLOAKED, cloaked, sizeof(DWORD));
+    ok(hr == S_OK, "Got hr %#lx.\n", hr);
+    ok(!cloaked[0], "Got %#lx.\n", cloaked[0]);
+
+    ShowWindow(hwnd, SW_HIDE);
+    cloaked[0] = 0xdeadbeef;
+    hr = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, cloaked, sizeof(DWORD));
+    ok(hr == S_OK, "Got hr %#lx.\n", hr);
+    ok(!cloaked[0], "Got %#lx.\n", cloaked[0]);
+
+    DestroyWindow(hwnd);
+}
+
 static void WINAPI apc_func(ULONG_PTR apc_count)
 {
     ++*(unsigned int *)apc_count;
@@ -211,6 +255,7 @@ START_TEST(dwmapi)
     test_DwmIsCompositionEnabled();
     test_DwmGetCompositionTimingInfo();
     test_DWMWA_EXTENDED_FRAME_BOUNDS();
+    test_DWMWA_CLOAKED();
     test_DwmFlush();
     test_DwmGetColorizationColor();
     test_DwmGetTransportAttributes();

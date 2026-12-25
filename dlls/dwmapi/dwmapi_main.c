@@ -263,6 +263,14 @@ HRESULT WINAPI DwmGetWindowAttribute(HWND hwnd, DWORD attribute, PVOID pv_attrib
         hr = S_OK;
         break;
     }
+    case DWMWA_CLOAKED:
+        if (!pv_attribute || size < sizeof(DWORD))
+            return E_INVALIDARG;
+
+        /* DWMWA_CLOAK isn't supported, so no window is cloaked */
+        *(DWORD *)pv_attribute = 0;
+        hr = S_OK;
+        break;
     default:
         FIXME("attribute %ld not implemented.\n", attribute);
         hr = E_NOTIMPL;
