@@ -1031,6 +1031,52 @@ static void test_dragdrophelper(void)
     IDropTargetHelper_Release(target);
 }
 
+static void test_SHTestTokenMembership(void)
+{
+    static const ULONG rids[] = { DOMAIN_ALIAS_RID_ADMINS, DOMAIN_ALIAS_RID_USERS, DOMAIN_ALIAS_RID_GUESTS, 0, 9999 };
+    SID_IDENTIFIER_AUTHORITY authority = { SECURITY_NT_AUTHORITY };
+    BOOL (WINAPI *pSHTestTokenMembership)( HANDLE token, ULONG rid );
+    HANDLE primary, token, tokens[2];
+    unsigned int i, j;
+    BOOL ret, member;
+    PSID sid;
+
+    pSHTestTokenMembership = (void *)GetProcAddress( GetModuleHandleA("shell32.dll"), (const char *)245 );
+    ok( !!pSHTestTokenMembership, "SHTestTokenMembership not found\n" );
+    if (!pSHTestTokenMembership) return;
+
+    ret = OpenProcessToken( GetCurrentProcess(), TOKEN_QUERY | TOKEN_DUPLICATE, &primary );
+    ok( ret, "got error %lu\n", GetLastError() );
+    ret = DuplicateToken( primary, SecurityIdentification, &token );
+    ok( ret, "got error %lu\n", GetLastError() );
+
+    tokens[0] = NULL;
+    tokens[1] = token;
+    for (i = 0; i < ARRAY_SIZE(rids); i++)
+    {
+        ret = AllocateAndInitializeSid( &authority, 2, SECURITY_BUILTIN_DOMAIN_RID, rids[i], 0, 0, 0, 0, 0, 0, &sid );
+        ok( ret, "got error %lu\n", GetLastError() );
+        for (j = 0; j < ARRAY_SIZE(tokens); j++)
+        {
+            member = 0xdead;
+            ret = CheckTokenMembership( tokens[j], sid, &member );
+            ok( ret, "got error %lu\n", GetLastError() );
+            ret = pSHTestTokenMembership( tokens[j], rids[i] );
+            ok( ret == member, "token %u, rid %lu: got %d, expected %d\n", j, rids[i], ret, member );
+        }
+        FreeSid( sid );
+    }
+
+    /* the token has to be an impersonation token */
+    SetLastError( 0xdeadbeef );
+    ret = pSHTestTokenMembership( primary, DOMAIN_ALIAS_RID_USERS );
+    ok( !ret, "got %d\n", ret );
+    ok( GetLastError() == ERROR_NO_IMPERSONATION_TOKEN, "got error %lu\n", GetLastError() );
+
+    CloseHandle( token );
+    CloseHandle( primary );
+}
+
 START_TEST(shellole)
 {
     HRESULT hr;
@@ -1050,4 +1096,5 @@ START_TEST(shellole)
     test_dragdrophelper();
 
     CoUninitialize();
+    test_SHTestTokenMembership();
 }
