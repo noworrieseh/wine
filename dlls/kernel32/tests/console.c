@@ -6037,6 +6037,108 @@ static void test_FreeConsoleStd(void)
     }
 }
 
+#define check_console_owner( a, b, c ) check_console_owner_( __LINE__, a, b, c )
+static void check_console_owner_( int line, HWND hwnd, DWORD pid, DWORD tid )
+{
+    DWORD owner_pid = 0, owner_tid = 0;
+    int i;
+
+    /* conhost sets the owner a bit later */
+    for (i = 0; i < 100; i++)
+    {
+        owner_tid = GetWindowThreadProcessId( hwnd, &owner_pid );
+        if (owner_pid == pid && owner_tid == tid) break;
+        Sleep( 20 );
+    }
+    ok_(__FILE__, line)( owner_pid == pid, "got process %04lx, expected %04lx\n", owner_pid, pid );
+    ok_(__FILE__, line)( owner_tid == tid, "got thread %04lx, expected %04lx\n", owner_tid, tid );
+}
+
+struct console_owner_child
+{
+    HANDLE ready, quit;
+    PROCESS_INFORMATION info;
+};
+
+static void start_console_owner_child( struct console_owner_child *child, DWORD flags )
+{
+    SECURITY_ATTRIBUTES sa = { .nLength = sizeof(sa), .bInheritHandle = TRUE };
+    STARTUPINFOA si = { .cb = sizeof(si), .dwFlags = STARTF_USESHOWWINDOW, .wShowWindow = SW_SHOWNOACTIVATE };
+    char cmdline[MAX_PATH + 64], **argv;
+    DWORD ret;
+
+    child->ready = CreateEventA( &sa, TRUE, FALSE, NULL );
+    child->quit = CreateEventA( &sa, TRUE, FALSE, NULL );
+    winetest_get_mainargs( &argv );
+    sprintf( cmdline, "\"%s\" %s window_owner_child %p %p", argv[0], argv[1], child->ready, child->quit );
+    ret = CreateProcessA( NULL, cmdline, NULL, NULL, TRUE, flags, NULL, NULL, &si, &child->info );
+    ok( ret, "CreateProcess failed: %lu\n", GetLastError() );
+    ret = WaitForSingleObject( child->ready, 10000 );
+    ok( !ret, "child not started: %lu\n", ret );
+}
+
+static void stop_console_owner_child( struct console_owner_child *child )
+{
+    SetEvent( child->quit );
+    wait_child_process( &child->info );
+    CloseHandle( child->ready );
+    CloseHandle( child->quit );
+}
+
+/* runs without a console */
+static void test_console_window_owner_process(void)
+{
+    struct console_owner_child first, second, third;
+    HWND hwnd;
+    BOOL ret;
+    int i;
+
+    start_console_owner_child( &first, CREATE_NEW_CONSOLE );
+    ret = AttachConsole( first.info.dwProcessId );
+    ok( ret, "AttachConsole failed: %lu\n", GetLastError() );
+    hwnd = GetConsoleWindow();
+    ok( IsWindow( hwnd ), "no console window\n" );
+    check_console_owner( hwnd, first.info.dwProcessId, first.info.dwThreadId );
+
+    /* other processes don't change the owner */
+    start_console_owner_child( &second, 0 );
+    start_console_owner_child( &third, 0 );
+    FreeConsole();
+    Sleep( 200 );
+    check_console_owner( hwnd, first.info.dwProcessId, first.info.dwThreadId );
+
+    /* the last one that attached replaces an owner that ends */
+    stop_console_owner_child( &first );
+    check_console_owner( hwnd, third.info.dwProcessId, third.info.dwThreadId );
+
+    ret = AttachConsole( third.info.dwProcessId );
+    ok( ret, "AttachConsole failed: %lu\n", GetLastError() );
+    stop_console_owner_child( &second );
+    Sleep( 200 );
+    check_console_owner( hwnd, third.info.dwProcessId, third.info.dwThreadId );
+
+    stop_console_owner_child( &third );
+    check_console_owner( hwnd, GetCurrentProcessId(), GetCurrentThreadId() );
+
+    FreeConsole();
+    for (i = 0; i < 100 && IsWindow( hwnd ); i++) Sleep( 20 );
+    ok( !IsWindow( hwnd ), "console window still exists\n" );
+}
+
+static void test_console_window_owner(void)
+{
+    STARTUPINFOA si = { .cb = sizeof(si) };
+    PROCESS_INFORMATION info;
+    char cmdline[MAX_PATH + 64], **argv;
+    BOOL ret;
+
+    winetest_get_mainargs( &argv );
+    sprintf( cmdline, "\"%s\" %s window_owner", argv[0], argv[1] );
+    ret = CreateProcessA( NULL, cmdline, NULL, NULL, FALSE, DETACHED_PROCESS, NULL, NULL, &si, &info );
+    ok( ret, "CreateProcess failed: %lu\n", GetLastError() );
+    wait_child_process( &info );
+}
+
 START_TEST(console)
 {
     HANDLE hConIn, hConOut, revert_output = NULL, unbound_output;
@@ -6141,6 +6243,23 @@ START_TEST(console)
     if (argc >= 3 && !strcmp(argv[2], "free_console"))
     {
         test_child_free_console();
+        return;
+    }
+
+    if (argc == 3 && !strcmp(argv[2], "window_owner"))
+    {
+        test_console_window_owner_process();
+        return;
+    }
+
+    if (argc == 5 && !strcmp(argv[2], "window_owner_child"))
+    {
+        HANDLE ready, quit;
+
+        sscanf(argv[3], "%p", &ready);
+        sscanf(argv[4], "%p", &quit);
+        SetEvent(ready);
+        WaitForSingleObject(quit, 30000);
         return;
     }
 
@@ -6347,6 +6466,7 @@ START_TEST(console)
         test_condrv_server_as_root_directory();
         test_CreateProcessCUI();
         test_CtrlHandlerSubsystem();
+        test_console_window_owner();
     }
     else if (revert_output) SetConsoleActiveScreenBuffer(revert_output);
 

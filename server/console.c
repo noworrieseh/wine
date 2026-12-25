@@ -63,6 +63,8 @@ struct console
     struct list                  screen_buffers;/* attached screen buffers */
     struct list                  inputs;        /* attached console inputs */
     struct list                  outputs;       /* attached console outputs */
+    struct list                  clients;       /* attached processes, most recent first */
+    struct process              *owner;         /* attached process that owns the window */
 };
 
 static void console_dump( struct object *obj, int verbose );
@@ -413,6 +415,8 @@ static struct object *create_console(void)
     list_init( &console->screen_buffers );
     list_init( &console->inputs );
     list_init( &console->outputs );
+    list_init( &console->clients );
+    console->owner = NULL;
     init_async_queue( &console->ioctl_q );
     init_async_queue( &console->read_q );
 
@@ -651,6 +655,37 @@ static void console_destroy( struct object *obj )
         release_object( console->fd );
 }
 
+static void set_console_owner( struct console *console, struct process *process )
+{
+    console->owner = process;
+    if (process && console->server)
+        queue_host_ioctl( console->server, IOCTL_CONDRV_OWNER_CHANGED, 0, NULL, NULL );
+}
+
+static void attach_console( struct process *process, struct console *console, struct thread *thread )
+{
+    process->console = (struct console *)grab_object( console );
+    process->console_thread = thread->id;
+    list_add_head( &console->clients, &process->console_entry );
+    if (!console->owner) set_console_owner( console, process );
+}
+
+static void detach_console( struct process *process )
+{
+    struct console *console = process->console;
+    struct list *next;
+
+    process->console = NULL;
+    list_remove( &process->console_entry );
+    if (console->owner == process)
+    {
+        /* the window goes to the process that attached last */
+        next = list_head( &console->clients );
+        set_console_owner( console, next ? LIST_ENTRY( next, struct process, console_entry ) : NULL );
+    }
+    release_object( console );
+}
+
 static struct object *create_console_connection( struct console *console )
 {
     struct console_connection *connection;
@@ -668,8 +703,7 @@ static struct object *create_console_connection( struct console *console )
         return NULL;
     }
 
-    if (console)
-        current->process->console = (struct console *)grab_object( console );
+    if (console) attach_console( current->process, console, current );
 
     return &connection->obj;
 }
@@ -1016,8 +1050,7 @@ static void console_connection_ioctl( struct fd *fd, ioctl_code_t code, struct a
             if (pid == ATTACH_PARENT_PROCESS) pid = current->process->parent_id;
             if (!(process = get_process_from_id( pid ))) return;
 
-            if (process->console)
-                current->process->console = (struct console *)grab_object( process->console );
+            if (process->console) attach_console( current->process, process->console, current );
             else set_error( STATUS_ACCESS_DENIED );
             release_object( process );
             return;
@@ -1118,6 +1151,29 @@ static void console_server_ioctl( struct fd *fd, ioctl_code_t code, struct async
                 return;
             }
             propagate_console_signal( server->console, event->event, event->group_id );
+            return;
+        }
+
+    case IOCTL_CONDRV_GET_OWNER:
+        {
+            struct condrv_owner owner = { 0 };
+
+            if (get_reply_max_size() != sizeof(owner))
+            {
+                set_error( STATUS_INVALID_PARAMETER );
+                return;
+            }
+            if (!server->console)
+            {
+                set_error( STATUS_INVALID_HANDLE );
+                return;
+            }
+            if (server->console->owner)
+            {
+                owner.pid = get_process_id( server->console->owner );
+                owner.tid = server->console->owner->console_thread;
+            }
+            set_reply_data( &owner, sizeof(owner) );
             return;
         }
 
@@ -1293,13 +1349,7 @@ static struct object *console_connection_open_file( struct object *obj, unsigned
 
 static int console_connection_close_handle( struct object *obj, struct process *process, obj_handle_t handle )
 {
-    struct console *console = process->console;
-
-    if (console)
-    {
-        process->console = NULL;
-        release_object( console );
-    }
+    if (process->console) detach_console( process );
     return 1;
 }
 

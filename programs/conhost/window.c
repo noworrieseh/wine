@@ -28,6 +28,7 @@
 #include <shlobj.h>
 #include <uxtheme.h>
 #include <winreg.h>
+#include <ntuser.h>
 
 #include "wine/debug.h"
 
@@ -2671,6 +2672,29 @@ BOOL init_window( struct console *console )
     return TRUE;
 }
 
+/* tell the window manager which of the programs in the console the window belongs to */
+void update_window_owner( struct console *console )
+{
+    CONSOLEWINDOWOWNER info;
+    struct condrv_owner owner;
+    IO_STATUS_BLOCK io;
+
+    if (!console->win) return;
+    if (NtDeviceIoControlFile( console->server, NULL, NULL, NULL, &io, IOCTL_CONDRV_GET_OWNER,
+                               NULL, 0, &owner, sizeof(owner) ) || !owner.pid)
+    {
+        /* no program left, the window is our own */
+        owner.pid = GetCurrentProcessId();
+        owner.tid = GetCurrentThreadId();
+    }
+
+    TRACE( "window %p belongs to process %04x thread %04x\n", console->win, owner.pid, owner.tid );
+    info.hwnd      = console->win;
+    info.ProcessId = owner.pid;
+    info.ThreadId  = owner.tid;
+    NtUserConsoleControl( ConsoleSetWindowOwner, &info, sizeof(info) );
+}
+
 void init_message_window( struct console *console )
 {
     WNDCLASSW wndclass;
@@ -2699,6 +2723,7 @@ void teardown_window( struct console *console )
     {
         MSG msg;
 
+        update_window_owner( console );
         while (GetMessageW( &msg, 0, 0, 0 ))
         {
             if (msg.message == WM_QUIT) return;

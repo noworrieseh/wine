@@ -1238,7 +1238,18 @@ BOOL WINAPI IsWindow( HWND hwnd )
  */
 DWORD WINAPI GetWindowThreadProcessId( HWND hwnd, LPDWORD process )
 {
-    return NtUserGetWindowThread( hwnd, process );
+    DWORD tid, pid;
+
+    if (!(tid = NtUserGetWindowThread( hwnd, &pid ))) return 0;
+
+    /* a console window belongs to one of the programs in it, except for the process that created it */
+    if (pid != GetCurrentProcessId())
+    {
+        tid = HandleToUlong( NtUserQueryWindow( hwnd, WindowThread ));
+        pid = HandleToUlong( NtUserQueryWindow( hwnd, WindowProcess ));
+    }
+    if (process) *process = pid;
+    return tid;
 }
 
 

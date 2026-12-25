@@ -1314,6 +1314,11 @@ HACCEL SYSCALL_API NtUserCreateAcceleratorTable( ACCEL *table, INT count )
     SYSCALL_FUNC( NtUserCreateAcceleratorTable );
 }
 
+NTSTATUS SYSCALL_API NtUserConsoleControl( CONSOLECONTROL command, void *info, DWORD size )
+{
+    SYSCALL_FUNC( NtUserConsoleControl );
+}
+
 BOOL SYSCALL_API NtUserCreateCaret( HWND hwnd, HBITMAP bitmap, int width, int height )
 {
     SYSCALL_FUNC( NtUserCreateCaret );

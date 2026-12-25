@@ -102,6 +102,8 @@ struct console
     unsigned int           input_cp;            /* console input codepage */
     unsigned int           output_cp;           /* console output codepage */
     HWND                   win;                 /* window handle if backend supports it */
+    BOOL                   show_pending;        /* window is shown when the first process attaches */
+    int                    show_cmd;            /* how the window is shown */
     HANDLE                 input_thread;        /* input thread handle */
     HANDLE                 tty_input;           /* handle to tty input stream */
     HANDLE                 tty_output;          /* handle to tty output stream */
@@ -147,6 +149,7 @@ void update_console_font( struct console *console, const WCHAR *face_name, size_
                           unsigned int height, unsigned int weight );
 BOOL init_window( struct console *console );
 void init_message_window( struct console *console );
+void update_window_owner( struct console *console );
 void update_window_region( struct console *console, const RECT *update );
 void update_window_config( struct console *console, BOOL delay );
 void update_window_mode( struct console *console );

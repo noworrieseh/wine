@@ -1110,6 +1110,8 @@ typedef volatile struct
     struct ratio         scale;            /* scale ratio of the window monitor */
     data_size_t          private_size;     /* length of private extra bytes range */
     data_size_t          extra_size;       /* size of the extra info */
+    process_id_t         console_pid;      /* process that owns a console window, or 0 */
+    thread_id_t          console_tid;      /* thread that owns a console window, or 0 */
     struct window_info   info;             /* window info (GWLP_*) */
     char                 extra[];          /* extra bytes storage */
 } window_shm_t;
@@ -2727,6 +2729,14 @@ enum message_type
 @REPLY
     user_handle_t  last_active; /* last active popup */
     lparam_t       info;        /* current window info value */
+@END
+
+
+/* Set the process and thread that a console window belongs to */
+@REQ(set_console_window_owner)
+    user_handle_t  handle;        /* handle to the window */
+    process_id_t   pid;           /* process id of the owner */
+    thread_id_t    tid;           /* thread id of the owner */
 @END
 
 

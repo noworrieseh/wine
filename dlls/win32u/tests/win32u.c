@@ -1248,7 +1248,7 @@ static void test_NtUserQueryWindow(void)
         switch (i)
         {
         case WindowProcess:
-        case WindowProcess2:
+        case WindowRealProcess:
             ok( ret == UlongToHandle( GetCurrentProcessId() ),
                 "wrong value %p / %lx\n", ret, GetCurrentProcessId() );
             break;
@@ -1285,6 +1285,91 @@ static void test_NtUserQueryWindow(void)
         winetest_pop_context();
     }
     DestroyWindow( hwnd );
+}
+
+#define check_window_owner( a, b, c ) check_window_owner_( __LINE__, a, b, c )
+static void check_window_owner_( int line, HWND hwnd, DWORD pid, DWORD tid )
+{
+    DWORD ret;
+
+    ret = HandleToUlong( NtUserQueryWindow( hwnd, WindowProcess ));
+    ok_(__FILE__, line)( ret == pid, "got process %lx, expected %lx\n", ret, pid );
+    ret = HandleToUlong( NtUserQueryWindow( hwnd, WindowThread ));
+    ok_(__FILE__, line)( ret == tid, "got thread %lx, expected %lx\n", ret, tid );
+}
+
+static void test_NtUserConsoleControl_child( HWND hwnd, DWORD real_pid )
+{
+    CONSOLEWINDOWOWNER info = { .hwnd = hwnd, .ProcessId = GetCurrentProcessId(), .ThreadId = GetCurrentThreadId() };
+    DWORD pid = 0xdeadbeef, tid;
+    NTSTATUS status;
+
+    tid = GetWindowThreadProcessId( hwnd, &pid );
+    ok( pid == 0x1234, "got process %lx\n", pid );
+    ok( tid == 0x5678, "got thread %lx\n", tid );
+    check_window_owner( hwnd, 0x1234, 0x5678 );
+    pid = HandleToUlong( NtUserQueryWindow( hwnd, WindowRealProcess ));
+    ok( pid == real_pid, "got process %lx, expected %lx\n", pid, real_pid );
+
+    /* only for windows of the calling process */
+    status = NtUserConsoleControl( ConsoleSetWindowOwner, &info, sizeof(info) );
+    ok( status == STATUS_ACCESS_DENIED, "got status %#lx\n", status );
+    check_window_owner( hwnd, 0x1234, 0x5678 );
+}
+
+static void test_NtUserConsoleControl( char **argv )
+{
+    /* Windows stores the owner in the extra bytes of the window */
+    WNDCLASSA cls =
+    {
+        .lpfnWndProc = DefWindowProcA, .cbWndExtra = 16,
+        .hInstance = GetModuleHandleA( NULL ), .lpszClassName = "WineConsoleOwner",
+    };
+    CONSOLEWINDOWOWNER info;
+    DWORD pid, tid, size;
+    char args[64];
+    NTSTATUS status;
+    HWND hwnd;
+
+    RegisterClassA( &cls );
+    hwnd = CreateWindowExA( 0, cls.lpszClassName, NULL, WS_POPUP, 0, 0, 0, 0, 0, 0, 0, NULL );
+    check_window_owner( hwnd, GetCurrentProcessId(), GetCurrentThreadId() );
+
+    info.hwnd = hwnd;
+    info.ProcessId = 0x1234;
+    info.ThreadId = 0x5678;
+    for (size = 0; size < sizeof(info) + 8; size += 4)
+    {
+        if (size == sizeof(info)) continue;
+        status = NtUserConsoleControl( ConsoleSetWindowOwner, &info, size );
+        ok( status == STATUS_INVALID_PARAMETER, "size %lu: got status %#lx\n", size, status );
+    }
+    status = NtUserConsoleControl( ConsoleSetWindowOwner, NULL, sizeof(info) );
+    ok( status == STATUS_INVALID_PARAMETER, "got status %#lx\n", status );
+    status = NtUserConsoleControl( 100, &info, sizeof(info) );
+    ok( status == STATUS_UNSUCCESSFUL, "got status %#lx\n", status );
+    check_window_owner( hwnd, GetCurrentProcessId(), GetCurrentThreadId() );
+
+    status = NtUserConsoleControl( ConsoleSetWindowOwner, &info, sizeof(info) );
+    ok( !status, "got status %#lx\n", status );
+    check_window_owner( hwnd, 0x1234, 0x5678 );
+    pid = HandleToUlong( NtUserQueryWindow( hwnd, WindowRealProcess ));
+    ok( pid == GetCurrentProcessId(), "got process %lx\n", pid );
+
+    /* the process that created the window doesn't see the owner */
+    tid = GetWindowThreadProcessId( hwnd, &pid );
+    ok( pid == GetCurrentProcessId(), "got process %lx\n", pid );
+    ok( tid == GetCurrentThreadId(), "got thread %lx\n", tid );
+
+    sprintf( args, "NtUserConsoleControl %lx %lx", HandleToUlong( hwnd ), GetCurrentProcessId() );
+    run_in_process( argv, args );
+
+    info.hwnd = UlongToHandle( 0xdeadbeef );
+    status = NtUserConsoleControl( ConsoleSetWindowOwner, &info, sizeof(info) );
+    ok( !status, "got status %#lx\n", status );
+
+    DestroyWindow( hwnd );
+    UnregisterClassA( cls.lpszClassName, GetModuleHandleA( NULL ));
 }
 
 static void test_cursoricon(void)
@@ -3067,6 +3152,12 @@ START_TEST(win32u)
         return;
     }
 
+    if (argc > 4 && !strcmp( argv[2], "NtUserConsoleControl" ))
+    {
+        test_NtUserConsoleControl_child( UlongToHandle( strtoul( argv[3], NULL, 16 )), strtoul( argv[4], NULL, 16 ));
+        return;
+    }
+
     if (argc > 3 && !strcmp( argv[2], "NtUserEnableMouseInPointer" ))
     {
         winetest_push_context( "enable %s", argv[3] );
@@ -3109,6 +3200,7 @@ START_TEST(win32u)
     test_NtUserCloseWindowStation();
     test_NtUserDisplayConfigGetDeviceInfo();
     test_NtUserQueryWindow();
+    test_NtUserConsoleControl( argv );
     test_RegisterClipboardFormat();
     test_NtUserRegisterWindowMessage();
 

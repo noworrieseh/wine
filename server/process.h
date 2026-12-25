@@ -74,6 +74,8 @@ struct process
     struct list          locks;           /* list of file locks owned by the process */
     struct list          classes;         /* window classes owned by the process */
     struct console      *console;         /* console input */
+    struct list          console_entry;   /* entry in the list of clients of the console */
+    thread_id_t          console_thread;  /* id of the thread that attached to the console */
     enum startup_state   startup_state;   /* startup state */
     struct startup_info *startup_info;    /* startup info while init is in progress */
     struct event        *idle_event;      /* event for input idle */

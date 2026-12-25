@@ -742,9 +742,9 @@ struct ntuser_name_list
 /* NtUserQueryWindow info classes */
 typedef enum _WINDOWINFOCLASS
 {
-    WindowProcess,
-    WindowProcess2, /* FIXME: same as WindowProcess? */
-    WindowThread,
+    WindowProcess,      /* process that owns the window, see ConsoleSetWindowOwner */
+    WindowRealProcess,  /* process that created the window */
+    WindowThread,       /* thread that owns the window */
     WindowActiveWindow,
     WindowFocusWindow,
     WindowIsHung,
@@ -753,6 +753,20 @@ typedef enum _WINDOWINFOCLASS
     WindowDefaultImeWindow,
     WindowDefaultInputContext,
 } WINDOWINFOCLASS;
+
+/* NtUserConsoleControl commands */
+typedef enum _CONSOLECONTROL
+{
+    ConsoleSetWindowOwner = 6,
+} CONSOLECONTROL;
+
+/* ConsoleSetWindowOwner info */
+typedef struct _CONSOLEWINDOWOWNER
+{
+    HWND  hwnd;
+    ULONG ProcessId;
+    ULONG ThreadId;
+} CONSOLEWINDOWOWNER;
 
 /* NtUserGetThreadState info classes */
 typedef enum _USERTHREADSTATECLASS
@@ -799,6 +813,7 @@ W32KAPI BOOL    WINAPI NtUserClipCursor( const RECT *rect );
 W32KAPI BOOL    WINAPI NtUserCloseClipboard(void);
 W32KAPI BOOL    WINAPI NtUserCloseDesktop( HDESK handle );
 W32KAPI BOOL    WINAPI NtUserCloseWindowStation( HWINSTA handle );
+W32KAPI NTSTATUS WINAPI NtUserConsoleControl( CONSOLECONTROL command, void *info, DWORD size );
 W32KAPI INT     WINAPI NtUserCopyAcceleratorTable( HACCEL src, ACCEL *dst, INT count );
 W32KAPI INT     WINAPI NtUserCountClipboardFormats(void);
 W32KAPI HACCEL  WINAPI NtUserCreateAcceleratorTable( ACCEL *table, INT count );

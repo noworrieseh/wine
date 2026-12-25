@@ -687,6 +687,24 @@ DWORD get_window_thread( HWND hwnd, DWORD *process )
     return entry.tid;
 }
 
+/* get the owner set with NtUserConsoleControl, or the process and thread that created the window */
+static DWORD get_window_owner_thread( HWND hwnd, DWORD *process )
+{
+    struct object_lock lock = OBJECT_LOCK_INIT;
+    const window_shm_t *window_shm;
+    DWORD pid = 0, tid = 0;
+    NTSTATUS status;
+
+    while ((status = get_shared_window( hwnd, &lock, &window_shm )) == STATUS_PENDING)
+    {
+        pid = window_shm->console_pid;
+        tid = window_shm->console_tid;
+    }
+    if (status || !pid) return get_window_thread( hwnd, process );
+    *process = pid;
+    return tid;
+}
+
 /* see GetParent */
 HWND get_parent( HWND hwnd )
 {
@@ -6649,6 +6667,40 @@ HWND get_shell_window(void)
 }
 
 /*******************************************************************
+ *           NtUserConsoleControl (win32u.@)
+ */
+NTSTATUS WINAPI NtUserConsoleControl( CONSOLECONTROL command, void *info, DWORD size )
+{
+    TRACE( "command %u, info %p, size %u\n", command, info, size );
+
+    switch (command)
+    {
+    case ConsoleSetWindowOwner:
+    {
+        const CONSOLEWINDOWOWNER *owner = info;
+        NTSTATUS status;
+
+        if (!owner || size != sizeof(*owner)) return STATUS_INVALID_PARAMETER;
+
+        SERVER_START_REQ( set_console_window_owner )
+        {
+            req->handle = wine_server_user_handle( owner->hwnd );
+            req->pid    = owner->ProcessId;
+            req->tid    = owner->ThreadId;
+            status = wine_server_call( req );
+        }
+        SERVER_END_REQ;
+        /* Windows doesn't report an invalid window */
+        return status == STATUS_ACCESS_DENIED ? status : STATUS_SUCCESS;
+    }
+
+    default:
+        FIXME( "unsupported command %u\n", command );
+        return STATUS_UNSUCCESSFUL;
+    }
+}
+
+/*******************************************************************
  *           NtUserQueryWindow (win32u.@)
  */
 HANDLE WINAPI NtUserQueryWindow( HWND hwnd, WINDOWINFOCLASS cls )
@@ -6659,12 +6711,15 @@ HANDLE WINAPI NtUserQueryWindow( HWND hwnd, WINDOWINFOCLASS cls )
     switch (cls)
     {
     case WindowProcess:
-    case WindowProcess2:
+        if (!get_window_owner_thread( hwnd, &pid )) return NULL;
+        return UlongToHandle( pid );
+
+    case WindowRealProcess:
         if (!get_window_thread( hwnd, &pid )) return NULL;
         return UlongToHandle( pid );
 
     case WindowThread:
-        return UlongToHandle( get_window_thread( hwnd, NULL ));
+        return UlongToHandle( get_window_owner_thread( hwnd, &pid ));
 
     case WindowActiveWindow:
         info.cbSize = sizeof(info);

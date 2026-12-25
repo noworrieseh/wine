@@ -857,7 +857,7 @@
     SYSCALL_ENTRY( 0x1355, NtUserCompositionInputSinkViewInstanceIdFromPoint, 0 ) \
     SYSCALL_ENTRY( 0x1356, NtUserConfigureActivationObject, 0 ) \
     SYSCALL_ENTRY( 0x1357, NtUserConfirmResizeCommit, 0 ) \
-    SYSCALL_ENTRY( 0x1358, NtUserConsoleControl, 0 ) \
+    SYSCALL_ENTRY( 0x1358, NtUserConsoleControl, 12 ) \
     SYSCALL_ENTRY( 0x1359, NtUserConvertMemHandle, 0 ) \
     SYSCALL_ENTRY( 0x135a, NtUserCopyAcceleratorTable, 12 ) \
     SYSCALL_ENTRY( 0x135b, NtUserCountClipboardFormats, 0 ) \
@@ -2399,7 +2399,7 @@
     SYSCALL_ENTRY( 0x1355, NtUserCompositionInputSinkViewInstanceIdFromPoint, 0 ) \
     SYSCALL_ENTRY( 0x1356, NtUserConfigureActivationObject, 0 ) \
     SYSCALL_ENTRY( 0x1357, NtUserConfirmResizeCommit, 0 ) \
-    SYSCALL_ENTRY( 0x1358, NtUserConsoleControl, 0 ) \
+    SYSCALL_ENTRY( 0x1358, NtUserConsoleControl, 24 ) \
     SYSCALL_ENTRY( 0x1359, NtUserConvertMemHandle, 0 ) \
     SYSCALL_ENTRY( 0x135a, NtUserCopyAcceleratorTable, 24 ) \
     SYSCALL_ENTRY( 0x135b, NtUserCountClipboardFormats, 0 ) \
@@ -3705,7 +3705,6 @@
     SYSCALL_STUB( NtUserCompositionInputSinkViewInstanceIdFromPoint ) \
     SYSCALL_STUB( NtUserConfigureActivationObject ) \
     SYSCALL_STUB( NtUserConfirmResizeCommit ) \
-    SYSCALL_STUB( NtUserConsoleControl ) \
     SYSCALL_STUB( NtUserConvertMemHandle ) \
     SYSCALL_STUB( NtUserCreateActivationGroup ) \
     SYSCALL_STUB( NtUserCreateActivationObject ) \

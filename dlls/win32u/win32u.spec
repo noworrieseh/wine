@@ -855,7 +855,7 @@
 @ stub -syscall NtUserCompositionInputSinkViewInstanceIdFromPoint
 @ stub -syscall NtUserConfigureActivationObject
 @ stub -syscall NtUserConfirmResizeCommit
-@ stub -syscall NtUserConsoleControl
+@ stdcall -syscall NtUserConsoleControl(long ptr long)
 @ stub -syscall NtUserConvertMemHandle
 @ stdcall -syscall NtUserCopyAcceleratorTable(long ptr long)
 @ stdcall -syscall NtUserCountClipboardFormats()

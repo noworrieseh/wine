@@ -1938,6 +1938,26 @@ NTSTATUS WINAPI wow64_NtUserCloseWindowStation( UINT *args )
     return NtUserCloseWindowStation( handle );
 }
 
+NTSTATUS WINAPI wow64_NtUserConsoleControl( UINT *args )
+{
+    CONSOLECONTROL command = get_ulong( &args );
+    void *info32 = get_ptr( &args );
+    DWORD size = get_ulong( &args );
+
+    if (command == ConsoleSetWindowOwner)
+    {
+        const struct { ULONG hwnd; ULONG pid; ULONG tid; } *owner32 = info32;
+        CONSOLEWINDOWOWNER owner;
+
+        if (!owner32 || size != sizeof(*owner32)) return STATUS_INVALID_PARAMETER;
+        owner.hwnd      = LongToHandle( owner32->hwnd );
+        owner.ProcessId = owner32->pid;
+        owner.ThreadId  = owner32->tid;
+        return NtUserConsoleControl( command, &owner, sizeof(owner) );
+    }
+    return NtUserConsoleControl( command, info32, size );
+}
+
 NTSTATUS WINAPI wow64_NtUserCopyAcceleratorTable( UINT *args )
 {
     HACCEL src = get_handle( &args );

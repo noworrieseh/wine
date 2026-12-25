@@ -65,10 +65,12 @@
 #define IOCTL_CONDRV_SETUP_INPUT           CTL_CODE(FILE_DEVICE_CONSOLE, 60, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_CONDRV_READ_COMPLETE         CTL_CODE(FILE_DEVICE_CONSOLE, 61, METHOD_BUFFERED, FILE_ANY_ACCESS)
 #define IOCTL_CONDRV_GET_NEXT_REQUEST      CTL_CODE(FILE_DEVICE_CONSOLE, 62, METHOD_BUFFERED, FILE_ANY_ACCESS)
+#define IOCTL_CONDRV_GET_OWNER             CTL_CODE(FILE_DEVICE_CONSOLE, 63, METHOD_BUFFERED, FILE_ANY_ACCESS)
 
 /* ioctls used for communication between driver and host */
 #define IOCTL_CONDRV_INIT_OUTPUT           CTL_CODE(FILE_DEVICE_CONSOLE, 90, METHOD_BUFFERED, 0)
 #define IOCTL_CONDRV_CLOSE_OUTPUT          CTL_CODE(FILE_DEVICE_CONSOLE, 91, METHOD_BUFFERED, 0)
+#define IOCTL_CONDRV_OWNER_CHANGED         CTL_CODE(FILE_DEVICE_CONSOLE, 92, METHOD_BUFFERED, 0)
 
 /* console handle type */
 typedef unsigned int condrv_handle_t;
@@ -216,6 +218,13 @@ struct condrv_next_request
     unsigned int in_size;       /* ioctl input size */
     unsigned int out_size;      /* ioctl output size */
     char         data[];        /* ioctl data */
+};
+
+/* IOCTL_CONDRV_GET_OWNER result */
+struct condrv_owner
+{
+    unsigned int pid;           /* process that owns the console window */
+    unsigned int tid;           /* thread that attached it to the console */
 };
 
 /* Wine specific values for console inheritance (params->ConsoleHandle) */

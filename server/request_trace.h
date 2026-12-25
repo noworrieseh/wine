@@ -1760,6 +1760,13 @@ static void dump_get_window_info_reply( const struct get_window_info_reply *req 
     dump_uint64( ", info=", &req->info );
 }
 
+static void dump_set_console_window_owner_request( const struct set_console_window_owner_request *req )
+{
+    fprintf( stderr, " handle=%08x", req->handle );
+    fprintf( stderr, ", pid=%04x", req->pid );
+    fprintf( stderr, ", tid=%04x", req->tid );
+}
+
 static void dump_init_window_info_request( const struct init_window_info_request *req )
 {
     fprintf( stderr, " handle=%08x", req->handle );
@@ -3694,6 +3701,7 @@ static const dump_func req_dumpers[REQ_NB_REQUESTS] =
     (dump_func)dump_get_desktop_window_request,
     (dump_func)dump_set_window_owner_request,
     (dump_func)dump_get_window_info_request,
+    (dump_func)dump_set_console_window_owner_request,
     (dump_func)dump_init_window_info_request,
     (dump_func)dump_set_window_info_request,
     (dump_func)dump_set_window_fnid_request,
@@ -4008,6 +4016,7 @@ static const dump_func reply_dumpers[REQ_NB_REQUESTS] =
     (dump_func)dump_set_window_owner_reply,
     (dump_func)dump_get_window_info_reply,
     NULL,
+    NULL,
     (dump_func)dump_set_window_info_reply,
     NULL,
     (dump_func)dump_set_parent_reply,
@@ -4320,6 +4329,7 @@ static const char * const req_names[REQ_NB_REQUESTS] =
     "get_desktop_window",
     "set_window_owner",
     "get_window_info",
+    "set_console_window_owner",
     "init_window_info",
     "set_window_info",
     "set_window_fnid",
@@ -4599,6 +4609,8 @@ static const struct
     { "OBJECT_PATH_NOT_FOUND",       STATUS_OBJECT_PATH_NOT_FOUND },
     { "OBJECT_PATH_SYNTAX_BAD",      STATUS_OBJECT_PATH_SYNTAX_BAD },
     { "OBJECT_TYPE_MISMATCH",        STATUS_OBJECT_TYPE_MISMATCH },
+    { "OPLOCK_HANDLE_CLOSED",        STATUS_OPLOCK_HANDLE_CLOSED },
+    { "OPLOCK_NOT_GRANTED",          STATUS_OPLOCK_NOT_GRANTED },
     { "PARTIAL_COPY",                STATUS_PARTIAL_COPY },
     { "PENDING",                     STATUS_PENDING },
     { "PIPE_BROKEN",                 STATUS_PIPE_BROKEN },

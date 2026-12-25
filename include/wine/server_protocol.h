@@ -1094,6 +1094,8 @@ typedef volatile struct
     struct ratio         scale;
     data_size_t          private_size;
     data_size_t          extra_size;
+    process_id_t         console_pid;
+    thread_id_t          console_tid;
     struct window_info   info;
     char                 extra[];
 } window_shm_t;
@@ -3623,6 +3625,20 @@ struct get_window_info_reply
     user_handle_t  last_active;
     char __pad_12[4];
     lparam_t       info;
+};
+
+
+
+struct set_console_window_owner_request
+{
+    struct request_header __header;
+    user_handle_t  handle;
+    process_id_t   pid;
+    thread_id_t    tid;
+};
+struct set_console_window_owner_reply
+{
+    struct reply_header __header;
 };
 
 
@@ -6447,6 +6463,7 @@ enum request
     REQ_get_desktop_window,
     REQ_set_window_owner,
     REQ_get_window_info,
+    REQ_set_console_window_owner,
     REQ_init_window_info,
     REQ_set_window_info,
     REQ_set_window_fnid,
@@ -6763,6 +6780,7 @@ union generic_request
     struct get_desktop_window_request get_desktop_window_request;
     struct set_window_owner_request set_window_owner_request;
     struct get_window_info_request get_window_info_request;
+    struct set_console_window_owner_request set_console_window_owner_request;
     struct init_window_info_request init_window_info_request;
     struct set_window_info_request set_window_info_request;
     struct set_window_fnid_request set_window_fnid_request;
@@ -7077,6 +7095,7 @@ union generic_reply
     struct get_desktop_window_reply get_desktop_window_reply;
     struct set_window_owner_reply set_window_owner_reply;
     struct get_window_info_reply get_window_info_reply;
+    struct set_console_window_owner_reply set_console_window_owner_reply;
     struct init_window_info_reply init_window_info_reply;
     struct set_window_info_reply set_window_info_reply;
     struct set_window_fnid_reply set_window_fnid_reply;
@@ -7240,6 +7259,6 @@ union generic_reply
     struct notify_shell_hook_reply notify_shell_hook_reply;
 };
 
-#define SERVER_PROTOCOL_VERSION 994
+#define SERVER_PROTOCOL_VERSION 995
 
 #endif /* __WINE_WINE_SERVER_PROTOCOL_H */

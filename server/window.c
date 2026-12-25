@@ -829,6 +829,8 @@ static struct window *create_window( struct window *parent, struct window *owner
         shared->dpi             = dpi;
         shared->scale           = scale;
         shared->extra_size      = extra_size;
+        shared->console_pid     = 0;
+        shared->console_tid     = 0;
         memset( (void *)shared->extra, 0, extra_size );
     }
     SHARED_WRITE_END;
@@ -2620,6 +2622,27 @@ DECL_HANDLER(init_window_info)
 
     /* changing window style triggers a non-client paint */
     win->paint_flags |= PAINT_NONCLIENT;
+}
+
+
+/* set the process and thread that a console window belongs to */
+DECL_HANDLER(set_console_window_owner)
+{
+    struct window *win = get_window( req->handle );
+
+    if (!win) return;
+    if (!win->thread || win->thread->process != current->process)
+    {
+        set_error( STATUS_ACCESS_DENIED );
+        return;
+    }
+
+    SHARED_WRITE_BEGIN( win->shared, window_shm_t )
+    {
+        shared->console_pid = req->pid;
+        shared->console_tid = req->tid;
+    }
+    SHARED_WRITE_END;
 }
 
 

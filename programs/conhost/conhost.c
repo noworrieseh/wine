@@ -2820,7 +2820,11 @@ static NTSTATUS console_input_ioctl( struct console *console, unsigned int code,
             TRACE( "get window\n" );
             if (in_size || *out_size != sizeof(*result)) return STATUS_INVALID_PARAMETER;
             if (!(result = alloc_ioctl_buffer( sizeof(*result )))) return STATUS_NO_MEMORY;
-            if (!console->win && !console->no_window) init_message_window( console );
+            if (!console->win && !console->no_window)
+            {
+                init_message_window( console );
+                update_window_owner( console );
+            }
             *result = condrv_handle( console->win );
             return STATUS_SUCCESS;
         }
@@ -2928,6 +2932,15 @@ static NTSTATUS process_console_ioctls( struct console *console )
                 create_screen_buffer( console, output, console->active->width, console->active->height );
             else
                 create_screen_buffer( console, output, 80, 150 );
+        }
+        else if (code == IOCTL_CONDRV_OWNER_CHANGED)
+        {
+            update_window_owner( console );
+            if (console->show_pending)
+            {
+                console->show_pending = FALSE;
+                ShowWindow( console->win, console->show_cmd );
+            }
         }
         else if (!output)
         {
@@ -3135,7 +3148,8 @@ int __cdecl wmain(int argc, WCHAR *argv[])
         STARTUPINFOW si;
         if (!init_window( &console )) return 1;
         GetStartupInfoW( &si );
-        ShowWindow( console.win, (si.dwFlags & STARTF_USESHOWWINDOW) ? si.wShowWindow : SW_SHOW );
+        console.show_cmd = (si.dwFlags & STARTF_USESHOWWINDOW) ? si.wShowWindow : SW_SHOW;
+        console.show_pending = TRUE;
     }
 
     ret = main_loop( &console, signal );
