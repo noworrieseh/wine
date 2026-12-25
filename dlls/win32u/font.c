@@ -2220,16 +2220,60 @@ static BOOL can_select_face( const struct gdi_font_face *face, FONTSIGNATURE fs,
     return FALSE;
 }
 
+/* Bitmap fonts are enlarged by whole factors, up to 8 times in height and 5 times in width. */
+#define MAX_BITMAP_SCALE_Y 8
+#define MAX_BITMAP_SCALE_X 5
+
+/* height of a bitmap font that has to match the requested height */
+static int get_bitmap_match_height( const struct gdi_font_face *face, int height )
+{
+    if (height >= 0) return max( 1, face->size.height );
+    return max( 1, face->size.height - face->size.internal_leading );
+}
+
+static int get_bitmap_scale( const struct gdi_font_face *face, const LOGFONTW *lf )
+{
+    int height = lf->lfHeight ? abs( lf->lfHeight ) : 16;
+    int face_height = get_bitmap_match_height( face, lf->lfHeight );
+    int scale, diff;
+
+    if (lf->lfQuality == PROOF_QUALITY) return 1;
+
+    scale = (height + face_height - 1) / face_height;
+    diff = scale * face_height - height;
+    /* Only jump to the next height if the difference <= 25% original height */
+    if (scale > 2 && diff > face_height / 4) scale--;
+    /* The jump between unscaled and doubled is delayed by 1 */
+    else if (scale == 2 && diff > max( 0, face_height / 4 - 1 )) scale--;
+    return min( scale, MAX_BITMAP_SCALE_Y );
+}
+
+/* How badly a bitmap font matches the requested height. The weights were found by
+ * comparing the sizes that Windows chooses: too tall is worse than too small, and
+ * a font that has to be enlarged is a little worse than one that hasn't. */
+static int get_bitmap_penalty( const struct gdi_font_face *face, const LOGFONTW *lf )
+{
+    int height = lf->lfHeight ? abs( lf->lfHeight ) : 16;
+    int scale = get_bitmap_scale( face, lf );
+    int diff = height - scale * get_bitmap_match_height( face, lf->lfHeight );
+    int penalty = diff >= 0 ? diff * 150 : 600 - diff * 150;
+
+    if (scale > 1) penalty += 50 + 50 * scale;
+    /* the letters become too narrow */
+    if (scale > MAX_BITMAP_SCALE_X)
+        penalty += (scale - MAX_BITMAP_SCALE_X) * (300 + 75 * face->size.width);
+    return penalty;
+}
+
 static struct gdi_font_face *find_best_matching_face( const struct gdi_font_family *family,
                                                       const LOGFONTW *lf, FONTSIGNATURE fs,
                                                       BOOL can_use_bitmap )
 {
     struct gdi_font_face *face = NULL, *best = NULL, *best_bitmap = NULL;
     unsigned int best_score = 4;
-    int best_diff = 0;
+    int best_penalty = 0;
     int it = !!lf->lfItalic;
     int bd = lf->lfWeight > 550;
-    int height = lf->lfHeight;
 
     LIST_FOR_EACH_ENTRY( face, get_family_face_list(family), struct gdi_font_face, entry )
     {
@@ -2238,28 +2282,24 @@ static struct gdi_font_face *find_best_matching_face( const struct gdi_font_fami
         int score = (italic ^ it) + (bold ^ bd);
 
         if (!can_select_face( face, fs, can_use_bitmap )) continue;
+        if (!face->scalable)
+        {
+            /* the height matters more than the style */
+            int penalty = get_bitmap_penalty( face, lf ) + score;
+
+            if (!best_bitmap || penalty < best_penalty)
+            {
+                TRACE( "%d is better for %d, penalty %d was %d\n", face->size.height,
+                       lf->lfHeight, penalty, best_penalty );
+                best_penalty = penalty;
+                best_bitmap = face;
+            }
+        }
         if (score > best_score) continue;
         TRACE( "(it=%d, bd=%d) is selected for (it=%d, bd=%d)\n", italic, bold, it, bd );
         best_score = score;
         best = face;
         if (best->scalable && best_score == 0) break;
-        if (!best->scalable)
-        {
-            int diff;
-            if (height > 0)
-                diff = height - (signed int)best->size.height;
-            else
-                diff = -height - ((signed int)best->size.height - best->size.internal_leading);
-            if (!best_bitmap ||
-                (best_diff > 0 && diff >= 0 && diff < best_diff) ||
-                (best_diff < 0 && diff > best_diff))
-            {
-                TRACE( "%d is better for %d diff was %d\n", best->size.height, height, best_diff );
-                best_diff = diff;
-                best_bitmap = best;
-                if (best_score == 0 && best_diff == 0) break;
-            }
-        }
     }
     if (!best) return NULL;
     return best->scalable ? best : best_bitmap;
@@ -4557,18 +4597,10 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
     if (!face->scalable)
     {
         /* Windows uses integer scaling factors for bitmap fonts */
-        INT scale, scaled_height, diff;
         struct gdi_font *cachedfont;
 
-        if (height > 0)
-            diff = height - (signed int)face->size.height;
-        else
-            diff = -height - ((signed int)face->size.height - face->size.internal_leading);
-
         /* FIXME: rotation of bitmap fonts is ignored */
-        height = abs(GDI_ROUND( (double)height * font->matrix.eM22 ));
-        if (font->aveWidth)
-            font->aveWidth = (double)font->aveWidth * font->matrix.eM11;
+        font->aveWidth = (double)lf->lfWidth * font->matrix.eM11;
         font->matrix.eM11 = font->matrix.eM22 = 1.0;
         dcmat.eM11 = dcmat.eM22 = 1.0;
         /* As we changed the matrix, we need to search the cache for the font again,
@@ -4580,16 +4612,7 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
             return cachedfont;
         }
 
-        if (height != 0) height = diff;
-        height += face->size.height;
-
-        scale = (height + face->size.height - 1) / face->size.height;
-        scaled_height = scale * face->size.height;
-        /* Only jump to the next height if the difference <= 25% original height */
-        if (scale > 2 && scaled_height - height > face->size.height / 4) scale--;
-        /* The jump between unscaled and doubled is delayed by 1 */
-        else if (scale == 2 && scaled_height - height > (face->size.height / 4 - 1)) scale--;
-        font->scale_y = scale;
+        font->scale_y = get_bitmap_scale( face, lf );
         TRACE("font scale y: %d\n", font->scale_y);
     }
 
@@ -4597,6 +4620,17 @@ static struct gdi_font *select_font( LOGFONTW *lf, FMAT2 dcmat, BOOL can_use_bit
     {
         free_gdi_font( font );
         return NULL;
+    }
+
+    if (!face->scalable)
+    {
+        int scale_x = font->scale_y, width;
+
+        font_funcs->set_bitmap_text_metrics( font );
+        width = max( 1, font->otm.otmTextMetrics.tmAveCharWidth );
+        if (font->aveWidth) scale_x = (2 * abs( font->aveWidth ) + width) / (2 * width);
+        scale_x = max( 1, min( scale_x, MAX_BITMAP_SCALE_X ));
+        font->aveWidth = scale_x == font->scale_y ? 0 : scale_x * width;
     }
 
     if (face->flags & ADDFONT_VERTICAL_FONT) /* We need to try to load the GSUB table */

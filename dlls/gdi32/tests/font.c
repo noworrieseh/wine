@@ -8115,6 +8115,85 @@ static void draw_bitmap_font( HDC hdc, DWORD *bits, int width, int height, LOGFO
     DeleteObject( SelectObject( hdc, prev ));
 }
 
+static INT CALLBACK find_large_bitmap_font( const LOGFONTA *lf, const TEXTMETRICA *tm, DWORD type, LPARAM lparam )
+{
+    if (tm->tmHeight == 24) *(BOOL *)lparam = TRUE;
+    return 1;
+}
+
+static void test_bitmap_font_size(void)
+{
+    static const struct
+    {
+        int height, width, quality;
+        int tm_height, tm_width;
+        BOOL large; /* depends on the sizes above 20, which Wine's font doesn't have */
+    }
+    tests[] =
+    {
+        {   0,  0, DEFAULT_QUALITY,  16,  7 },
+        {  15,  0, DEFAULT_QUALITY,  13,  5 },
+        {  16,  0, DEFAULT_QUALITY,  16,  7 },
+        {  19,  0, DEFAULT_QUALITY,  16,  7 },
+        /* an enlarged small size is better than one that is too small */
+        {  26,  0, DEFAULT_QUALITY,  26, 10 },
+        {  32,  0, DEFAULT_QUALITY,  32, 14 },
+        {  39,  0, DEFAULT_QUALITY,  39, 15 },
+        /* without internal leading */
+        { -15,  0, DEFAULT_QUALITY,  16,  7 },
+        { -18,  0, DEFAULT_QUALITY,  24,  9, TRUE },
+        { -28,  0, DEFAULT_QUALITY,  32, 14 },
+        /* the width grows at most 5 times */
+        {  14, 11, DEFAULT_QUALITY,  13, 10 },
+        {  14, 14, DEFAULT_QUALITY,  13, 15 },
+        {  14, 60, DEFAULT_QUALITY,  13, 25 },
+        /* never enlarged */
+        {  32,  0, PROOF_QUALITY,    29, 12, TRUE },
+    };
+    BOOL has_large = FALSE;
+    HFONT font, old_font;
+    TEXTMETRICA tm;
+    LOGFONTA lf;
+    HDC hdc;
+    int i;
+
+    if (!is_font_installed( "MS Sans Serif" ))
+    {
+        skip( "MS Sans Serif is not installed\n" );
+        return;
+    }
+    hdc = CreateCompatibleDC( 0 );
+    if (GetDeviceCaps( hdc, LOGPIXELSY ) != 96)
+    {
+        skip( "the sizes are for 96 dpi\n" );
+        DeleteDC( hdc );
+        return;
+    }
+
+    EnumFontFamiliesA( hdc, "MS Sans Serif", find_large_bitmap_font, (LPARAM)&has_large );
+    if (!has_large) skip( "MS Sans Serif has no large sizes\n" );
+
+    for (i = 0; i < ARRAY_SIZE(tests); i++)
+    {
+        if (tests[i].large && !has_large) continue;
+        winetest_push_context( "height %d width %d quality %d", tests[i].height, tests[i].width, tests[i].quality );
+        memset( &lf, 0, sizeof(lf) );
+        lf.lfHeight = tests[i].height;
+        lf.lfWidth = tests[i].width;
+        lf.lfQuality = tests[i].quality;
+        strcpy( lf.lfFaceName, "MS Sans Serif" );
+        font = CreateFontIndirectA( &lf );
+        old_font = SelectObject( hdc, font );
+        GetTextMetricsA( hdc, &tm );
+        ok( tm.tmHeight == tests[i].tm_height, "got height %ld, expected %d\n", tm.tmHeight, tests[i].tm_height );
+        ok( tm.tmAveCharWidth == tests[i].tm_width, "got width %ld, expected %d\n",
+            tm.tmAveCharWidth, tests[i].tm_width );
+        DeleteObject( SelectObject( hdc, old_font ));
+        winetest_pop_context();
+    }
+    DeleteDC( hdc );
+}
+
 /* a bitmap font is enlarged by repeating its pixels, and slanted by one pixel for every two rows */
 static void test_bitmap_font_simulation(void)
 {
@@ -8451,6 +8530,7 @@ START_TEST(font)
      */
     test_vertical_font();
     test_CreateScalableFontResource();
+    test_bitmap_font_size();
     test_bitmap_font_simulation();
     test_GetFontResourceInfo();
 
