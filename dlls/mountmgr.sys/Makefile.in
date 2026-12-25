@@ -1,7 +1,7 @@
 MODULE    = mountmgr.sys
 UNIXLIB   = mountmgr.so
 IMPORTS   = uuid advapi32 ntoskrnl
-DELAYIMPORTS = user32
+DELAYIMPORTS = rpcrt4 user32
 UNIX_CFLAGS  = $(DBUS_CFLAGS) $(HAL_CFLAGS)
 UNIX_LIBS    = $(DISKARBITRATION_LIBS) $(SYSTEMCONFIGURATION_LIBS) $(CORESERVICES_LIBS) $(SECURITY_LIBS)
 
@@ -14,4 +14,5 @@ SOURCES = \
 	device.c \
 	diskarb.c \
 	mountmgr.c \
+	plugplay.idl \
 	unixlib.c

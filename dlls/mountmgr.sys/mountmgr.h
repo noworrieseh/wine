@@ -91,10 +91,13 @@ extern NTSTATUS add_volume( const char *udi, const char *device, const char *mou
                             enum device_type type, const GUID *guid, const char *disk_serial,
                             const char *label, const struct scsi_info *info );
 extern NTSTATUS remove_volume( const char *udi );
+extern void remove_device( const char *udi );
 extern NTSTATUS add_dos_device( int letter, const char *udi, const char *device,
                                 const char *mount_point, enum device_type type, const GUID *guid,
                                 const char *label, const struct scsi_info *info );
 extern NTSTATUS remove_dos_device( int letter, const char *udi );
+extern BOOL query_remove_volume( const char *udi );
+extern void query_remove_volume_failed( const char *udi );
 extern NTSTATUS query_unix_drive( void *buff, SIZE_T insize, SIZE_T outsize,
                                   IO_STATUS_BLOCK *iosb );
 

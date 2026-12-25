@@ -46,4 +46,10 @@ interface plugplay
     void plugplay_unregister_listener([in] plugplay_rpc_handle handle);
     void plugplay_send_event([in, string] const WCHAR *path, [in] DWORD event_code,
                              [in, size_is(size)] const BYTE *data, [in] unsigned int size);
+
+    /* Send an event that can be refused, and wait until all listeners have dealt with it. */
+    BOOL plugplay_query_event([in, string] const WCHAR *path, [in] DWORD event_code,
+                              [in, size_is(size)] const BYTE *data, [in] unsigned int size, [in] DWORD timeout);
+    /* The event that was returned last is dealt with. */
+    void plugplay_complete_event([in] plugplay_rpc_handle handle, [in] BOOL allowed);
 }

@@ -453,12 +453,16 @@ BOOL WINAPI UnloadKeyboardLayout( HKL layout )
 
 static DWORD CALLBACK devnotify_window_callbackW(HANDLE handle, DWORD flags, DEV_BROADCAST_HDR *header)
 {
-    SendMessageTimeoutW(handle, WM_DEVICECHANGE, flags, (LPARAM)header, SMTO_ABORTIFHUNG, 2000, NULL);
-    return 0;
+    DWORD_PTR result = 0;
+
+    SendMessageTimeoutW(handle, WM_DEVICECHANGE, flags, (LPARAM)header, SMTO_ABORTIFHUNG, 2000, &result);
+    return result;
 }
 
 static DWORD CALLBACK devnotify_window_callbackA(HANDLE handle, DWORD flags, DEV_BROADCAST_HDR *header)
 {
+    DWORD_PTR result = 0;
+
     if (flags & 0x8000)
     {
         switch (header->dbch_devicetype)
@@ -479,9 +483,9 @@ static DWORD CALLBACK devnotify_window_callbackA(HANDLE handle, DWORD flags, DEV
             ifaceA->dbcc_devicetype = ifaceW->dbcc_devicetype;
             ifaceA->dbcc_reserved = ifaceW->dbcc_reserved;
             ifaceA->dbcc_classguid = ifaceW->dbcc_classguid;
-            SendMessageTimeoutA( handle, WM_DEVICECHANGE, flags, (LPARAM)ifaceA, SMTO_ABORTIFHUNG, 2000, NULL );
+            SendMessageTimeoutA( handle, WM_DEVICECHANGE, flags, (LPARAM)ifaceA, SMTO_ABORTIFHUNG, 2000, &result );
             free( ifaceA );
-            return 0;
+            return result;
         }
 
         case DBT_DEVTYP_HANDLE:
@@ -499,9 +503,9 @@ static DWORD CALLBACK devnotify_window_callbackA(HANDLE handle, DWORD flags, DEV
                                        (char *)handleA->dbch_data + offset, sizeW * 3 + 1 - offset, NULL, NULL );
             handleA->dbch_size = offsetof(DEV_BROADCAST_HANDLE, dbch_data[offset + len + 1]);
 
-            SendMessageTimeoutA( handle, WM_DEVICECHANGE, flags, (LPARAM)handleA, SMTO_ABORTIFHUNG, 2000, NULL );
+            SendMessageTimeoutA( handle, WM_DEVICECHANGE, flags, (LPARAM)handleA, SMTO_ABORTIFHUNG, 2000, &result );
             free( handleA );
-            return 0;
+            return result;
         }
 
         case DBT_DEVTYP_OEM:
@@ -511,8 +515,8 @@ static DWORD CALLBACK devnotify_window_callbackA(HANDLE handle, DWORD flags, DEV
         }
     }
 
-    SendMessageTimeoutA( handle, WM_DEVICECHANGE, flags, (LPARAM)header, SMTO_ABORTIFHUNG, 2000, NULL );
-    return 0;
+    SendMessageTimeoutA( handle, WM_DEVICECHANGE, flags, (LPARAM)header, SMTO_ABORTIFHUNG, 2000, &result );
+    return result;
 }
 
 static DWORD CALLBACK devnotify_service_callback(HANDLE handle, DWORD flags, DEV_BROADCAST_HDR *header)

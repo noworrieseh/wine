@@ -60,6 +60,18 @@ typedef struct
 
 #define DKIOCSCSIIDENTIFY _IOR('d', 254, dk_scsi_identify_t)
 
+/* timers that check whether a volume was unmounted after the applications have been asked, by device name */
+static CFMutableDictionaryRef unmount_timers;
+
+static void cancel_unmount_timer( CFStringRef device )
+{
+    CFRunLoopTimerRef timer = (CFRunLoopTimerRef)CFDictionaryGetValue( unmount_timers, device );
+
+    if (!timer) return;
+    CFRunLoopTimerInvalidate( timer );
+    CFDictionaryRemoveValue( unmount_timers, device );
+}
+
 static void appeared_callback( DADiskRef disk, void *context )
 {
     CFDictionaryRef dict = DADiskCopyDescription( disk );
@@ -194,11 +206,6 @@ done:
     CFRelease( dict );
 }
 
-static void changed_callback( DADiskRef disk, CFArrayRef keys, void *context )
-{
-    appeared_callback( disk, context );
-}
-
 static void disappeared_callback( DADiskRef disk, void *context )
 {
     CFDictionaryRef dict = DADiskCopyDescription( disk );
@@ -214,10 +221,80 @@ static void disappeared_callback( DADiskRef disk, void *context )
 
     TRACE( "got unmount notification for '%s'\n", device );
 
+    cancel_unmount_timer( ref );
+
     queue_device_op( REMOVE_DEVICE, device, NULL, NULL, 0, NULL, NULL, NULL, NULL );
 
 done:
     CFRelease( dict );
+}
+
+static void changed_callback( DADiskRef disk, CFArrayRef keys, void *context )
+{
+    CFDictionaryRef dict = DADiskCopyDescription( disk );
+    BOOL mounted;
+
+    if (!dict) return;
+    mounted = CFDictionaryContainsKey( dict, CFSTR("DAVolumePath") );
+    CFRelease( dict );
+
+    if (mounted) appeared_callback( disk, context );
+    else disappeared_callback( disk, context );
+}
+
+static void unmount_failed( CFStringRef name )
+{
+    char device[64] = "/dev/r";
+
+    CFStringGetCString( name, device + 6, sizeof(device) - 6, kCFStringEncodingASCII );
+    TRACE( "'%s' is still mounted\n", device );
+    queue_device_op( QUERY_REMOVE_DEVICE_FAILED, device, NULL, NULL, 0, NULL, NULL, NULL, NULL );
+}
+
+static void unmount_timer_callback( CFRunLoopTimerRef timer, void *info )
+{
+    unmount_failed( info );
+    CFDictionaryRemoveValue( unmount_timers, info );
+}
+
+/* called before a volume is unmounted or ejected. Disk Arbitration waits up to 10 seconds for the answer */
+static DADissenterRef unmount_approval_callback( DADiskRef disk, void *context )
+{
+    CFRunLoopTimerContext timer_context = { 0, NULL, CFRetain, CFRelease, NULL };
+    CFDictionaryRef dict = DADiskCopyDescription( disk );
+    DADissenterRef ret = NULL;
+    CFRunLoopTimerRef timer;
+    CFStringRef name;
+    char device[64] = "/dev/r";
+
+    if (!dict) return NULL;
+    if (!(name = CFDictionaryGetValue( dict, CFSTR("DAMediaBSDName") ))) goto done;
+    CFStringGetCString( name, device + 6, sizeof(device) - 6, kCFStringEncodingASCII );
+    TRACE( "about to unmount '%s'\n", device );
+
+    cancel_unmount_timer( name );
+    if (query_remove_device( device ))
+    {
+        /* there's no notification when the unmount fails */
+        timer_context.info = (void *)name;
+        if ((timer = CFRunLoopTimerCreate( NULL, CFAbsoluteTimeGetCurrent() + 3, 0, 0, 0,
+                                           unmount_timer_callback, &timer_context )))
+        {
+            CFDictionarySetValue( unmount_timers, name, timer );
+            CFRunLoopAddTimer( CFRunLoopGetCurrent(), timer, kCFRunLoopDefaultMode );
+            CFRelease( timer );
+        }
+    }
+    else
+    {
+        TRACE( "an application refuses to release '%s'\n", device );
+        unmount_failed( name );
+        ret = DADissenterCreate( NULL, kDAReturnBusy, NULL );
+    }
+
+done:
+    CFRelease( dict );
+    return ret;
 }
 
 void run_diskarbitration_loop(void)
@@ -226,6 +303,7 @@ void run_diskarbitration_loop(void)
 
     if (!session) return;
 
+    unmount_timers = CFDictionaryCreateMutable( NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks );
     DASessionScheduleWithRunLoop( session, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode );
     DARegisterDiskAppearedCallback( session, kDADiskDescriptionMatchVolumeMountable,
                                     appeared_callback, NULL );
@@ -233,6 +311,8 @@ void run_diskarbitration_loop(void)
                                        disappeared_callback, NULL );
     DARegisterDiskDescriptionChangedCallback( session, kDADiskDescriptionMatchVolumeMountable,
                                               kDADiskDescriptionWatchVolumePath, changed_callback, NULL );
+    DARegisterDiskUnmountApprovalCallback( session, kDADiskDescriptionMatchVolumeMountable,
+                                           unmount_approval_callback, NULL );
     CFRunLoopRun();
     DASessionUnscheduleFromRunLoop( session, CFRunLoopGetCurrent(), kCFRunLoopDefaultMode );
     CFRelease( session );

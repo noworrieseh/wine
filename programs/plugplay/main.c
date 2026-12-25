@@ -53,10 +53,18 @@ static CRITICAL_SECTION plugplay_cs = { &plugplay_cs_debug, -1, 0, 0, 0, 0 };
 
 static struct list listener_list = LIST_INIT(listener_list);
 
+struct query
+{
+    unsigned int refs;     /* the caller, and the events that aren't completed yet */
+    BOOL allowed;
+    CONDITION_VARIABLE cv;
+};
+
 struct listener
 {
     struct list entry;
     struct list events;
+    struct query *query;   /* query that the listener is dealing with */
     CONDITION_VARIABLE cv;
 };
 
@@ -67,8 +75,17 @@ struct event
     BYTE *data;
     WCHAR *path;
     unsigned int size;
+    struct query *query;
 };
 
+/* plugplay_cs must be held */
+static void release_query( struct query *query, BOOL allowed )
+{
+    if (!query) return;
+    if (!allowed) query->allowed = FALSE;
+    if (!--query->refs) free( query );
+    else WakeConditionVariable( &query->cv );
+}
 
 static void destroy_listener( struct listener *listener )
 {
@@ -76,11 +93,14 @@ static void destroy_listener( struct listener *listener )
 
     EnterCriticalSection( &plugplay_cs );
     list_remove( &listener->entry );
+    release_query( listener->query, TRUE );
+    LIST_FOR_EACH_ENTRY( event, &listener->events, struct event, entry ) release_query( event->query, TRUE );
     LeaveCriticalSection( &plugplay_cs );
 
     LIST_FOR_EACH_ENTRY_SAFE(event, next, &listener->events, struct event, entry)
     {
         MIDL_user_free( event->data );
+        MIDL_user_free( event->path );
         list_remove( &event->entry );
         free( event );
     }
@@ -123,6 +143,8 @@ DWORD __cdecl plugplay_get_event( plugplay_rpc_handle handle, WCHAR **path, BYTE
 
     event = LIST_ENTRY(entry, struct event, entry);
     list_remove( &event->entry );
+    release_query( listener->query, TRUE );
+    listener->query = event->query;
 
     LeaveCriticalSection( &plugplay_cs );
 
@@ -139,19 +161,21 @@ void __cdecl plugplay_unregister_listener( plugplay_rpc_handle handle )
     destroy_listener( handle );
 }
 
-void __cdecl plugplay_send_event( const WCHAR *path, DWORD code, const BYTE *data, unsigned int size )
+void __cdecl plugplay_complete_event( plugplay_rpc_handle handle, BOOL allowed )
+{
+    struct listener *listener = handle;
+
+    EnterCriticalSection( &plugplay_cs );
+    release_query( listener->query, allowed );
+    listener->query = NULL;
+    LeaveCriticalSection( &plugplay_cs );
+}
+
+/* plugplay_cs must be held */
+static void queue_event( const WCHAR *path, DWORD code, const BYTE *data, unsigned int size, struct query *query )
 {
     struct listener *listener;
     struct event *event;
-    const DEV_BROADCAST_HDR *header = (const DEV_BROADCAST_HDR *)data;
-
-    if (header->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE)
-    {
-        BroadcastSystemMessageW( 0, NULL, WM_DEVICECHANGE, code, (LPARAM)data );
-        BroadcastSystemMessageW( 0, NULL, WM_DEVICECHANGE, DBT_DEVNODES_CHANGED, 0 );
-    }
-
-    EnterCriticalSection( &plugplay_cs );
 
     LIST_FOR_EACH_ENTRY(listener, &listener_list, struct listener, entry)
     {
@@ -168,11 +192,50 @@ void __cdecl plugplay_send_event( const WCHAR *path, DWORD code, const BYTE *dat
         event->code = code;
         memcpy( event->data, data, size );
         event->size = size;
+        if ((event->query = query)) query->refs++;
         list_add_tail( &listener->events, &event->entry );
         WakeConditionVariable( &listener->cv );
     }
+}
 
+void __cdecl plugplay_send_event( const WCHAR *path, DWORD code, const BYTE *data, unsigned int size )
+{
+    const DEV_BROADCAST_HDR *header = (const DEV_BROADCAST_HDR *)data;
+
+    if (header->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE)
+    {
+        BroadcastSystemMessageW( 0, NULL, WM_DEVICECHANGE, code, (LPARAM)data );
+        BroadcastSystemMessageW( 0, NULL, WM_DEVICECHANGE, DBT_DEVNODES_CHANGED, 0 );
+    }
+
+    EnterCriticalSection( &plugplay_cs );
+    queue_event( path, code, data, size, NULL );
     LeaveCriticalSection( &plugplay_cs );
+}
+
+BOOL __cdecl plugplay_query_event( const WCHAR *path, DWORD code, const BYTE *data, unsigned int size, DWORD timeout )
+{
+    ULONGLONG now = GetTickCount64(), end = now + timeout;
+    struct query *query;
+    BOOL ret;
+
+    if (!(query = calloc( 1, sizeof(*query) ))) return TRUE;
+    query->refs = 1;
+    query->allowed = TRUE;
+    InitializeConditionVariable( &query->cv );
+
+    EnterCriticalSection( &plugplay_cs );
+    queue_event( path, code, data, size, query );
+    while (query->refs > 1 && now < end)
+    {
+        SleepConditionVariableCS( &query->cv, &plugplay_cs, end - now );
+        now = GetTickCount64();
+    }
+    if (query->refs > 1) WINE_WARN( "%u listeners haven't answered\n", query->refs - 1 );
+    ret = query->allowed;
+    release_query( query, TRUE );
+    LeaveCriticalSection( &plugplay_cs );
+    return ret;
 }
 
 static DWORD WINAPI service_handler( DWORD ctrl, DWORD event_type, LPVOID event_data, LPVOID context )

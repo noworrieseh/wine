@@ -1986,6 +1986,7 @@ struct device_notify
     DWORD magic;
     struct list entry;
     WCHAR *path;
+    DWORD volume_serial; /* for file handles */
     HANDLE handle;
     device_notify_callback callback;
     DEV_BROADCAST_HDR header[]; /* variable size */
@@ -2014,20 +2015,30 @@ static struct device_notify *device_notify_copy( struct device_notify *notify, D
     return event;
 }
 
-static BOOL notification_filter_matches( DEV_BROADCAST_HDR *filter, const WCHAR *path, DEV_BROADCAST_HDR *event, const WCHAR *event_path )
+static BOOL notification_filter_matches( const struct device_notify *notify, DEV_BROADCAST_HDR *event, const WCHAR *event_path )
 {
-    if (!filter->dbch_devicetype) return TRUE;
+    static const WCHAR volume_prefix[] = L"\\Volume\\";
+    const DEV_BROADCAST_HDR *filter = notify->header;
+
+    if (!filter->dbch_devicetype) return wcsncmp( event_path, volume_prefix, ARRAY_SIZE(volume_prefix) - 1 ) != 0;
     if (filter->dbch_devicetype != event->dbch_devicetype) return FALSE;
 
     if (filter->dbch_devicetype == DBT_DEVTYP_DEVICEINTERFACE)
     {
-        DEV_BROADCAST_DEVICEINTERFACE_W *filter_iface = (DEV_BROADCAST_DEVICEINTERFACE_W *)filter;
+        const DEV_BROADCAST_DEVICEINTERFACE_W *filter_iface = (const DEV_BROADCAST_DEVICEINTERFACE_W *)filter;
         DEV_BROADCAST_DEVICEINTERFACE_W *event_iface = (DEV_BROADCAST_DEVICEINTERFACE_W *)event;
         if (filter_iface->dbcc_size == offsetof(DEV_BROADCAST_DEVICEINTERFACE_W, dbcc_classguid)) return TRUE;
         return IsEqualGUID( &filter_iface->dbcc_classguid, &event_iface->dbcc_classguid );
     }
 
-    if (filter->dbch_devicetype == DBT_DEVTYP_HANDLE) return !wcscmp(path, event_path);
+    if (filter->dbch_devicetype == DBT_DEVTYP_HANDLE)
+    {
+        /* events of a volume are for all files on it */
+        if (!wcsncmp( event_path, volume_prefix, ARRAY_SIZE(volume_prefix) - 1 ))
+            return notify->volume_serial &&
+                   notify->volume_serial == wcstoul( event_path + ARRAY_SIZE(volume_prefix) - 1, NULL, 16 );
+        return !wcscmp( notify->path, event_path );
+    }
 
     FIXME( "Filter dbch_devicetype %lu not implemented\n", filter->dbch_devicetype );
     return TRUE;
@@ -2044,6 +2055,7 @@ static DWORD WINAPI device_notify_proc( void *arg )
     plugplay_rpc_handle handle = NULL;
     DWORD code = 0;
     unsigned int size;
+    BOOL allowed;
     WCHAR *path;
     BYTE *buf;
 
@@ -2103,21 +2115,35 @@ static DWORD WINAPI device_notify_proc( void *arg )
         EnterCriticalSection( &service_cs );
         LIST_FOR_EACH_ENTRY( notify, &device_notify_list, struct device_notify, entry )
         {
-            if (!notification_filter_matches( notify->header, notify->path, (DEV_BROADCAST_HDR *)buf, path )) continue;
+            if (!notification_filter_matches( notify, (DEV_BROADCAST_HDR *)buf, path )) continue;
             if (!(event = device_notify_copy( notify, (DEV_BROADCAST_HDR *)buf ))) break;
             list_add_tail( &events, &event->entry );
         }
         LeaveCriticalSection(&service_cs);
 
+        allowed = TRUE;
         LIST_FOR_EACH_ENTRY_SAFE( event, next, &events, struct device_notify, entry )
         {
-            event->callback( event->handle, code, event->header );
+            if (event->callback( event->handle, code, event->header ) == BROADCAST_QUERY_DENY) allowed = FALSE;
             list_remove( &event->entry );
             free( event );
         }
 
         MIDL_user_free(buf);
         MIDL_user_free(path);
+
+        if (code == DBT_DEVICEQUERYREMOVE)
+        {
+            __TRY
+            {
+                plugplay_complete_event( handle, allowed );
+            }
+            __EXCEPT(rpc_filter)
+            {
+                WARN( "failed to complete event, exception %#lx\n", GetExceptionCode() );
+            }
+            __ENDTRY
+        }
     }
 
     __TRY
@@ -2169,6 +2195,8 @@ HDEVNOTIFY WINAPI I_ScRegisterDeviceNotification( HANDLE handle, DEV_BROADCAST_H
         }
 
         memcpy( notify->path, info->Name.Buffer, info->Name.Length );
+
+        GetVolumeInformationByHandleW( handle->dbch_handle, NULL, 0, &notify->volume_serial, NULL, NULL, NULL, 0 );
     }
 
     EnterCriticalSection( &service_cs );

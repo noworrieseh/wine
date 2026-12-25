@@ -406,7 +406,16 @@ static void CALLBACK device_op( ULONG_PTR arg1, ULONG_PTR arg2, ULONG_PTR arg3 )
                     info.guid, info.serial, info.label, info.scsi_info );
         break;
     case REMOVE_DEVICE:
-        if (remove_dos_device( -1, info.udi )) remove_volume( info.udi );
+        remove_device( info.udi );
+        break;
+    case QUERY_REMOVE_DEVICE:
+    {
+        struct finish_query_remove_params finish_params = { info.query, query_remove_volume( info.udi ) };
+        MOUNTMGR_CALL( finish_query_remove, &finish_params );
+        break;
+    }
+    case QUERY_REMOVE_DEVICE_FAILED:
+        query_remove_volume_failed( info.udi );
         break;
     }
 }

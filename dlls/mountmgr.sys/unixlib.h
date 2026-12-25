@@ -25,7 +25,9 @@ enum device_op
 {
     ADD_DOS_DEVICE,
     ADD_VOLUME,
-    REMOVE_DEVICE
+    REMOVE_DEVICE,
+    QUERY_REMOVE_DEVICE,
+    QUERY_REMOVE_DEVICE_FAILED
 };
 
 struct device_info
@@ -39,6 +41,7 @@ struct device_info
     const char       *label;
     GUID             *guid;
     struct scsi_info *scsi_info;
+    void             *query;      /* for QUERY_REMOVE_DEVICE */
 
     /* buffer space for pointers */
     GUID              guid_buffer;
@@ -56,6 +59,12 @@ struct dequeue_device_op_params
 {
     ULONG_PTR arg;
     struct device_info *info;
+};
+
+struct finish_query_remove_params
+{
+    void *query;
+    BOOL  allowed;
 };
 
 struct add_drive_params
@@ -200,6 +209,7 @@ enum mountmgr_funcs
 {
     unix_run_loop,
     unix_dequeue_device_op,
+    unix_finish_query_remove,
     unix_add_drive,
     unix_check_drive,
     unix_get_dosdev_symlink,
@@ -234,6 +244,7 @@ extern void queue_device_op( enum device_op op, const char *udi, const char *dev
                              const char *mount_point, enum device_type type, const GUID *guid,
                              const char *disk_serial, const char *label,
                              const struct scsi_info *info );
+extern BOOL query_remove_device( const char *udi );
 extern void run_dbus_loop(void);
 extern void run_diskarbitration_loop(void);
 

@@ -31,8 +31,10 @@
 #include "dbt.h"
 #include "unixlib.h"
 
+#include "wine/exception.h"
 #include "wine/list.h"
 #include "wine/debug.h"
+#include "plugplay.h"
 
 WINE_DEFAULT_DEBUG_CHANNEL(mountmgr);
 
@@ -137,6 +139,58 @@ static const GUID *get_default_uuid( int letter )
 }
 
 /* send notification about a change to a given drive */
+void __RPC_FAR * __RPC_USER MIDL_user_allocate( SIZE_T len )
+{
+    return malloc( len );
+}
+
+void __RPC_USER MIDL_user_free( void __RPC_FAR *ptr )
+{
+    free( ptr );
+}
+
+static LONG WINAPI rpc_filter( EXCEPTION_POINTERS *eptr )
+{
+    return I_RpcExceptionFilter( eptr->ExceptionRecord->ExceptionCode );
+}
+
+/* tell or ask applications that have registered for notifications about files on a volume */
+static BOOL send_volume_event( DWORD serial, DWORD code )
+{
+    BYTE buffer[offsetof( DEV_BROADCAST_HANDLE, dbch_data[2 * sizeof(WCHAR)] )] = {0};
+    DEV_BROADCAST_HANDLE *event = (DEV_BROADCAST_HANDLE *)buffer;
+    WCHAR endpoint[] = L"\\pipe\\wine_plugplay", protseq[] = L"ncacn_np", path[24];
+    RPC_WSTR binding_str;
+    BOOL ret = TRUE;
+
+    if (!serial) return TRUE;
+    if (!plugplay_binding_handle)
+    {
+        if (RpcStringBindingComposeW( NULL, protseq, NULL, endpoint, NULL, &binding_str )) return TRUE;
+        RpcBindingFromStringBindingW( binding_str, &plugplay_binding_handle );
+        RpcStringFreeW( &binding_str );
+        if (!plugplay_binding_handle) return TRUE;
+    }
+
+    event->dbch_size = sizeof(buffer);
+    event->dbch_devicetype = DBT_DEVTYP_HANDLE;
+    swprintf( path, ARRAY_SIZE(path), L"\\Volume\\%08x", serial );
+
+    __TRY
+    {
+        if (code == DBT_DEVICEQUERYREMOVE) ret = plugplay_query_event( path, code, buffer, sizeof(buffer), 3000 );
+        else plugplay_send_event( path, code, buffer, sizeof(buffer) );
+    }
+    __EXCEPT(rpc_filter)
+    {
+        WARN( "failed to send event %#lx, exception %#lx\n", code, GetExceptionCode() );
+    }
+    __ENDTRY
+
+    TRACE( "volume %08lx event %#lx ret %d\n", serial, code, ret );
+    return ret;
+}
+
 static void send_notify( int drive, int code )
 {
     DEV_BROADCAST_VOLUME info;
@@ -1430,6 +1484,42 @@ found:
     if (volume) release_volume( volume );
     LeaveCriticalSection( &device_section );
     return status;
+}
+
+static DWORD get_volume_serial( const char *udi )
+{
+    struct volume *volume;
+    DWORD serial = 0;
+
+    EnterCriticalSection( &device_section );
+    LIST_FOR_EACH_ENTRY( volume, &volumes_list, struct volume, entry )
+    {
+        if (!volume->udi || strcmp( udi, volume->udi )) continue;
+        serial = volume->serial;
+        break;
+    }
+    LeaveCriticalSection( &device_section );
+    return serial;
+}
+
+/* ask applications to close their files on a volume that is about to go away */
+BOOL query_remove_volume( const char *udi )
+{
+    return send_volume_event( get_volume_serial( udi ), DBT_DEVICEQUERYREMOVE );
+}
+
+void query_remove_volume_failed( const char *udi )
+{
+    send_volume_event( get_volume_serial( udi ), DBT_DEVICEQUERYREMOVEFAILED );
+}
+
+/* remove a device that has gone away */
+void remove_device( const char *udi )
+{
+    DWORD serial = get_volume_serial( udi );
+
+    if (remove_dos_device( -1, udi )) remove_volume( udi );
+    send_volume_event( serial, DBT_DEVICEREMOVECOMPLETE );
 }
 
 /* remove a disk volume */

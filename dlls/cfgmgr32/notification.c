@@ -67,8 +67,14 @@ CALLBACK DWORD devnotify_callback( HANDLE handle, DWORD flags, DEV_BROADCAST_HDR
         action = CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL;
         break;
     case DBT_DEVICEREMOVECOMPLETE:
-        FIXME( "CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE not implemented\n" );
-        action = CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL;
+        if (header->dbch_devicetype == DBT_DEVTYP_HANDLE) action = CM_NOTIFY_ACTION_DEVICEREMOVECOMPLETE;
+        else action = CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL;
+        break;
+    case DBT_DEVICEQUERYREMOVE:
+        action = CM_NOTIFY_ACTION_DEVICEQUERYREMOVE;
+        break;
+    case DBT_DEVICEQUERYREMOVEFAILED:
+        action = CM_NOTIFY_ACTION_DEVICEQUERYREMOVEFAILED;
         break;
     case DBT_CUSTOMEVENT:
         action = CM_NOTIFY_ACTION_DEVICECUSTOMEVENT;
@@ -115,6 +121,7 @@ CALLBACK DWORD devnotify_callback( HANDLE handle, DWORD flags, DEV_BROADCAST_HDR
 
     ret = ctx->callback( ctx, ctx->user_data, action, event_data, size );
     free( event_data );
+    if (flags == DBT_DEVICEQUERYREMOVE && ret == ERROR_CANCELLED) return BROADCAST_QUERY_DENY;
     return ret;
 }
 

@@ -51,6 +51,8 @@
 # include <sys/mount.h>
 # include <sys/param.h>
 #endif
+#include <pthread.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "unixlib.h"
@@ -180,6 +182,80 @@ void queue_device_op( enum device_op op, const char *udi, const char *device,
         info->scsi_info = &info->scsi_buffer;
     }
     NtQueueApcThread( run_loop_params.op_thread, run_loop_params.op_apc, (ULONG_PTR)info, 0, 0 );
+}
+
+struct remove_query
+{
+    pthread_mutex_t mutex;
+    pthread_cond_t  cond;
+    unsigned int    refs;
+    BOOL            done;
+    BOOL            allowed;
+};
+
+/* must be called with the mutex held */
+static void release_remove_query( struct remove_query *query )
+{
+    unsigned int refs = --query->refs;
+
+    pthread_mutex_unlock( &query->mutex );
+    if (refs) return;
+    pthread_cond_destroy( &query->cond );
+    pthread_mutex_destroy( &query->mutex );
+    free( query );
+}
+
+/* ask the applications whether a device can be removed */
+BOOL query_remove_device( const char *udi )
+{
+    struct remove_query *query;
+    struct device_info *info;
+    struct timespec end;
+    BOOL ret;
+
+    if (!(query = calloc( 1, sizeof(*query) ))) return TRUE;
+    if (!(info = calloc( 1, sizeof(*info) )))
+    {
+        free( query );
+        return TRUE;
+    }
+    pthread_mutex_init( &query->mutex, NULL );
+    pthread_cond_init( &query->cond, NULL );
+    query->refs = 2;
+    query->allowed = TRUE;
+
+    info->op = QUERY_REMOVE_DEVICE;
+    info->udi = info->str_buffer;
+    snprintf( info->str_buffer, sizeof(info->str_buffer), "%s", udi );
+    info->query = query;
+    if (NtQueueApcThread( run_loop_params.op_thread, run_loop_params.op_apc, (ULONG_PTR)info, 0, 0 ))
+    {
+        free( info );
+        query->refs--;
+        query->done = TRUE;
+    }
+
+    clock_gettime( CLOCK_REALTIME, &end );
+    end.tv_sec += 5;
+    pthread_mutex_lock( &query->mutex );
+    while (!query->done)
+        if (pthread_cond_timedwait( &query->cond, &query->mutex, &end )) break;
+    ret = query->allowed;
+    release_remove_query( query );
+    return ret;
+}
+
+static NTSTATUS finish_query_remove( void *args )
+{
+    const struct finish_query_remove_params *params = args;
+    struct remove_query *query = params->query;
+
+    pthread_mutex_lock( &query->mutex );
+    query->allowed = params->allowed;
+    query->done = TRUE;
+    pthread_cond_signal( &query->cond );
+    release_remove_query( query );
+    return STATUS_SUCCESS;
 }
 
 static NTSTATUS run_loop( void *args )
@@ -687,6 +763,7 @@ const unixlib_entry_t __wine_unix_call_funcs[] =
 {
     run_loop,
     dequeue_device_op,
+    finish_query_remove,
     add_drive,
     check_drive,
     get_dosdev_symlink,
