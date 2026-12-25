@@ -2514,6 +2514,12 @@ ShellLink_InvokeCommand( IContextMenu* iface, LPCMINVOKECOMMANDINFO lpici )
     sei.lpDirectory = This->sWorkDir;
     sei.lpParameters = args;
     sei.lpVerb = L"Open";
+    if ( This->filepath )
+    {
+        /* the program gets the path of the shortcut as its title */
+        sei.fMask |= SEE_MASK_HASLINKNAME;
+        sei.lpClass = This->filepath;
+    }
 
     if( ShellExecuteExW( &sei ) )
         r = S_OK;
