@@ -35,6 +35,24 @@
 #include <poll.h>
 #ifdef HAVE_SYS_INOTIFY_H
 #include <sys/inotify.h>
+#elif defined(__APPLE__)
+#include <dispatch/dispatch.h>
+#include <dlfcn.h>
+#include <pthread.h>
+#include <sys/attr.h>
+#include <sys/mount.h>
+/* names that are also in the Windows headers */
+#define GetCurrentProcess GetCurrentProcess_Mac
+#define GetCurrentThread GetCurrentThread_Mac
+#define GetProcessInformation GetProcessInformation_Mac
+#define FindResource FindResource_Mac
+#define LoadResource LoadResource_Mac
+#include <CoreServices/CoreServices.h>
+#undef GetCurrentProcess
+#undef GetCurrentThread
+#undef GetProcessInformation
+#undef FindResource
+#undef LoadResource
 #endif
 
 #include "ntstatus.h"
@@ -1095,6 +1113,859 @@ static void dir_add_to_existing_notify( struct dir *dir )
     }
     free( name );
     free( link );
+}
+
+#elif defined(__APPLE__)
+
+/* Two sources on macOS:
+ * - kqueue reports at once that names were added to or removed from a directory, but not which ones;
+ * - FSEvents reports the paths of all changes, also below subdirectories, but later, and its flags add up over
+ *   several changes of a file.
+ * The names in a watched directory are remembered and compared, which gives the changes for the first one and
+ * tells what is new in the second one. */
+
+#define KNOWN_HASH_SIZE  257
+#define MAX_NAMES        1000   /* read directories with more names only through FSEvents */
+#define MAX_KNOWN        10000  /* files to remember in one watched directory */
+
+struct known_file
+{
+    struct list     entry;       /* entry in the hash table of the inode */
+    struct list     scan_entry;  /* entry in the list of new files of a scan */
+    ino_t           dir_ino;     /* inode number in the directory entry, or 0 */
+    ino_t           ino;         /* inode number of the file, another one for a mount point */
+    mode_t          mode;
+    uid_t           uid;
+    off_t           size;
+    struct timespec birthtime;
+    struct timespec mtime;
+    struct timespec ctime;
+    unsigned int    stat_valid : 1;  /* are the fields other than the type known? */
+    unsigned int    seen : 1;        /* found by the current scan */
+    char            name[1];         /* path relative to the watched directory */
+};
+
+struct inode
+{
+    struct list      entry;      /* entry in inode list */
+    struct list      dirs;       /* directory handles watching this inode */
+    dev_t            dev;        /* device number */
+    ino_t            ino;        /* device's inode number */
+    struct fd       *fd;         /* file descriptor for kqueue events */
+    char            *path;       /* current path of the directory */
+    size_t           path_len;   /* length of the path without trailing slash */
+    FSEventStreamRef stream;     /* stream of FSEvents events */
+    int              use_names;  /* are names reported from kqueue events? */
+    int              all_known;  /* are all names in the directory itself known? */
+    int              has_ids;    /* do files keep their inode number on this volume? */
+    unsigned int     nb_known;   /* number of known files */
+    struct list      known[KNOWN_HASH_SIZE];
+    ino_t            removed[64];  /* last files reported as removed, events for them can come later */
+    unsigned int     removed_pos;
+    struct timespec  start;      /* time when the watch was started */
+};
+
+struct fs_event
+{
+    struct list    entry;
+    struct inode  *inode;
+    unsigned int   flags;
+    ino_t          ino;
+    char           path[1];
+};
+
+static struct list inode_list = LIST_INIT( inode_list );
+
+/* events are passed from the dispatch queue to the main loop */
+static pthread_mutex_t fs_event_mutex = PTHREAD_MUTEX_INITIALIZER;
+static struct list fs_event_list = LIST_INIT( fs_event_list );
+static int fs_event_pipe[2] = { -1, -1 };
+static dispatch_queue_t fs_event_queue;
+
+/* The server forks without exec. CoreFoundation doesn't support that once it's initialized, so it is only
+ * loaded when the first directory is watched. */
+#define FSEVENTS_FUNCS \
+    DO_FUNC(CFArrayCreate) \
+    DO_FUNC(CFArrayGetValueAtIndex) \
+    DO_FUNC(CFDictionaryGetValue) \
+    DO_FUNC(CFNumberGetValue) \
+    DO_FUNC(CFRelease) \
+    DO_FUNC(CFStringCreateWithFileSystemRepresentation) \
+    DO_FUNC(CFStringGetFileSystemRepresentation) \
+    DO_FUNC(FSEventStreamCreate) \
+    DO_FUNC(FSEventStreamInvalidate) \
+    DO_FUNC(FSEventStreamRelease) \
+    DO_FUNC(FSEventStreamSetDispatchQueue) \
+    DO_FUNC(FSEventStreamStart) \
+    DO_FUNC(FSEventStreamStop)
+
+#define DO_FUNC(f) static typeof(f) *p##f;
+FSEVENTS_FUNCS
+#undef DO_FUNC
+static const CFArrayCallBacks *pkCFTypeArrayCallBacks;
+static CFStringRef fs_event_path_key, fs_event_id_key;
+
+static int load_fsevents(void)
+{
+    static int loaded;
+    void *handle;
+
+    if (loaded) return loaded > 0;
+    loaded = -1;
+    if (!(handle = dlopen( "/System/Library/Frameworks/CoreServices.framework/CoreServices", RTLD_LAZY )))
+        return 0;
+#define DO_FUNC(f) if (!(p##f = dlsym( handle, #f ))) return 0;
+    FSEVENTS_FUNCS
+#undef DO_FUNC
+    if (!(pkCFTypeArrayCallBacks = dlsym( handle, "kCFTypeArrayCallBacks" ))) return 0;
+    /* kFSEventStreamEventExtendedDataPathKey and kFSEventStreamEventExtendedFileIDKey */
+    if (!(fs_event_path_key = pCFStringCreateWithFileSystemRepresentation( NULL, "path" ))) return 0;
+    if (!(fs_event_id_key = pCFStringCreateWithFileSystemRepresentation( NULL, "fileID" ))) return 0;
+    loaded = 1;
+    return 1;
+}
+
+static struct list *get_known_list( struct inode *inode, const char *name )
+{
+    unsigned int hash = 5381;
+
+    while (*name) hash = hash * 33 + (unsigned char)*name++;
+    return &inode->known[hash % KNOWN_HASH_SIZE];
+}
+
+static struct known_file *find_known_file( struct inode *inode, const char *name )
+{
+    struct known_file *file;
+
+    LIST_FOR_EACH_ENTRY( file, get_known_list( inode, name ), struct known_file, entry )
+        if (!strcmp( file->name, name )) return file;
+    return NULL;
+}
+
+static void remove_known_file( struct inode *inode, struct known_file *file )
+{
+    list_remove( &file->entry );
+    free( file );
+    inode->nb_known--;
+}
+
+/* forget the known files, except for a complete list of names */
+static void trim_known_files( struct inode *inode, int keep_names )
+{
+    struct known_file *file, *next;
+    unsigned int i;
+
+    for (i = 0; i < KNOWN_HASH_SIZE; i++)
+        LIST_FOR_EACH_ENTRY_SAFE( file, next, &inode->known[i], struct known_file, entry )
+            if (!keep_names || strchr( file->name, '/' )) remove_known_file( inode, file );
+}
+
+static struct known_file *add_known_file( struct inode *inode, const char *name, ino_t dir_ino, mode_t mode )
+{
+    size_t len = strlen( name );
+    struct known_file *file;
+
+    if (inode->nb_known >= MAX_KNOWN) trim_known_files( inode, inode->all_known );
+
+    if (!(file = malloc( offsetof( struct known_file, name[len + 1] )))) return NULL;
+    file->dir_ino = dir_ino;
+    file->ino = 0;
+    file->mode = mode;
+    file->stat_valid = 0;
+    file->seen = 1;
+    list_init( &file->scan_entry );
+    memcpy( file->name, name, len + 1 );
+    list_add_head( get_known_list( inode, name ), &file->entry );
+    inode->nb_known++;
+    return file;
+}
+
+/* store the new state of a file, and return the filters that match the difference */
+static unsigned int update_known_file( struct known_file *file, const struct stat *st )
+{
+    unsigned int filter = 0;
+
+    if (file->stat_valid)
+    {
+        if (file->size != st->st_size) filter |= FILE_NOTIFY_CHANGE_SIZE;
+        if (memcmp( &file->mtime, &st->st_mtimespec, sizeof(file->mtime) )) filter |= FILE_NOTIFY_CHANGE_LAST_WRITE;
+        if (file->mode != st->st_mode || file->uid != st->st_uid)
+            filter |= FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SECURITY;
+        /* DOS attributes are stored in an extended attribute */
+        if (!filter && memcmp( &file->ctime, &st->st_ctimespec, sizeof(file->ctime) ))
+            filter |= FILE_NOTIFY_CHANGE_ATTRIBUTES;
+    }
+    file->stat_valid = 1;
+    file->ino   = st->st_ino;
+    file->mode  = st->st_mode;
+    file->uid   = st->st_uid;
+    file->size  = st->st_size;
+    file->birthtime = st->st_birthtimespec;
+    file->mtime = st->st_mtimespec;
+    file->ctime = st->st_ctimespec;
+    return filter;
+}
+
+/* check if there is another file with the same name now */
+static int is_replaced( struct inode *inode, const struct known_file *file, const struct stat *st )
+{
+    if (file->stat_valid)
+    {
+        if (inode->has_ids) return file->ino != st->st_ino;
+        return (file->mode & S_IFMT) != (st->st_mode & S_IFMT) ||
+               memcmp( &file->birthtime, &st->st_birthtimespec, sizeof(file->birthtime) );
+    }
+    return inode->has_ids && file->dir_ino && file->dir_ino != st->st_ino && !S_ISDIR( st->st_mode );
+}
+
+static void add_removed( struct inode *inode, ino_t ino )
+{
+    if (!inode->has_ids) return;
+    inode->removed[inode->removed_pos++ % ARRAY_SIZE(inode->removed)] = ino;
+}
+
+static int was_removed( struct inode *inode, ino_t ino )
+{
+    unsigned int i;
+
+    if (!ino) return 0;
+    for (i = 0; i < ARRAY_SIZE(inode->removed); i++) if (inode->removed[i] == ino) return 1;
+    return 0;
+}
+
+static unsigned int get_name_filter( mode_t mode )
+{
+    return S_ISDIR( mode ) ? FILE_NOTIFY_CHANGE_DIR_NAME : FILE_NOTIFY_CHANGE_FILE_NAME;
+}
+
+static void notify_change( struct inode *inode, unsigned int action, unsigned int filter, unsigned int cookie,
+                           const char *name )
+{
+    struct change_record *record;
+    size_t len = strlen( name );
+    struct dir *dir;
+
+    LIST_FOR_EACH_ENTRY( dir, &inode->dirs, struct dir, in_entry )
+    {
+        if (!(dir->filter & filter)) continue;
+        if (!dir->subtree && strchr( name, '/' )) continue;
+
+        if (dir->want_data)
+        {
+            if (!(record = malloc( offsetof( struct change_record, event.name[len] )))) continue;
+            record->cookie = cookie;
+            record->event.action = action;
+            record->event.len = len;
+            memcpy( record->event.name, name, len );
+            list_add_tail( &dir->change_records, &record->entry );
+        }
+        fd_async_wake_up( dir->fd, ASYNC_TYPE_WAIT, STATUS_ALERTED );
+    }
+}
+
+static void notify_rename( struct inode *inode, unsigned int filter, const char *old_name, const char *new_name )
+{
+    static unsigned int cookie;
+
+    if (!++cookie) ++cookie;
+    notify_change( inode, FILE_ACTION_RENAMED_OLD_NAME, filter, cookie, old_name );
+    notify_change( inode, FILE_ACTION_RENAMED_NEW_NAME, filter, cookie, new_name );
+}
+
+static void notify_added( struct inode *inode, mode_t mode, const char *name )
+{
+    notify_change( inode, FILE_ACTION_ADDED, get_name_filter( mode ) | FILE_NOTIFY_CHANGE_CREATION, 0, name );
+}
+
+/* events were lost: a request that returns no data makes the client read the whole directory again */
+static void notify_overflow( struct inode *inode )
+{
+    struct change_record *record;
+    struct dir *dir;
+
+    LIST_FOR_EACH_ENTRY( dir, &inode->dirs, struct dir, in_entry )
+    {
+        while ((record = get_first_change_record( dir ))) free( record );
+        fd_async_wake_up( dir->fd, ASYNC_TYPE_WAIT, STATUS_ALERTED );
+    }
+}
+
+/* use kqueue events for the names in the directory? With subdirectories only FSEvents gives the right order */
+static void update_use_names( struct inode *inode )
+{
+    struct dir *dir;
+
+    inode->use_names = inode->all_known && inode->fd;
+    LIST_FOR_EACH_ENTRY( dir, &inode->dirs, struct dir, in_entry ) if (dir->subtree) inode->use_names = 0;
+    if (inode->fd) set_fd_events( inode->fd, inode->use_names ? POLLWRITE : 0 );
+}
+
+/* read the names in the directory, and report the changes unless it's the first time */
+static void scan_directory( struct inode *inode, int report )
+{
+    struct list new_files = LIST_INIT( new_files );
+    struct known_file *file, *next, *new_file;
+    unsigned int i, count = 0;
+    struct dirent *de;
+    struct stat st;
+    DIR *dir;
+
+    if (!(dir = opendir( inode->path ))) return;
+
+    for (i = 0; i < KNOWN_HASH_SIZE; i++)
+        LIST_FOR_EACH_ENTRY( file, &inode->known[i], struct known_file, entry ) file->seen = 0;
+
+    inode->all_known = 1;
+    while ((de = readdir( dir )))
+    {
+        if (!strcmp( de->d_name, "." ) || !strcmp( de->d_name, ".." )) continue;
+        if (++count > MAX_NAMES)
+        {
+            inode->all_known = 0;
+            break;
+        }
+        if ((file = find_known_file( inode, de->d_name )))
+        {
+            if (!inode->has_ids || !file->dir_ino || file->dir_ino == de->d_ino)
+            {
+                file->dir_ino = de->d_ino;
+                file->seen = 1;
+                continue;
+            }
+            /* replaced by another file */
+            if (report) notify_change( inode, FILE_ACTION_REMOVED, get_name_filter( file->mode ), 0, file->name );
+            add_removed( inode, file->dir_ino );
+            remove_known_file( inode, file );
+        }
+        if (!(file = add_known_file( inode, de->d_name, de->d_ino, DTTOIF( de->d_type )))) continue;
+        if (!report) continue;
+        if (!fstatat( dirfd( dir ), de->d_name, &st, AT_SYMLINK_NOFOLLOW )) update_known_file( file, &st );
+        list_add_tail( &new_files, &file->scan_entry );
+    }
+    closedir( dir );
+
+    if (report && inode->all_known)
+    {
+        for (i = 0; i < KNOWN_HASH_SIZE; i++)
+        {
+            LIST_FOR_EACH_ENTRY_SAFE( file, next, &inode->known[i], struct known_file, entry )
+            {
+                if (file->seen || strchr( file->name, '/' )) continue;
+                LIST_FOR_EACH_ENTRY( new_file, &new_files, struct known_file, scan_entry )
+                    if (inode->has_ids && new_file->dir_ino == file->dir_ino) break;
+                if (&new_file->scan_entry != &new_files)
+                {
+                    notify_rename( inode, get_name_filter( file->mode ), file->name, new_file->name );
+                    list_remove( &new_file->scan_entry );
+                    list_init( &new_file->scan_entry );
+                }
+                else
+                {
+                    notify_change( inode, FILE_ACTION_REMOVED, get_name_filter( file->mode ), 0, file->name );
+                    add_removed( inode, file->dir_ino );
+                }
+                remove_known_file( inode, file );
+            }
+        }
+    }
+
+    LIST_FOR_EACH_ENTRY_SAFE( file, next, &new_files, struct known_file, scan_entry )
+    {
+        notify_added( inode, file->mode, file->name );
+        list_remove( &file->scan_entry );
+        list_init( &file->scan_entry );
+    }
+}
+
+/* called on the dispatch queue */
+static void fsevents_callback( ConstFSEventStreamRef stream, void *context, size_t count, void *paths,
+                               const FSEventStreamEventFlags *flags, const FSEventStreamEventId *ids )
+{
+    char path[PATH_MAX];
+    size_t i;
+
+    pthread_mutex_lock( &fs_event_mutex );
+    for (i = 0; i < count; i++)
+    {
+        CFDictionaryRef dict = pCFArrayGetValueAtIndex( paths, i );
+        CFStringRef str = pCFDictionaryGetValue( dict, fs_event_path_key );
+        CFNumberRef num = pCFDictionaryGetValue( dict, fs_event_id_key );
+        struct fs_event *event;
+        long long ino = 0;
+
+        if (!str || !pCFStringGetFileSystemRepresentation( str, path, sizeof(path) )) continue;
+        if (num) pCFNumberGetValue( num, kCFNumberLongLongType, &ino );
+        if (!(event = malloc( offsetof( struct fs_event, path[strlen( path ) + 1] )))) continue;
+        event->inode = context;
+        event->flags = flags[i];
+        event->ino   = ino;
+        strcpy( event->path, path );
+        list_add_tail( &fs_event_list, &event->entry );
+    }
+    pthread_mutex_unlock( &fs_event_mutex );
+
+    /* if the pipe is full the main loop is going to be woken up anyway */
+    write( fs_event_pipe[1], "", 1 );
+}
+
+static void flush_callback( void *arg )
+{
+}
+
+static void stop_stream( struct inode *inode )
+{
+    struct fs_event *event, *next;
+
+    if (!inode->stream) return;
+    pFSEventStreamStop( inode->stream );
+    pFSEventStreamInvalidate( inode->stream );
+    pFSEventStreamRelease( inode->stream );
+    inode->stream = NULL;
+
+    /* wait for a callback that is still running */
+    dispatch_sync_f( fs_event_queue, NULL, flush_callback );
+
+    pthread_mutex_lock( &fs_event_mutex );
+    LIST_FOR_EACH_ENTRY_SAFE( event, next, &fs_event_list, struct fs_event, entry )
+    {
+        if (event->inode != inode) continue;
+        list_remove( &event->entry );
+        free( event );
+    }
+    pthread_mutex_unlock( &fs_event_mutex );
+}
+
+static int start_stream( struct inode *inode )
+{
+    FSEventStreamContext context = { 0, inode, NULL, NULL, NULL };
+    const FSEventStreamCreateFlags flags = kFSEventStreamCreateFlagUseCFTypes | kFSEventStreamCreateFlagNoDefer |
+                                           kFSEventStreamCreateFlagWatchRoot | kFSEventStreamCreateFlagFileEvents |
+                                           kFSEventStreamCreateFlagUseExtendedData;
+    CFArrayRef array;
+    CFStringRef str;
+
+    if (!(str = pCFStringCreateWithFileSystemRepresentation( NULL, inode->path ))) return 0;
+    if ((array = pCFArrayCreate( NULL, (const void **)&str, 1, pkCFTypeArrayCallBacks )))
+    {
+        inode->stream = pFSEventStreamCreate( NULL, fsevents_callback, &context, array,
+                                              kFSEventStreamEventIdSinceNow, 0, flags );
+        pCFRelease( array );
+    }
+    pCFRelease( str );
+    if (!inode->stream) return 0;
+
+    pFSEventStreamSetDispatchQueue( inode->stream, fs_event_queue );
+    if (pFSEventStreamStart( inode->stream )) return 1;
+    stop_stream( inode );
+    return 0;
+}
+
+/* get the current path of the directory. Returns 1 if it is another one than before */
+static int update_path( struct inode *inode )
+{
+    char buffer[PATH_MAX], *path;
+
+    if (fcntl( get_unix_fd( inode->fd ), F_GETPATH, buffer ) == -1) return 0;
+    if (inode->path && !strcmp( inode->path, buffer )) return 0;
+    if (!(path = strdup( buffer ))) return 0;
+    free( inode->path );
+    inode->path = path;
+    inode->path_len = strcmp( path, "/" ) ? strlen( path ) : 0;
+    return 1;
+}
+
+/* path relative to the watched directory, or NULL for the directory itself */
+static const char *get_relative_name( struct inode *inode, const char *path )
+{
+    if (strncmp( path, inode->path, inode->path_len ) || path[inode->path_len] != '/') return NULL;
+    path += inode->path_len + 1;
+    return *path ? path : NULL;
+}
+
+static int is_newer( const struct timespec *time1, const struct timespec *time2 )
+{
+    if (time1->tv_sec != time2->tv_sec) return time1->tv_sec > time2->tv_sec;
+    return time1->tv_nsec > time2->tv_nsec;
+}
+
+static int same_directory( const char *name1, const char *name2 )
+{
+    const char *p1 = strrchr( name1, '/' ), *p2 = strrchr( name2, '/' );
+    size_t len1 = p1 ? p1 - name1 : 0, len2 = p2 ? p2 - name2 : 0;
+
+    return len1 == len2 && !memcmp( name1, name2, len1 );
+}
+
+/* check if the file of an event exists. The old name after a change of case doesn't, although it can be opened */
+static int event_file_exists( const struct fs_event *event, struct stat *st )
+{
+    struct attrlist attrs = { .bitmapcount = ATTR_BIT_MAP_COUNT, .commonattr = ATTR_CMN_NAME };
+    struct
+    {
+        uint32_t        len;
+        attrreference_t ref;
+        char            name[NAME_MAX * 3 + 1];
+    } buffer;
+    const char *name, *real_name;
+
+    if (lstat( event->path, st )) return 0;
+    if (!(event->flags & kFSEventStreamEventFlagItemRenamed)) return 1;
+    if (!(name = strrchr( event->path, '/' ))) return 1;
+    if (getattrlist( event->path, &attrs, &buffer, sizeof(buffer), FSOPT_NOFOLLOW )) return 1;
+    real_name = (const char *)&buffer.ref + buffer.ref.attr_dataoffset;
+    return !strcmp( name + 1, real_name ) || strcasecmp( name + 1, real_name );
+}
+
+/* find the event for the other name of a renamed file */
+static struct fs_event *find_rename_event( const struct fs_event *event, struct list *events, int exists )
+{
+    struct fs_event *other;
+    struct stat st;
+
+    if (!event->inode->has_ids || !event->ino) return NULL;
+    if (!(event->flags & kFSEventStreamEventFlagItemRenamed)) return NULL;
+    LIST_FOR_EACH_ENTRY( other, events, struct fs_event, entry )
+    {
+        if (other == event || other->inode != event->inode || other->ino != event->ino) continue;
+        if (!(other->flags & kFSEventStreamEventFlagItemRenamed)) continue;
+        if (!same_directory( event->path, other->path )) continue;
+        if (event_file_exists( other, &st ) != exists) continue;
+        if (exists && st.st_ino != event->ino) continue;
+        return other;
+    }
+    return NULL;
+}
+
+static void handle_removed_file( struct inode *inode, struct fs_event *event, struct list *events, const char *name )
+{
+    const mode_t mode = (event->flags & kFSEventStreamEventFlagItemIsDir) ? S_IFDIR : S_IFREG;
+    struct known_file *file = find_known_file( inode, name ), *target;
+    struct fs_event *other;
+    const char *new_name;
+    struct stat st;
+
+    if (!file)
+    {
+        /* already reported through the names in the directory */
+        if (inode->use_names && !strchr( name, '/' )) return;
+        if (was_removed( inode, event->ino )) return;
+        if (event->flags & kFSEventStreamEventFlagItemCreated)  /* it only existed for a short time */
+            notify_added( inode, mode, name );
+        else if (inode->all_known && !strchr( name, '/' )) return;
+    }
+
+    if ((other = find_rename_event( event, events, 1 )) && (new_name = get_relative_name( inode, other->path )))
+    {
+        if ((target = find_known_file( inode, new_name )) && !lstat( other->path, &st ) &&
+            is_replaced( inode, target, &st ))
+        {
+            notify_change( inode, FILE_ACTION_REMOVED, get_name_filter( target->mode ), 0, new_name );
+            remove_known_file( inode, target );
+            target = NULL;
+        }
+        if (!target)
+        {
+            notify_rename( inode, get_name_filter( mode ), name, new_name );
+            if ((target = add_known_file( inode, new_name, 0, mode )) && !lstat( other->path, &st ))
+                update_known_file( target, &st );
+            if ((file = find_known_file( inode, name ))) remove_known_file( inode, file );
+            return;
+        }
+    }
+
+    notify_change( inode, FILE_ACTION_REMOVED, get_name_filter( mode ), 0, name );
+    add_removed( inode, event->ino );
+    if (file) remove_known_file( inode, file );
+}
+
+/* look for changes of all files in the directory */
+static void check_all_files( struct inode *inode )
+{
+    struct known_file *file;
+    unsigned int i, filter;
+    struct stat st;
+    int fd;
+
+    scan_directory( inode, 1 );
+    update_use_names( inode );
+
+    if ((fd = open( inode->path, O_RDONLY | O_DIRECTORY | O_CLOEXEC )) == -1) return;
+    for (i = 0; i < KNOWN_HASH_SIZE; i++)
+    {
+        LIST_FOR_EACH_ENTRY( file, &inode->known[i], struct known_file, entry )
+        {
+            if (strchr( file->name, '/' )) continue;
+            if (fstatat( fd, file->name, &st, AT_SYMLINK_NOFOLLOW ) == -1) continue;
+            if ((filter = update_known_file( file, &st )))
+                notify_change( inode, FILE_ACTION_MODIFIED, filter, 0, file->name );
+        }
+    }
+    close( fd );
+}
+
+static void handle_fs_event( struct inode *inode, struct fs_event *event, struct list *events )
+{
+    struct known_file *file;
+    unsigned int filter;
+    const char *name;
+    struct stat st;
+
+    if (event->flags & kFSEventStreamEventFlagMustScanSubDirs)  /* set for all kinds of lost events */
+    {
+        if (inode->use_names) check_all_files( inode );
+        else notify_overflow( inode );
+        return;
+    }
+    if (!(name = get_relative_name( inode, event->path ))) return;
+
+    if (!event_file_exists( event, &st ))
+    {
+        handle_removed_file( inode, event, events, name );
+        return;
+    }
+
+    if ((file = find_known_file( inode, name )) && is_replaced( inode, file, &st ))  /* replaced by another file */
+    {
+        notify_change( inode, FILE_ACTION_REMOVED, get_name_filter( file->mode ), 0, name );
+        remove_known_file( inode, file );
+        file = NULL;
+    }
+
+    if (!file)
+    {
+        if ((event->flags & (kFSEventStreamEventFlagItemCreated | kFSEventStreamEventFlagItemRenamed)) ||
+            (inode->all_known && !strchr( name, '/' )) ||
+            is_newer( &st.st_birthtimespec, &inode->start ))  /* sometimes the flag is missing */
+        {
+            /* reported together with the old name */
+            if (find_rename_event( event, events, 0 )) return;
+
+            notify_added( inode, st.st_mode, name );
+            if ((file = add_known_file( inode, name, 0, st.st_mode ))) update_known_file( file, &st );
+            if (S_ISREG( st.st_mode ) && st.st_size)
+                notify_change( inode, FILE_ACTION_MODIFIED,
+                               FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE, 0, name );
+            return;
+        }
+        if (!(file = add_known_file( inode, name, 0, st.st_mode ))) return;
+    }
+
+    if (!file->stat_valid)
+    {
+        update_known_file( file, &st );
+        filter = 0;
+        if (event->flags & kFSEventStreamEventFlagItemModified)
+            filter |= FILE_NOTIFY_CHANGE_SIZE | FILE_NOTIFY_CHANGE_LAST_WRITE;
+        if (event->flags & (kFSEventStreamEventFlagItemInodeMetaMod | kFSEventStreamEventFlagItemChangeOwner |
+                            kFSEventStreamEventFlagItemXattrMod | kFSEventStreamEventFlagItemFinderInfoMod))
+            filter |= FILE_NOTIFY_CHANGE_ATTRIBUTES | FILE_NOTIFY_CHANGE_SECURITY;
+    }
+    else filter = update_known_file( file, &st );
+
+    if (filter) notify_change( inode, FILE_ACTION_MODIFIED, filter, 0, name );
+}
+
+/* the directory or one of its parents has been moved */
+static void handle_moved_directory( struct inode *inode )
+{
+    if (!update_path( inode )) return;
+    stop_stream( inode );
+    start_stream( inode );
+}
+
+static struct inode *find_event_inode( struct inode *inode )
+{
+    struct inode *ptr;
+
+    LIST_FOR_EACH_ENTRY( ptr, &inode_list, struct inode, entry ) if (ptr == inode) return ptr;
+    return NULL;
+}
+
+static int fs_event_get_poll_events( struct fd *fd )
+{
+    return POLLIN;
+}
+
+static void fs_event_poll_event( struct fd *fd, int poll_event )
+{
+    struct list events = LIST_INIT( events );
+    struct fs_event *event, *next;
+    struct inode *inode;
+    char buffer[256];
+
+    while (read( get_unix_fd( fd ), buffer, sizeof(buffer) ) > 0) /* nothing */;
+
+    pthread_mutex_lock( &fs_event_mutex );
+    list_move_tail( &events, &fs_event_list );
+    pthread_mutex_unlock( &fs_event_mutex );
+
+    LIST_FOR_EACH_ENTRY( event, &events, struct fs_event, entry )
+    {
+        if (!(inode = find_event_inode( event->inode ))) continue;
+        if (event->flags & kFSEventStreamEventFlagRootChanged) handle_moved_directory( inode );
+        else handle_fs_event( inode, event, &events );
+    }
+
+    LIST_FOR_EACH_ENTRY_SAFE( event, next, &events, struct fs_event, entry )
+    {
+        list_remove( &event->entry );
+        free( event );
+    }
+}
+
+static const struct fd_ops fs_event_fd_ops =
+{
+    .get_poll_events = fs_event_get_poll_events,
+    .poll_event      = fs_event_poll_event,
+};
+
+static int names_get_poll_events( struct fd *fd )
+{
+    return POLLWRITE;
+}
+
+static void names_poll_event( struct fd *fd, int event )
+{
+    struct inode *inode;
+
+    LIST_FOR_EACH_ENTRY( inode, &inode_list, struct inode, entry )
+    {
+        if (inode->fd != fd) continue;
+        if (!inode->use_names) return;
+        if (update_path( inode ))
+        {
+            stop_stream( inode );
+            start_stream( inode );
+        }
+        scan_directory( inode, 1 );
+        update_use_names( inode );
+        return;
+    }
+}
+
+static const struct fd_ops names_fd_ops =
+{
+    .get_poll_events = names_get_poll_events,
+    .poll_event      = names_poll_event,
+};
+
+static int init_inotify( void )
+{
+    int fd;
+
+    if (inotify_fd) return 1;
+    if (!load_fsevents()) return 0;
+
+    if (!fs_event_queue && !(fs_event_queue = dispatch_queue_create( "org.winehq.wineserver.fsevents", NULL )))
+        return 0;
+
+    if (fs_event_pipe[0] == -1)
+    {
+        if (pipe( fs_event_pipe ) == -1) return 0;
+        fcntl( fs_event_pipe[0], F_SETFL, O_NONBLOCK );
+        fcntl( fs_event_pipe[1], F_SETFL, O_NONBLOCK );
+    }
+
+    /* an fd that is polled keeps the server running, so it is only there while something is watched */
+    if ((fd = dup( fs_event_pipe[0] )) == -1) return 0;
+    if (!(inotify_fd = create_anonymous_fd( &fs_event_fd_ops, fd, NULL, 0 ))) return 0;
+    set_fd_events( inotify_fd, POLLIN );
+    return 1;
+}
+
+static void free_inode( struct inode *inode )
+{
+    if (!list_empty( &inode->dirs ))
+    {
+        update_use_names( inode );
+        return;
+    }
+
+    stop_stream( inode );
+    trim_known_files( inode, 0 );
+    list_remove( &inode->entry );
+    if (inode->fd) release_object( inode->fd );
+    free( inode->path );
+    free( inode );
+}
+
+static int has_persistent_ids( const char *path )
+{
+    struct attrlist attrs = { .bitmapcount = ATTR_BIT_MAP_COUNT, .volattr = ATTR_VOL_INFO | ATTR_VOL_CAPABILITIES };
+    struct
+    {
+        uint32_t                len;
+        vol_capabilities_attr_t caps;
+    } buffer;
+    struct statfs fs;
+
+    /* volume attributes are only available for the root of the volume */
+    if (statfs( path, &fs ) == -1) return 0;
+    if (getattrlist( fs.f_mntonname, &attrs, &buffer, sizeof(buffer), 0 ) == -1) return 0;
+    return (buffer.caps.valid[VOL_CAPABILITIES_FORMAT] & buffer.caps.capabilities[VOL_CAPABILITIES_FORMAT] &
+            VOL_CAP_FMT_PERSISTENTOBJECTIDS) != 0;
+}
+
+static struct inode *create_inode( dev_t dev, ino_t ino, const char *path )
+{
+    struct inode *inode;
+    unsigned int i;
+    int fd;
+
+    if (!(inode = calloc( 1, sizeof(*inode) ))) return NULL;
+    list_init( &inode->dirs );
+    for (i = 0; i < KNOWN_HASH_SIZE; i++) list_init( &inode->known[i] );
+    list_add_tail( &inode_list, &inode->entry );
+    inode->dev = dev;
+    inode->ino = ino;
+    clock_gettime( CLOCK_REALTIME, &inode->start );
+    inode->has_ids = has_persistent_ids( path );
+
+    /* O_EVTONLY doesn't prevent the volume from being unmounted */
+    if ((fd = open( path, O_EVTONLY | O_CLOEXEC )) == -1 ||
+        !(inode->fd = create_anonymous_fd( &names_fd_ops, fd, NULL, 0 )) ||
+        !update_path( inode ))
+    {
+        free_inode( inode );
+        return NULL;
+    }
+    return inode;
+}
+
+static int inotify_adjust_changes( struct dir *dir )
+{
+    int unix_fd = get_unix_fd( dir->fd );
+    struct inode *inode;
+    char path[PATH_MAX];
+    struct stat st;
+
+    if (!inotify_fd) return 0;
+    if (dir->inode) return 1;
+    if (fstat( unix_fd, &st ) == -1 || fcntl( unix_fd, F_GETPATH, path ) == -1) return 0;
+
+    LIST_FOR_EACH_ENTRY( inode, &inode_list, struct inode, entry )
+    {
+        if (inode->dev != st.st_dev || inode->ino != st.st_ino) continue;
+        list_add_tail( &inode->dirs, &dir->in_entry );
+        dir->inode = inode;
+        update_use_names( inode );
+        return 1;
+    }
+
+    if (!(inode = create_inode( st.st_dev, st.st_ino, path ))) return 0;
+    list_add_tail( &inode->dirs, &dir->in_entry );
+    dir->inode = inode;
+
+    /* start the events first, so that nothing is missed in between */
+    set_fd_events( inode->fd, POLLWRITE );
+    start_stream( inode );
+    scan_directory( inode, 0 );
+    update_use_names( inode );
+    return 1;
+}
+
+static void dir_add_to_existing_notify( struct dir *dir )
+{
 }
 
 #else

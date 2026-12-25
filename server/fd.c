@@ -584,9 +584,16 @@ static inline void init_epoll(void)
     kqueue_fd = kqueue();
 }
 
+/* POLLWRITE (macOS) is used for directories, it means that names have been added or removed.
+ * An fd that waits for it can't wait for anything else, and the event goes away when the fd is closed. */
+#ifndef POLLWRITE
+#define POLLWRITE 0
+#endif
+
 static inline void set_fd_epoll_events( struct fd *fd, int user, int events )
 {
     struct kevent ev[2];
+    int count = 2;
 
     if (kqueue_fd == -1) return;
 
@@ -611,7 +618,14 @@ static inline void set_fd_epoll_events( struct fd *fd, int user, int events )
         ev[1].flags |= (events & POLLOUT) ? EV_ENABLE : EV_DISABLE;
     }
 
-    if (kevent( kqueue_fd, ev, 2, NULL, 0, NULL ) == -1)
+    if ((events | pollfd[user].events) & POLLWRITE && events != -1)
+    {
+        EV_SET( &ev[0], fd->unix_fd, EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_WRITE, 0, (void *)(long)user );
+        ev[0].flags |= (events & POLLWRITE) ? EV_ENABLE : EV_DISABLE;
+        count = 1;
+    }
+
+    if (kevent( kqueue_fd, ev, count, NULL, 0, NULL ) == -1)
     {
         if (errno == ENOMEM)  /* not enough memory, give up on kqueue */
         {
@@ -666,6 +680,7 @@ static inline void main_loop_epoll(void)
             long user = (long)events[i].udata;
             if (events[i].filter == EVFILT_READ) pollfd[user].revents |= POLLIN;
             else if (events[i].filter == EVFILT_WRITE) pollfd[user].revents |= POLLOUT;
+            else if (events[i].filter == EVFILT_VNODE) pollfd[user].revents |= POLLWRITE;
             if (events[i].flags & EV_EOF) pollfd[user].revents |= POLLHUP;
             if (events[i].flags & EV_ERROR) pollfd[user].revents |= POLLERR;
         }
