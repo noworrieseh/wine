@@ -5987,6 +5987,71 @@ static void test_class_device_order(void)
     ok(ret, "Failed to destroy device list, error %#lx.\n", GetLastError());
 }
 
+static void test_device_icon_and_name(void)
+{
+    static const WCHAR descW[] = L"Bogus description", friendlyW[] = L"Bogus name";
+    BOOL (WINAPI *pSetupDiLoadDeviceIcon)(HDEVINFO, SP_DEVINFO_DATA *, UINT, UINT, DWORD, HICON *);
+    SP_DEVINFO_DATA device = {sizeof(device)};
+    ULONG status, problem;
+    DEVPROPTYPE type;
+    WCHAR name[64];
+    HICON icon;
+    HDEVINFO set;
+    DWORD size;
+    BOOL ret;
+
+    pSetupDiLoadDeviceIcon = (void *)GetProcAddress(GetModuleHandleA("setupapi.dll"), "SetupDiLoadDeviceIcon");
+
+    set = SetupDiCreateDeviceInfoList(&guid, NULL);
+    ok(set != INVALID_HANDLE_VALUE, "Got unexpected error %#lx.\n", GetLastError());
+    ret = SetupDiCreateDeviceInfoW(set, L"Root\\LEGACY_BOGUS\\0000", &guid, descW, NULL, 0, &device);
+    ok(ret, "Got unexpected error %#lx.\n", GetLastError());
+
+    size = 0;
+    ret = SetupDiGetDevicePropertyW(set, &device, &DEVPKEY_NAME, &type, (BYTE *)name, sizeof(name), &size, 0);
+    ok(ret, "Got unexpected error %#lx.\n", GetLastError());
+    ok(type == DEVPROP_TYPE_STRING, "Got type %#lx.\n", type);
+    ok(size == sizeof(descW), "Got size %lu.\n", size);
+    ok(!wcscmp(name, descW), "Got name %s.\n", debugstr_w(name));
+
+    SetLastError(0xdeadbeef);
+    ret = SetupDiGetDevicePropertyW(set, &device, &DEVPKEY_NAME, &type, NULL, 0, &size, 0);
+    ok(!ret, "Expected failure.\n");
+    ok(GetLastError() == ERROR_INSUFFICIENT_BUFFER, "Got error %#lx.\n", GetLastError());
+    ok(size == sizeof(descW), "Got size %lu.\n", size);
+
+    ret = SetupDiSetDeviceRegistryPropertyW(set, &device, SPDRP_FRIENDLYNAME, (const BYTE *)friendlyW, sizeof(friendlyW));
+    ok(ret, "Got unexpected error %#lx.\n", GetLastError());
+    ret = SetupDiGetDevicePropertyW(set, &device, &DEVPKEY_NAME, &type, (BYTE *)name, sizeof(name), NULL, 0);
+    ok(ret, "Got unexpected error %#lx.\n", GetLastError());
+    ok(!wcscmp(name, friendlyW), "Got name %s.\n", debugstr_w(name));
+
+    /* the device doesn't run */
+    status = problem = 0xdeadbeef;
+    ret = CM_Get_DevNode_Status(&status, &problem, device.DevInst, 0);
+    ok(ret == CR_NO_SUCH_DEVNODE, "Got %#x.\n", ret);
+    ok(status == 0xdeadbeef, "Got status %#lx.\n", status);
+    ok(problem == 0xdeadbeef, "Got problem %#lx.\n", problem);
+
+    if (pSetupDiLoadDeviceIcon)
+    {
+        SetLastError(0xdeadbeef);
+        ret = pSetupDiLoadDeviceIcon(set, &device, 16, 16, 0, NULL);
+        ok(!ret, "Expected failure.\n");
+        ok(GetLastError() == ERROR_INVALID_PARAMETER, "Got error %#lx.\n", GetLastError());
+
+        /* the class doesn't exist, so that this is the icon of an unknown device */
+        icon = NULL;
+        ret = pSetupDiLoadDeviceIcon(set, &device, 16, 16, 0, &icon);
+        todo_wine_if(!ret) ok(ret, "Got unexpected error %#lx.\n", GetLastError());
+        todo_wine_if(!ret) ok(!!icon, "Expected an icon.\n");
+        if (ret) DestroyIcon(icon);
+    }
+    else win_skip("SetupDiLoadDeviceIcon is not available.\n");
+
+    SetupDiDestroyDeviceInfoList(set);
+}
+
 START_TEST(devinst)
 {
     static BOOL (WINAPI *pIsWow64Process)(HANDLE, BOOL *);
@@ -6016,6 +6081,7 @@ START_TEST(devinst)
     test_install_class();
     test_device_info();
     test_device_property();
+    test_device_icon_and_name();
     test_get_device_instance_id();
     test_open_device_info();
     test_register_device_info();

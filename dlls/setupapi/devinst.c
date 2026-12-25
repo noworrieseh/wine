@@ -45,6 +45,7 @@
 #include "cguid.h"
 
 #include "setupapi_private.h"
+#include "devguid.h"
 
 #include "initguid.h"
 #include "devpkey.h"
@@ -622,7 +623,7 @@ static const struct PropertyMapEntry PropertyMap[] = {
     PROPERTY_MAP_ENTRY(REG_SZ, "Driver", DEVPROP_TYPE_STRING),
     PROPERTY_MAP_ENTRY(REG_DWORD, "ConfigFlags", DEVPROP_TYPE_UINT32),
     PROPERTY_MAP_ENTRY(REG_SZ, "Mfg", DEVPROP_TYPE_STRING),
-    PROPERTY_MAP_ENTRY(REG_SZ, "FriendlyName", 0),
+    PROPERTY_MAP_ENTRY(REG_SZ, "FriendlyName", DEVPROP_TYPE_STRING),
     PROPERTY_MAP_ENTRY(REG_SZ, "LocationInformation", DEVPROP_TYPE_STRING),
     { 0, NULL, NULL, DEVPROP_TYPE_STRING }, /* SPDRP_PHYSICAL_DEVICE_OBJECT_NAME */
     PROPERTY_MAP_ENTRY(REG_DWORD, "Capabilities", DEVPROP_TYPE_INT32),
@@ -4372,8 +4373,8 @@ static DWORD get_device_property( struct device *device, HDEVINFO devinfo, PSP_D
             if (req_size)
                 *req_size = size;
         }
-        else
-            ret = ERROR_NOT_FOUND;
+        else /* SetupDiSetDevicePropertyW stores all properties in the same place */
+            ret = get_device_reg_property( device->key, prop_key, prop_type, buf, buf_size, req_size, flags );
     }
     else if (IsEqualDevPropKey( *prop_key, DEVPKEY_Device_InstanceId ))
     {
@@ -4386,6 +4387,14 @@ static DWORD get_device_property( struct device *device, HDEVINFO devinfo, PSP_D
             ret = ERROR_INSUFFICIENT_BUFFER;
         if (req_size)
             *req_size = size;
+    }
+    else if (IsEqualDevPropKey( *prop_key, DEVPKEY_NAME ))
+    {
+        ret = get_device_property( device, devinfo, device_data, &DEVPKEY_Device_FriendlyName, prop_type, buf,
+                                   buf_size, req_size, flags );
+        if (ret == ERROR_NOT_FOUND)
+            ret = get_device_property( device, devinfo, device_data, &DEVPKEY_Device_DeviceDesc, prop_type, buf,
+                                       buf_size, req_size, flags );
     }
     else if (IsEqualDevPropKey( *prop_key, DEVPKEY_Device_ContainerId ))
         ret = get_device_property( device, devinfo, device_data, &DEVPKEY_Device_BaseContainerId, prop_type, buf,
@@ -4416,6 +4425,57 @@ BOOL WINAPI SetupDiGetDevicePropertyW(HDEVINFO devinfo, PSP_DEVINFO_DATA device_
 
     SetLastError(ls);
     return !ls;
+}
+
+static BOOL load_class_icon(const GUID *class, UINT width, UINT height, HICON *icon)
+{
+    WCHAR path[MAX_PATH], *p;
+    DWORD size = sizeof(path);
+    int index = 0;
+    LSTATUS ret;
+    HKEY key;
+
+    if ((key = SetupDiOpenClassRegKey(class, KEY_READ)) == INVALID_HANDLE_VALUE) return FALSE;
+    ret = RegGetValueW(key, NULL, L"IconPath", RRF_RT_REG_SZ, NULL, path, &size);
+    RegCloseKey(key);
+    if (ret) return FALSE;
+
+    if ((p = wcsrchr(path, ',')))
+    {
+        *p++ = 0;
+        index = wcstol(p, NULL, 10);
+    }
+    TRACE("class %s icon %s,%d\n", debugstr_guid(class), debugstr_w(path), index);
+
+    *icon = NULL;
+    return PrivateExtractIconsW(path, index, width, height, icon, NULL, 1, 0) == 1 && *icon;
+}
+
+/***********************************************************************
+ *              SetupDiLoadDeviceIcon (SETUPAPI.@)
+ */
+BOOL WINAPI SetupDiLoadDeviceIcon(HDEVINFO devinfo, SP_DEVINFO_DATA *device_data, UINT width, UINT height,
+        DWORD flags, HICON *icon)
+{
+    struct device *device;
+
+    TRACE("devinfo %p, device_data %p, size %ux%u, flags %#lx, icon %p.\n", devinfo, device_data, width, height, flags, icon);
+
+    if (!icon)
+    {
+        SetLastError(ERROR_INVALID_PARAMETER);
+        return FALSE;
+    }
+
+    if (((device = get_device(devinfo, device_data)) && load_class_icon(&device->class, width, height, icon))
+            || load_class_icon(&GUID_DEVCLASS_UNKNOWN, width, height, icon))
+    {
+        SetLastError(ERROR_SUCCESS);
+        return TRUE;
+    }
+
+    SetLastError(ERROR_NOT_FOUND);
+    return FALSE;
 }
 
 /***********************************************************************
@@ -4678,6 +4738,16 @@ static void enum_compat_drivers_from_file(struct device *device, const WCHAR *pa
     device->driver_count = driver_count;
 }
 
+static struct driver *get_best_driver(const struct device *device)
+{
+    struct driver *best = device->drivers;
+    DWORD i;
+
+    for (i = 1; i < device->driver_count; ++i)
+        if (device->drivers[i].rank < best->rank) best = device->drivers + i;
+    return best;
+}
+
 /***********************************************************************
  *              SetupDiBuildDriverInfoList (SETUPAPI.@)
  */
@@ -4733,7 +4803,7 @@ BOOL WINAPI SetupDiBuildDriverInfoList(HDEVINFO devinfo, SP_DEVINFO_DATA *device
         WCHAR classname[MAX_CLASS_NAME_LEN], guidstr[39];
         GUID class;
 
-        if (SetupDiGetINFClassW(device->drivers[0].inf_path, &class, classname, ARRAY_SIZE(classname), NULL))
+        if (SetupDiGetINFClassW(get_best_driver(device)->inf_path, &class, classname, ARRAY_SIZE(classname), NULL))
         {
             device_data->ClassGuid = device->class = class;
             SETUPDI_GuidToString(&class, guidstr);
@@ -4828,7 +4898,6 @@ BOOL WINAPI SetupDiSelectBestCompatDrv(HDEVINFO devinfo, SP_DEVINFO_DATA *device
 {
     struct device *device;
     struct driver *best;
-    DWORD i;
 
     TRACE("devinfo %p, device_data %p.\n", devinfo, device_data);
 
@@ -4842,12 +4911,7 @@ BOOL WINAPI SetupDiSelectBestCompatDrv(HDEVINFO devinfo, SP_DEVINFO_DATA *device
         return FALSE;
     }
 
-    best = device->drivers;
-    for (i = 1; i < device->driver_count; ++i)
-    {
-        if (device->drivers[i].rank >= best->rank) continue;
-        best = device->drivers + i;
-    }
+    best = get_best_driver(device);
 
     TRACE("selected driver: rank %#lx manufacturer %s, desc %s.\n",
             best->rank, debugstr_w(best->manufacturer), debugstr_w(best->description));
@@ -5130,6 +5194,8 @@ BOOL WINAPI SetupDiInstallDevice(HDEVINFO devinfo, SP_DEVINFO_DATA *device_data)
 
     RegSetValueExW(device->key, L"DeviceDesc", 0, REG_SZ, (BYTE *)driver->description,
             wcslen(driver->description) * sizeof(WCHAR));
+    RegSetValueExW(device->key, L"Mfg", 0, REG_SZ, (BYTE *)driver->manufacturer,
+            wcslen(driver->manufacturer) * sizeof(WCHAR));
 
     SetupDiGetActualSectionToInstallW(hinf, driver->section, section_ext, ARRAY_SIZE(section_ext), NULL, &extptr);
 

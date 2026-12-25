@@ -208,6 +208,16 @@ BOOL WINAPI IsUserAdmin(VOID)
 }
 
 
+/***********************************************************************
+ *      pSetupIsBiDiLocalizedSystemEx  (SETUPAPI.@)
+ */
+BOOL WINAPI pSetupIsBiDiLocalizedSystemEx( HWND hwnd )
+{
+    FIXME( "%p: stub\n", hwnd );
+    return FALSE;
+}
+
+
 /**************************************************************************
  * MultiByteToUnicode [SETUPAPI.@]
  *
