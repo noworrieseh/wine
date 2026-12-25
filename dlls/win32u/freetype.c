@@ -942,6 +942,7 @@ struct unix_face
     FT_Face ft_face;
     BOOL scalable;
     UINT num_faces;
+    UINT num_instances;  /* named styles of a variable font */
     WCHAR *family_name;
     WCHAR *second_name;
     WCHAR *style_name;
@@ -969,6 +970,89 @@ static void *map_font_data( const char *name, UINT *size )
     return data;
 }
 
+/* append a name of the font to a string that was allocated, separated by a space */
+static WCHAR *append_opentype_name( WCHAR *str, const struct tt_name_v0 *header, USHORT name_id )
+{
+    struct face_name_data data = { .primary_langid = system_lcid };
+    WCHAR *name, *ret;
+    size_t len;
+
+    opentype_enum_names( header, name_id, search_face_name_callback, &data );
+    if (!data.face_name.bytes || !(name = decode_opentype_name( &data.face_name ))) return str;
+    if (!str) return name;
+
+    len = lstrlenW( str );
+    if ((ret = realloc( str, (len + 1 + lstrlenW( name ) + 1) * sizeof(WCHAR) )))
+    {
+        ret[len] = ' ';
+        lstrcpyW( ret + len + 1, name );
+        str = ret;
+    }
+    free( name );
+    return str;
+}
+
+/* Hidden fonts of macOS have a PostScript name that begins with a dot, even if their family name doesn't. */
+static BOOL is_hidden_font( const struct tt_name_v0 *header )
+{
+    struct face_name_data data = { .primary_langid = system_lcid };
+    WCHAR *name;
+    BOOL ret;
+
+    opentype_enum_names( header, 6 /* PostScript name */, search_face_name_callback, &data );
+    if (!data.face_name.bytes || !(name = decode_opentype_name( &data.face_name ))) return FALSE;
+    ret = name[0] == '.';
+    free( name );
+    return ret;
+}
+
+/* Replace the names and properties of a variable font with those of one of its named styles. */
+static void set_instance_properties( struct unix_face *face, const struct tt_name_v0 *header,
+                                     const struct opentype_instance *instance )
+{
+    struct family_names_data family_names = { .primary_langid = system_lcid };
+    WCHAR *full_name;
+    UINT i;
+
+    opentype_enum_names( header, 16 /* typographic family */, search_family_names_callback, &family_names );
+    if (family_names.family_name.bytes)
+    {
+        free( face->family_name );
+        free( face->second_name );
+        face->family_name = decode_opentype_name( &family_names.family_name );
+        face->second_name = decode_opentype_name( &family_names.second_name );
+    }
+    if (!face->family_name) return;
+    full_name = wcsdup( face->family_name );
+
+    free( face->style_name );
+    face->style_name = NULL;
+    for (i = 0; i < instance->name_count; i++)
+    {
+        full_name = append_opentype_name( full_name, header, instance->names[i].id );
+        face->style_name = append_opentype_name( face->style_name, header, instance->names[i].id );
+        if (!instance->names[i].in_family) continue;
+        face->family_name = append_opentype_name( face->family_name, header, instance->names[i].id );
+        if (face->second_name && face->second_name[0])
+            face->second_name = append_opentype_name( face->second_name, header, instance->names[i].id );
+    }
+    if (!face->style_name)
+    {
+        full_name = append_opentype_name( full_name, header, 2 /* subfamily */ );
+        face->style_name = append_opentype_name( NULL, header, 2 );
+        if (!face->style_name) face->style_name = calloc( 1, sizeof(WCHAR) );
+    }
+    free( face->full_name );
+    face->full_name = full_name;
+
+    face->weight = instance->weight;
+    face->ntm_flags &= ~(NTM_ITALIC | NTM_BOLD | NTM_REGULAR);
+    if (instance->italic) face->ntm_flags |= NTM_ITALIC;
+    if (instance->weight > FW_NORMAL) face->ntm_flags |= NTM_BOLD;
+    if (!(face->ntm_flags & (NTM_ITALIC | NTM_BOLD))) face->ntm_flags |= NTM_REGULAR;
+}
+
+/* face_index has the number of a named style of a variable font in its high word, as in FreeType, or 0 */
 static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr, UINT data_size,
                                            UINT face_index, UINT flags )
 {
@@ -987,12 +1071,13 @@ static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr
     if (map_file && (data_ptr = map_font_data( unix_name, &data_size )) == MAP_FAILED) return NULL;
     if (!(This = calloc( 1, sizeof(*This) ))) goto done;
 
-    if (opentype_get_ttc_sfnt_v1( data_ptr, data_size, face_index, &face_count, &ttc_sfnt_v1 ) &&
+    if (opentype_get_ttc_sfnt_v1( data_ptr, data_size, LOWORD(face_index), &face_count, &ttc_sfnt_v1 ) &&
         opentype_get_tt_name_v0( data_ptr, data_size, ttc_sfnt_v1, &tt_name_v0 ) &&
         opentype_get_properties( data_ptr, data_size, ttc_sfnt_v1, &This->font_version,
                                  &This->fs, &This->ntm_flags, &This->weight ))
     {
         struct family_names_data family_names;
+        struct opentype_instance instance;
         struct face_name_data style_name;
         struct face_name_data full_name;
         LANGID primary_langid = system_lcid;
@@ -1031,6 +1116,12 @@ static struct unix_face *unix_face_create( const char *unix_name, void *data_ptr
             lstrcatW( This->full_name, This->style_name );
             WARN( "full name not found, using %s instead\n", debugstr_w(This->full_name) );
         }
+
+        if (!is_hidden_font( tt_name_v0 ))
+            This->num_instances = opentype_get_instance_count( data_ptr, data_size, ttc_sfnt_v1 );
+        if (HIWORD(face_index) && HIWORD(face_index) <= This->num_instances &&
+            opentype_get_instance( data_ptr, data_size, ttc_sfnt_v1, HIWORD(face_index) - 1, &instance ))
+            set_instance_properties( This, tt_name_v0, &instance );
     }
     else if ((This->ft_face = new_ft_face( unix_name, data_ptr, data_size, face_index, flags & ADDFONT_ALLOW_BITMAP )))
     {
@@ -1088,12 +1179,13 @@ static void unix_face_destroy( struct unix_face *This )
 }
 
 static int add_unix_face( const char *unix_name, const WCHAR *file, void *data_ptr, SIZE_T data_size,
-                          DWORD face_index, DWORD flags, DWORD *num_faces )
+                          DWORD face_index, DWORD flags, DWORD *num_faces, DWORD *num_instances )
 {
     struct unix_face *unix_face;
     int ret;
 
     if (num_faces) *num_faces = 0;
+    if (num_instances) *num_instances = 0;
 
     if (!(unix_face = unix_face_create( unix_name, data_ptr, data_size, face_index, flags )))
         return 0;
@@ -1101,6 +1193,16 @@ static int add_unix_face( const char *unix_name, const WCHAR *file, void *data_p
     if (unix_face->family_name[0] == '.') /* Ignore fonts with names beginning with a dot */
     {
         TRACE("Ignoring %s since its family name begins with a dot\n", debugstr_a(unix_name));
+        unix_face_destroy( unix_face );
+        return 0;
+    }
+
+    if (num_faces) *num_faces = unix_face->num_faces;
+
+    /* the named styles of a variable font are listed in its place */
+    if (num_instances && !HIWORD(face_index) && unix_face->num_instances)
+    {
+        *num_instances = unix_face->num_instances;
         unix_face_destroy( unix_face );
         return 0;
     }
@@ -1122,7 +1224,6 @@ static int add_unix_face( const char *unix_name, const WCHAR *file, void *data_p
           unix_face->fs.fsUsb[0], unix_face->fs.fsUsb[1],
           unix_face->fs.fsUsb[2], unix_face->fs.fsUsb[3]);
 
-    if (num_faces) *num_faces = unix_face->num_faces;
     unix_face_destroy( unix_face );
     return ret;
 }
@@ -1130,7 +1231,7 @@ static int add_unix_face( const char *unix_name, const WCHAR *file, void *data_p
 static INT AddFontToList(const WCHAR *dos_name, const char *unix_name, void *font_data_ptr,
                          UINT font_data_size, UINT flags)
 {
-    DWORD face_index = 0, num_faces;
+    DWORD face_index = 0, instance, num_faces, num_instances;
     INT ret = 0;
     WCHAR *filename = NULL;
 
@@ -1143,7 +1244,12 @@ static INT AddFontToList(const WCHAR *dos_name, const char *unix_name, void *fon
         dos_name = filename;
 
     do
-        ret += add_unix_face( unix_name, dos_name, font_data_ptr, font_data_size, face_index, flags, &num_faces );
+    {
+        ret += add_unix_face( unix_name, dos_name, font_data_ptr, font_data_size, face_index, flags, &num_faces, &num_instances );
+        for (instance = 1; instance <= num_instances; instance++)
+            ret += add_unix_face( unix_name, dos_name, font_data_ptr, font_data_size,
+                                  MAKELONG(face_index, instance), flags, NULL, NULL );
+    }
     while (num_faces > ++face_index);
 
     if (unix_name) munmap( font_data_ptr, font_data_size );
@@ -1184,23 +1290,36 @@ static INT freetype_add_mem_font( void *ptr, SIZE_T size, UINT flags )
 static UINT freetype_get_file_faces( const WCHAR *file, struct font_file_face **faces )
 {
     struct font_file_face *ret = NULL, *face;
-    UINT index, num_faces = 1, count = 0;
+    UINT index, instance = 0, num_faces = 1, count = 0;
     char *unix_name = NULL;
 
     *faces = NULL;
     if (ntdll_get_unix_file_name( file, &unix_name, FILE_OPEN )) return 0;
 
-    for (index = 0; index < num_faces; index++)
+    for (index = 0; index < num_faces;)
     {
+        DWORD face_index = MAKELONG(index, instance);
         FT_WinFNT_HeaderRec header;
         struct unix_face *unix_face;
         FT_Face ft_face;
         TT_OS2 *os2;
 
-        if (!(unix_face = unix_face_create( unix_name, NULL, 0, index, ADDFONT_ALLOW_BITMAP ))) break;
+        if (!(unix_face = unix_face_create( unix_name, NULL, 0, face_index, ADDFONT_ALLOW_BITMAP ))) break;
         num_faces = unix_face->num_faces;
 
-        if ((ft_face = new_ft_face( unix_name, NULL, 0, index, TRUE )) &&
+        if (instance < unix_face->num_instances) instance++;
+        else
+        {
+            instance = 0;
+            index++;
+        }
+        if (!HIWORD(face_index) && instance)  /* only its named styles */
+        {
+            unix_face_destroy( unix_face );
+            continue;
+        }
+
+        if ((ft_face = new_ft_face( unix_name, NULL, 0, face_index, TRUE )) &&
             (face = realloc( ret, (count + 2) * sizeof(*ret) )))
         {
             ret = face;
@@ -1390,7 +1509,7 @@ static void fontconfig_add_font( FcPattern *pattern, UINT flags )
         face_index = 0;
 
     ntdll_get_dos_file_name( unix_name, &dos_name, FILE_OPEN );
-    add_unix_face( unix_name, dos_name, NULL, 0, face_index, flags, NULL );
+    add_unix_face( unix_name, dos_name, NULL, 0, face_index, flags, NULL, NULL );
     free( dos_name );
 }
 
@@ -2174,6 +2293,23 @@ static DWORD get_ttc_offset( FT_Face ft_face, UINT face_index )
 /*************************************************************
  * freetype_load_font
  */
+/* the number of a font in its file, where each named style of a variable font counts */
+static UINT get_file_index( const void *data, SIZE_T size, UINT face_index )
+{
+    const struct ttc_sfnt_v1 *ttc_sfnt_v1;
+    UINT i, count, ret = 0;
+    DWORD num_faces;
+
+    for (i = 0; i < LOWORD(face_index); i++)
+    {
+        count = 0;
+        if (opentype_get_ttc_sfnt_v1( data, size, i, &num_faces, &ttc_sfnt_v1 ))
+            count = opentype_get_instance_count( data, size, ttc_sfnt_v1 );
+        ret += max( 1, count );
+    }
+    return HIWORD(face_index) ? ret + HIWORD(face_index) - 1 : ret;
+}
+
 static BOOL freetype_load_font( struct gdi_font *font )
 {
     struct font_private_data *data;
@@ -2210,6 +2346,7 @@ static BOOL freetype_load_font( struct gdi_font *font )
     if (pFT_New_Memory_Face( library, data_ptr, data_size, font->face_index, &ft_face )) return FALSE;
 
     data->ft_face = ft_face;
+    font->file_index = get_file_index( data_ptr, data_size, font->face_index );
     font->scalable = FT_IS_SCALABLE( ft_face );
     if (!font->fs.fsCsb[0]) get_fontsig( ft_face, &font->fs );
     if (!font->ntmFlags) font->ntmFlags = get_ntm_flags( ft_face );
@@ -2234,7 +2371,7 @@ static BOOL freetype_load_font( struct gdi_font *font )
         }
         TRACE( "height %d => ppem %d\n", font->lf.lfHeight, font->ppem );
         height = font->ppem;
-        font->ttc_item_offset = get_ttc_offset( ft_face, font->face_index );
+        font->ttc_item_offset = get_ttc_offset( ft_face, LOWORD(font->face_index) );
         font->otm.otmEMSquare = ft_face->units_per_EM;
     }
     else
@@ -3479,7 +3616,9 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
 
     /* note: we store actual pointers in the names instead of offsets,
        they are fixed up when returned to the app */
-    if (!(font->otm.otmpFullName = (char *)get_face_name( ft_face, TT_NAME_ID_UNIQUE_ID, system_lcid )))
+    if (HIWORD(font->face_index)) font->otm.otmpFullName = (char *)wcsdup( (WCHAR *)font->otm.otmpFaceName );
+    else font->otm.otmpFullName = (char *)get_face_name( ft_face, TT_NAME_ID_UNIQUE_ID, system_lcid );
+    if (!font->otm.otmpFullName)
     {
         static const WCHAR fake_nameW[] = {'f','a','k','e',' ','n','a','m','e', 0};
         FIXME("failed to read full_nameW for font %s!\n", wine_dbgstr_w((WCHAR *)font->otm.otmpFamilyName));
@@ -3561,7 +3700,8 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
         TM.tmAveCharWidth = 1; 
     }
     TM.tmMaxCharWidth = SCALE_X(ft_face->bbox.xMax - ft_face->bbox.xMin);
-    TM.tmWeight = font->fake_bold ? FW_BOLD : pOS2->usWeightClass;
+    if (font->fake_bold) TM.tmWeight = FW_BOLD;
+    else TM.tmWeight = HIWORD(font->face_index) ? font->weight : pOS2->usWeightClass;
 
     TM.tmOverhang = 0;
     TM.tmDigitizedAspectX = 96; /* FIXME */
@@ -3602,7 +3742,9 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
             TM.tmBreakChar = pOS2->usFirstCharIndex;
         TM.tmDefaultChar = TM.tmBreakChar - 1;
     }
-    TM.tmItalic = font->fake_italic ? 255 : ((ft_face->style_flags & FT_STYLE_FLAG_ITALIC) ? 255 : 0);
+    if (font->fake_italic) TM.tmItalic = 255;
+    else if (HIWORD(font->face_index)) TM.tmItalic = (font->ntmFlags & NTM_ITALIC) ? 255 : 0;
+    else TM.tmItalic = (ft_face->style_flags & FT_STYLE_FLAG_ITALIC) ? 255 : 0;
     TM.tmUnderlined = font->lf.lfUnderline ? 255 : 0;
     TM.tmStruckOut = font->lf.lfStrikeOut ? 255 : 0;
 
@@ -3624,6 +3766,12 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
     font->otm.otmFiller = 0;
     memcpy(&font->otm.otmPanoseNumber, pOS2->panose, PANOSE_COUNT);
     font->otm.otmfsSelection = pOS2->fsSelection;
+    if (HIWORD(font->face_index))
+    {
+        font->otm.otmfsSelection &= ~0x21;
+        if (font->ntmFlags & NTM_ITALIC) font->otm.otmfsSelection |= 0x01;
+        if (font->ntmFlags & NTM_BOLD) font->otm.otmfsSelection |= 0x20;
+    }
     if (font->fake_italic)
         font->otm.otmfsSelection |= 1;
     if (font->fake_bold)

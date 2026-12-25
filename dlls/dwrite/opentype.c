@@ -47,6 +47,7 @@ WINE_DEFAULT_DEBUG_CHANNEL(dwrite);
 #define MS_META_TAG DWRITE_MAKE_OPENTYPE_TAG('m','e','t','a')
 #define MS_KERN_TAG DWRITE_MAKE_OPENTYPE_TAG('k','e','r','n')
 #define MS_FVAR_TAG DWRITE_MAKE_OPENTYPE_TAG('f','v','a','r')
+#define MS_STAT_TAG DWRITE_MAKE_OPENTYPE_TAG('S','T','A','T')
 
 /* 'sbix' formats */
 #define MS_PNG__TAG DWRITE_MAKE_OPENTYPE_TAG('p','n','g',' ')
@@ -6830,4 +6831,31 @@ done:
         IDWriteFontFileStream_ReleaseFileFragment(stream_desc->stream, fvar.context);
 
     return hr;
+}
+
+/* GDI counts each named style of a variable font in its index, DirectWrite only the fonts of a collection. */
+unsigned int opentype_get_index_from_gdi(IDWriteFontFileStream *stream, DWRITE_FONT_FACE_TYPE face_type,
+        unsigned int face_count, unsigned int index)
+{
+    struct file_stream_desc stream_desc = { stream, face_type };
+
+    for (stream_desc.face_index = 0; stream_desc.face_index + 1 < face_count; ++stream_desc.face_index)
+    {
+        const struct fvar_header *header;
+        struct dwrite_fonttable fvar, stat;
+        unsigned int count = 0;
+
+        opentype_get_font_table(&stream_desc, MS_FVAR_TAG, &fvar);
+        opentype_get_font_table(&stream_desc, MS_STAT_TAG, &stat);
+        if (stat.exists && (header = table_read_ensure(&fvar, 0, sizeof(*header))))
+            count = GET_BE_WORD(header->instance_count);
+        if (fvar.context) IDWriteFontFileStream_ReleaseFileFragment(stream, fvar.context);
+        if (stat.context) IDWriteFontFileStream_ReleaseFileFragment(stream, stat.context);
+
+        count = max(count, 1);
+        if (index < count) break;
+        index -= count;
+    }
+
+    return stream_desc.face_index;
 }

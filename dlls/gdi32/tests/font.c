@@ -8289,6 +8289,122 @@ done:
     DeleteDC( hdc );
 }
 
+static INT CALLBACK enum_variable_font_proc( const LOGFONTW *lf, const TEXTMETRICW *tm, DWORD type, LPARAM lparam )
+{
+    const ENUMLOGFONTEXW *elf = (const ENUMLOGFONTEXW *)lf;
+    ENUMLOGFONTEXW *ret = (ENUMLOGFONTEXW *)lparam;
+
+    if (wcscmp( elf->elfFullName, ret->elfFullName )) return 1;
+    *ret = *elf;
+    ret->elfLogFont.lfWeight = tm->tmWeight;
+    return 0;
+}
+
+/* each named style of a variable font is a font of its own, with the names from the STAT table */
+static void test_variable_font(void)
+{
+    static const struct
+    {
+        const WCHAR *family, *full_name, *style;
+        int weight, selection, width;
+    }
+    tests[] =
+    {
+        { L"WineTestVariable Light", L"WineTestVariable Light", L"Light", 300, 0x40, 220 },
+        { L"WineTestVariable", L"WineTestVariable Regular", L"Regular", 400, 0x40, 300 },
+        { L"WineTestVariable Medium", L"WineTestVariable Medium", L"Medium", 500, 0x60, 340 },
+        /* 680 in the font, 700 is the nearest one that has a name */
+        { L"WineTestVariable", L"WineTestVariable Bold", L"Bold", 700, 0x60, 412 },
+        { L"WineTestVariable Condensed", L"WineTestVariable Bold Condensed", L"Bold Condensed", 700, 0x60, 360 },
+        { L"WineTestVariable Light Condensed", L"WineTestVariable Light Condensed", L"Light Condensed", 300, 0x40, 160 },
+    };
+    BOOL (WINAPI *pGetFontRealizationInfo)(HDC, struct font_realization_info *);
+    struct font_realization_info info;
+    OUTLINETEXTMETRICW *otm;
+    ENUMLOGFONTEXW elf;
+    char ttf_name[MAX_PATH];
+    HFONT font, old_font;
+    char buffer[2048];
+    LOGFONTW lf;
+    BOOL ret;
+    HDC hdc;
+    ABC abc;
+    int i;
+
+    pGetFontRealizationInfo = (void *)GetProcAddress( GetModuleHandleA( "gdi32.dll" ), "GetFontRealizationInfo" );
+
+    if (!write_ttf_file( "wine_variable.ttf", ttf_name ))
+    {
+        skip( "Failed to create ttf file for testing\n" );
+        return;
+    }
+    ret = AddFontResourceExA( ttf_name, FR_PRIVATE, 0 );
+    if (ret == 1)
+    {
+        win_skip( "variable fonts are not supported\n" );
+        goto done;
+    }
+    ok( ret == ARRAY_SIZE(tests), "got %d\n", ret );
+
+    hdc = CreateCompatibleDC( 0 );
+    for (i = 0; i < ARRAY_SIZE(tests); i++)
+    {
+        winetest_push_context( "%s", wine_dbgstr_w( tests[i].full_name ));
+
+        memset( &lf, 0, sizeof(lf) );
+        lf.lfCharSet = DEFAULT_CHARSET;
+        lstrcpynW( lf.lfFaceName, tests[i].family, LF_FACESIZE );
+        memset( &elf, 0, sizeof(elf) );
+        wcscpy( elf.elfFullName, tests[i].full_name );
+        ret = EnumFontFamiliesExW( hdc, &lf, enum_variable_font_proc, (LPARAM)&elf, 0 );
+        ok( !ret, "font not found\n" );
+        ok( !wcscmp( elf.elfStyle, tests[i].style ), "got style %s\n", wine_dbgstr_w( elf.elfStyle ));
+        ok( elf.elfLogFont.lfWeight == tests[i].weight, "got weight %ld\n", elf.elfLogFont.lfWeight );
+
+        lf.lfHeight = -1000;
+        lf.lfWeight = tests[i].weight;
+        font = CreateFontIndirectW( &lf );
+        old_font = SelectObject( hdc, font );
+
+        memset( buffer, 0, sizeof(buffer) );
+        otm = (OUTLINETEXTMETRICW *)buffer;
+        ret = GetOutlineTextMetricsW( hdc, sizeof(buffer), otm );
+        ok( ret, "GetOutlineTextMetricsW failed\n" );
+        ok( otm->otmTextMetrics.tmWeight == tests[i].weight, "got weight %ld\n", otm->otmTextMetrics.tmWeight );
+        ok( !otm->otmTextMetrics.tmItalic, "got italic %d\n", otm->otmTextMetrics.tmItalic );
+        ok( otm->otmTextMetrics.tmHeight == 1000, "got height %ld\n", otm->otmTextMetrics.tmHeight );
+        ok( otm->otmTextMetrics.tmAveCharWidth == 500, "got width %ld\n", otm->otmTextMetrics.tmAveCharWidth );
+        ok( otm->otmfsSelection == tests[i].selection, "got selection %#x\n", otm->otmfsSelection );
+        ok( !wcscmp( (WCHAR *)(buffer + (UINT_PTR)otm->otmpFullName), tests[i].full_name ), "got full name %s\n",
+            wine_dbgstr_w( (WCHAR *)(buffer + (UINT_PTR)otm->otmpFullName) ));
+        ok( !wcscmp( (WCHAR *)(buffer + (UINT_PTR)otm->otmpStyleName), tests[i].style ), "got style %s\n",
+            wine_dbgstr_w( (WCHAR *)(buffer + (UINT_PTR)otm->otmpStyleName) ));
+
+        ret = GetCharABCWidthsW( hdc, 'A', 'A', &abc );
+        ok( ret, "GetCharABCWidthsW failed\n" );
+        ok( abc.abcB == tests[i].width, "got width %u\n", abc.abcB );
+
+        if (pGetFontRealizationInfo)
+        {
+            memset( &info, 0, sizeof(info) );
+            info.size = sizeof(info);
+            ret = pGetFontRealizationInfo( hdc, &info );
+            ok( ret, "GetFontRealizationInfo failed\n" );
+            ok( info.face_index == i, "got index %u\n", info.face_index );
+            ok( !info.simulations, "got simulations %#x\n", info.simulations );
+        }
+
+        DeleteObject( SelectObject( hdc, old_font ));
+        winetest_pop_context();
+    }
+    DeleteDC( hdc );
+
+done:
+    ret = RemoveFontResourceExA( ttf_name, FR_PRIVATE, 0 );
+    ok( ret, "RemoveFontResourceEx failed\n" );
+    DeleteFileA( ttf_name );
+}
+
 static void test_GetFontResourceInfo(void)
 {
     static const struct
@@ -8533,6 +8649,7 @@ START_TEST(font)
     test_bitmap_font_size();
     test_bitmap_font_simulation();
     test_GetFontResourceInfo();
+    test_variable_font();
 
     winetest_get_mainargs( &argv );
     for (i = 0; i < ARRAY_SIZE(test_names); ++i)

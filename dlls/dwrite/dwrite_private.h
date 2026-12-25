@@ -542,6 +542,8 @@ extern HRESULT opentype_get_kerning_pairs(struct dwrite_fontface *fontface, unsi
 extern BOOL opentype_has_kerning_pairs(struct dwrite_fontface *fontface);
 extern HRESULT opentype_get_font_var_axis(const struct file_stream_desc *stream_desc, struct dwrite_var_axis **axis,
         unsigned int *axis_count);
+extern unsigned int opentype_get_index_from_gdi(IDWriteFontFileStream *stream, DWRITE_FONT_FACE_TYPE face_type,
+        unsigned int face_count, unsigned int index);
 extern bool opentype_is_whitespace(unsigned int codepoint);
 extern float opentype_get_width_axis_value(DWRITE_FONT_STRETCH stretch);
 

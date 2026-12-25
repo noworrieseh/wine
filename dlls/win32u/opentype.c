@@ -43,6 +43,10 @@ WINE_DEFAULT_DEBUG_CHANNEL(font);
 #define MS_CBDT_TAG MS_MAKE_TAG('C','B','D','T')
 #define MS_NAME_TAG MS_MAKE_TAG('n','a','m','e')
 #define MS_CFF__TAG MS_MAKE_TAG('C','F','F',' ')
+#define MS_FVAR_TAG MS_MAKE_TAG('f','v','a','r')
+#define MS_STAT_TAG MS_MAKE_TAG('S','T','A','T')
+#define MS_WGHT_TAG MS_MAKE_TAG('w','g','h','t')
+#define MS_ITAL_TAG MS_MAKE_TAG('i','t','a','l')
 
 #ifdef WORDS_BIGENDIAN
 #define GET_BE_WORD(x) (x)
@@ -158,7 +162,79 @@ struct tt_head
     SHORT index_format;
     SHORT glyphdata_format;
 };
+
+struct tt_fvar
+{
+    USHORT major;
+    USHORT minor;
+    USHORT axes_offset;
+    USHORT reserved;
+    USHORT axis_count;
+    USHORT axis_size;
+    USHORT instance_count;
+    USHORT instance_size;
+};
+
+struct tt_fvar_axis
+{
+    DWORD  tag;
+    DWORD  min;
+    DWORD  def;
+    DWORD  max;
+    USHORT flags;
+    USHORT name_id;
+};
+
+struct tt_fvar_instance
+{
+    USHORT name_id;
+    USHORT flags;
+    DWORD  coordinates[1];
+};
+
+struct tt_stat
+{
+    USHORT major;
+    USHORT minor;
+    USHORT axis_size;
+    USHORT axis_count;
+    DWORD  axes_offset;
+    USHORT value_count;
+    DWORD  value_offsets;
+    USHORT fallback_name;  /* since version 1.1 */
+};
+
+struct tt_stat_axis
+{
+    DWORD  tag;
+    USHORT name_id;
+    USHORT ordering;
+};
+
+struct tt_stat_value
+{
+    USHORT format;
+    USHORT axis;           /* number of axes for format 4 */
+    USHORT flags;
+    USHORT name_id;
+    union
+    {
+        struct
+        {
+            DWORD value;
+            DWORD min;     /* format 2 */
+            DWORD max;
+        } single;
+        struct
+        {
+            USHORT axis;
+            DWORD  value;
+        } multi[1];        /* format 4 */
+    };
+};
 #pragma pack(pop)
+
+#define STAT_VALUE_ELIDABLE 0x0002
 
 enum OPENTYPE_PLATFORM_ID
 {
@@ -690,6 +766,17 @@ BOOL opentype_get_tt_name_v0( const void *data, size_t size, const struct ttc_sf
     return opentype_get_table_ptr( data, size, ttc_sfnt_v1, MS_NAME_TAG, (const void **)tt_name_v0, &table_size );
 }
 
+BOOL opentype_enum_names( const struct tt_name_v0 *header, USHORT name_id, opentype_enum_names_cb callback, void *user )
+{
+    if (opentype_enum_font_names( header, OPENTYPE_PLATFORM_WIN, name_id, callback, user ))
+        return TRUE;
+    if (opentype_enum_font_names( header, OPENTYPE_PLATFORM_MAC, name_id, callback, user ))
+        return TRUE;
+    if (opentype_enum_font_names( header, OPENTYPE_PLATFORM_UNICODE, name_id, callback, user ))
+        return TRUE;
+    return FALSE;
+}
+
 BOOL opentype_enum_family_names( const struct tt_name_v0 *header, opentype_enum_names_cb callback, void *user )
 {
     if (opentype_enum_font_names( header, OPENTYPE_PLATFORM_WIN, OPENTYPE_NAME_FAMILY, callback, user ))
@@ -768,5 +855,239 @@ BOOL opentype_get_properties( const void *data, size_t size, const struct ttc_sf
         flags |= NTM_PS_OPENTYPE;
 
     *ntm_flags = flags;
+    return TRUE;
+}
+
+static const struct tt_fvar *get_fvar( const void *data, size_t size, const struct ttc_sfnt_v1 *ttc_sfnt_v1 )
+{
+    const struct tt_fvar *fvar;
+    UINT32 len = sizeof(*fvar);
+    USHORT axis_count, axis_size, instance_size;
+
+    if (!opentype_get_table_ptr( data, size, ttc_sfnt_v1, MS_FVAR_TAG, (const void **)&fvar, &len )) return NULL;
+    axis_count = GET_BE_WORD( fvar->axis_count );
+    axis_size = GET_BE_WORD( fvar->axis_size );
+    instance_size = GET_BE_WORD( fvar->instance_size );
+    if (GET_BE_WORD( fvar->major ) != 1 || axis_size < sizeof(struct tt_fvar_axis)) return NULL;
+    if (instance_size < offsetof( struct tt_fvar_instance, coordinates[axis_count] )) return NULL;
+    if (len < GET_BE_WORD( fvar->axes_offset ) + axis_count * axis_size +
+              GET_BE_WORD( fvar->instance_count ) * instance_size) return NULL;
+    return fvar;
+}
+
+static const struct tt_stat *get_stat( const void *data, size_t size, const struct ttc_sfnt_v1 *ttc_sfnt_v1, UINT32 *len )
+{
+    const struct tt_stat *stat;
+    USHORT axis_count;
+
+    *len = offsetof( struct tt_stat, fallback_name );
+    if (!opentype_get_table_ptr( data, size, ttc_sfnt_v1, MS_STAT_TAG, (const void **)&stat, len )) return NULL;
+    axis_count = GET_BE_WORD( stat->axis_count );
+    if (GET_BE_WORD( stat->major ) != 1 || GET_BE_WORD( stat->axis_size ) < sizeof(struct tt_stat_axis)) return NULL;
+    if (*len < (ULONGLONG)GET_BE_DWORD( stat->axes_offset ) + axis_count * GET_BE_WORD( stat->axis_size )) return NULL;
+    if (*len < (ULONGLONG)GET_BE_DWORD( stat->value_offsets ) + GET_BE_WORD( stat->value_count ) * sizeof(USHORT)) return NULL;
+    return stat;
+}
+
+static const struct tt_stat_axis *get_stat_axis( const struct tt_stat *stat, UINT index )
+{
+    return (const struct tt_stat_axis *)((const char *)stat + GET_BE_DWORD( stat->axes_offset ) +
+                                         index * GET_BE_WORD( stat->axis_size ));
+}
+
+static const struct tt_stat_value *get_stat_value( const struct tt_stat *stat, UINT32 len, UINT index )
+{
+    UINT32 base = GET_BE_DWORD( stat->value_offsets ), size;
+    const struct tt_stat_value *value;
+    ULONGLONG offset;
+
+    offset = base + GET_BE_WORD( ((const USHORT *)((const char *)stat + base))[index] );
+    value = (const struct tt_stat_value *)((const char *)stat + offset);
+    if (len < offset + offsetof( struct tt_stat_value, single.min )) return NULL;
+    switch (GET_BE_WORD( value->format ))
+    {
+    case 1:
+    case 3:
+        return value;
+    case 2:
+        size = offsetof( struct tt_stat_value, single ) + sizeof(value->single);
+        break;
+    case 4:
+        size = offsetof( struct tt_stat_value, multi[GET_BE_WORD( value->axis )] );
+        break;
+    default:
+        return NULL;
+    }
+    return len < offset + size ? NULL : value;
+}
+
+/* coordinate of a named style on an axis of the STAT table, 0 if the font has no such axis */
+static int get_instance_coordinate( const struct tt_fvar *fvar, UINT index, DWORD tag )
+{
+    USHORT i, axis_count = GET_BE_WORD( fvar->axis_count ), axis_size = GET_BE_WORD( fvar->axis_size );
+    const char *axes = (const char *)fvar + GET_BE_WORD( fvar->axes_offset );
+    const struct tt_fvar_instance *instance;
+
+    instance = (const struct tt_fvar_instance *)(axes + axis_count * axis_size + index * GET_BE_WORD( fvar->instance_size ));
+    for (i = 0; i < axis_count; i++)
+        if (((const struct tt_fvar_axis *)(axes + i * axis_size))->tag == tag)
+            return GET_BE_DWORD( instance->coordinates[i] );
+    return 0;
+}
+
+/* Number of named styles. Windows needs the STAT table for their names, and ignores them without it. */
+UINT opentype_get_instance_count( const void *data, size_t size, const struct ttc_sfnt_v1 *ttc_sfnt_v1 )
+{
+    const struct tt_fvar *fvar = get_fvar( data, size, ttc_sfnt_v1 );
+    UINT32 len;
+
+    if (!fvar || !get_stat( data, size, ttc_sfnt_v1, &len )) return 0;
+    return GET_BE_WORD( fvar->instance_count );
+}
+
+/* find the entry for several axes that is nearest to the named style */
+static const struct tt_stat_value *find_multi_value( const struct tt_fvar *fvar, const struct tt_stat *stat, UINT32 len,
+                                                     UINT index, ULONGLONG *best_diff )
+{
+    UINT i, j, value_count = GET_BE_WORD( stat->value_count ), axis_count = GET_BE_WORD( stat->axis_count );
+    const struct tt_stat_value *value, *best = NULL;
+
+    for (i = 0; i < value_count; i++)
+    {
+        ULONGLONG diff = 0;
+        USHORT count;
+
+        if (!(value = get_stat_value( stat, len, i )) || GET_BE_WORD( value->format ) != 4) continue;
+        if ((count = GET_BE_WORD( value->axis )) < 2) continue;
+        for (j = 0; j < count; j++)
+        {
+            USHORT axis = GET_BE_WORD( value->multi[j].axis );
+            LONGLONG coord;
+
+            if (axis >= axis_count) break;
+            coord = get_instance_coordinate( fvar, index, get_stat_axis( stat, axis )->tag );
+            coord -= (int)GET_BE_DWORD( value->multi[j].value );
+            diff += coord < 0 ? -coord : coord;
+        }
+        if (j < count) continue;
+        if (!best || diff < *best_diff)
+        {
+            best = value;
+            *best_diff = diff;
+        }
+    }
+    return best;
+}
+
+/* find the entry for one axis that is nearest to a coordinate */
+static const struct tt_stat_value *find_single_value( const struct tt_stat *stat, UINT32 len, UINT axis, int coord, int *ret )
+{
+    UINT i, value_count = GET_BE_WORD( stat->value_count );
+    const struct tt_stat_value *value, *best = NULL;
+    LONGLONG diff, best_diff = 0;
+    int val;
+
+    for (i = 0; i < value_count; i++)
+    {
+        if (!(value = get_stat_value( stat, len, i ))) continue;
+        if (GET_BE_WORD( value->format ) == 4)
+        {
+            if (GET_BE_WORD( value->axis ) != 1 || GET_BE_WORD( value->multi[0].axis ) != axis) continue;
+            val = GET_BE_DWORD( value->multi[0].value );
+        }
+        else
+        {
+            if (GET_BE_WORD( value->axis ) != axis) continue;
+            val = GET_BE_DWORD( value->single.value );
+        }
+        diff = (LONGLONG)coord - val;
+        if (diff < 0) diff = -diff;
+        if (GET_BE_WORD( value->format ) == 2 && coord >= (int)GET_BE_DWORD( value->single.min ) &&
+            coord < (int)GET_BE_DWORD( value->single.max )) diff = 0;
+        if (!best || diff < best_diff || (diff && diff == best_diff && val > *ret))
+        {
+            best = value;
+            best_diff = diff;
+            *ret = val;
+        }
+    }
+    return best;
+}
+
+/* Describe a named style of a variable font as Windows does: from the entries of the STAT table that are nearest to it,
+ * not from its own name in the fvar table. */
+BOOL opentype_get_instance( const void *data, size_t size, const struct ttc_sfnt_v1 *ttc_sfnt_v1,
+                            UINT index, struct opentype_instance *instance )
+{
+    const struct tt_fvar *fvar = get_fvar( data, size, ttc_sfnt_v1 );
+    const struct tt_stat_value *value, *multi;
+    const struct tt_stat_axis *axis;
+    const struct tt_stat *stat;
+    UINT i, j, order, axis_count;
+    BOOL multi_added = FALSE;
+    ULONGLONG diff = 0;
+    UINT32 len;
+    int val;
+
+    if (!fvar || index >= GET_BE_WORD( fvar->instance_count )) return FALSE;
+    if (!(stat = get_stat( data, size, ttc_sfnt_v1, &len ))) return FALSE;
+
+    memset( instance, 0, sizeof(*instance) );
+    instance->weight = FW_NORMAL;
+    axis_count = GET_BE_WORD( stat->axis_count );
+
+    /* an entry for several axes is used if it matches exactly, or if there are none for its axes alone */
+    if ((multi = find_multi_value( fvar, stat, len, index, &diff )) && diff)
+    {
+        for (i = 0; i < GET_BE_WORD( multi->axis ); i++)
+            if (find_single_value( stat, len, GET_BE_WORD( multi->multi[i].axis ), 0, &val )) break;
+        if (i < GET_BE_WORD( multi->axis )) multi = NULL;
+    }
+
+    for (order = 0; order < axis_count; order++)
+    {
+        BOOL in_family = TRUE;
+
+        for (i = 0; i < axis_count; i++) if (GET_BE_WORD( get_stat_axis( stat, i )->ordering ) == order) break;
+        if (i == axis_count) continue;
+        axis = get_stat_axis( stat, i );
+
+        if (multi)
+        {
+            for (j = 0; j < GET_BE_WORD( multi->axis ); j++) if (GET_BE_WORD( multi->multi[j].axis ) == i) break;
+            if (j < GET_BE_WORD( multi->axis ))
+            {
+                if (multi_added) continue;
+                multi_added = TRUE;
+                value = multi;
+                goto add_name;
+            }
+        }
+
+        if (!(value = find_single_value( stat, len, i, get_instance_coordinate( fvar, index, axis->tag ), &val ))) continue;
+        if (axis->tag == MS_WGHT_TAG)
+        {
+            instance->weight = max( 1, val >> 16 );
+            if (val == FW_NORMAL << 16 || val == FW_BOLD << 16) in_family = FALSE;
+        }
+        else if (axis->tag == MS_ITAL_TAG)
+        {
+            instance->italic = (val == 1 << 16);
+            in_family = FALSE;
+        }
+
+    add_name:
+        if (GET_BE_WORD( value->flags ) & STAT_VALUE_ELIDABLE) continue;
+        if (instance->name_count == ARRAY_SIZE(instance->names)) break;
+        instance->names[instance->name_count].id = GET_BE_WORD( value->name_id );
+        instance->names[instance->name_count++].in_family = in_family;
+    }
+
+    if (!instance->name_count)
+    {
+        instance->names[0].id = OPENTYPE_NAME_SUBFAMILY;
+        if (GET_BE_WORD( stat->minor ) && len >= sizeof(*stat)) instance->names[0].id = GET_BE_WORD( stat->fallback_name );
+        instance->name_count = 1;
+    }
     return TRUE;
 }

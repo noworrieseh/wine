@@ -277,7 +277,9 @@ struct gdi_font
     FONTSIGNATURE          fs;
     LOGFONTW               lf;
     FMAT2                  matrix;
-    UINT                   face_index;
+    UINT                   face_index;    /* named style of a variable font in the high word, starting at 1 */
+    UINT                   file_index;    /* number of the font in the file, counting the named styles */
+    UINT                   weight;
     INT                    scale_y;
     INT                    aveWidth;
     INT                    ppem;
@@ -380,12 +382,30 @@ extern BOOL opentype_get_tt_name_v0( const void *data, size_t size, const struct
                                      const struct tt_name_v0 **tt_name_v0 );
 
 typedef BOOL ( *opentype_enum_names_cb )( LANGID langid, struct opentype_name *name, void *user );
+extern BOOL opentype_enum_names( const struct tt_name_v0 *tt_name_v0, USHORT name_id,
+                                 opentype_enum_names_cb callback, void *user );
 extern BOOL opentype_enum_family_names( const struct tt_name_v0 *tt_name_v0,
                                         opentype_enum_names_cb callback, void *user );
 extern BOOL opentype_enum_style_names( const struct tt_name_v0 *tt_name_v0,
                                        opentype_enum_names_cb callback, void *user );
 extern BOOL opentype_enum_full_names( const struct tt_name_v0 *tt_name_v0,
                                       opentype_enum_names_cb callback, void *user );
+
+/* a named style of a variable font */
+struct opentype_instance
+{
+    UINT   weight;
+    BOOL   italic;
+    UINT   name_count;
+    struct
+    {
+        USHORT id;         /* in the name table */
+        BOOL   in_family;  /* also part of the family name */
+    } names[16];
+};
+extern UINT opentype_get_instance_count( const void *data, size_t size, const struct ttc_sfnt_v1 *ttc_sfnt_v1 );
+extern BOOL opentype_get_instance( const void *data, size_t size, const struct ttc_sfnt_v1 *ttc_sfnt_v1,
+                                   UINT index, struct opentype_instance *instance );
 
 extern BOOL opentype_get_properties( const void *data, size_t size, const struct ttc_sfnt_v1 *ttc_sfnt_v1,
                                      DWORD *version, FONTSIGNATURE *fs, DWORD *ntm_flags, UINT *weight );

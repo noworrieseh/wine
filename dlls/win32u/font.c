@@ -2579,6 +2579,7 @@ static struct gdi_font *create_gdi_font( const struct gdi_font_face *face, const
     font->fake_bold = lf->lfWeight > 550 && !(face->ntmFlags & NTM_BOLD) && face->weight < 550;
     font->scalable = face->scalable;
     font->face_index = face->face_index;
+    font->weight = face->weight;
     font->ntmFlags = face->ntmFlags;
     font->aa_flags = HIWORD( face->flags );
     if (!family_name) family_name = face->family->family_name;
@@ -4093,7 +4094,7 @@ static BOOL font_GetFontRealizationInfo( PHYSDEV dev, void *ptr )
     if (info->size == sizeof(*info))
     {
         info->file_count = 1;
-        info->face_index = physdev->font->face_index;
+        info->face_index = physdev->font->file_index;
         info->simulations = 0;
         if (physdev->font->fake_bold) info->simulations |= 0x1;
         if (physdev->font->fake_italic) info->simulations |= 0x2;
