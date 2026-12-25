@@ -2105,6 +2105,19 @@ NTSTATUS WINAPI wow64_NtGdiGetFontFileInfo( UINT *args )
     return ret;
 }
 
+NTSTATUS WINAPI wow64_NtGdiGetFontResourceInfoInternalW( UINT *args )
+{
+    const WCHAR *files = get_ptr( &args );
+    ULONG len = get_ulong( &args );
+    ULONG count = get_ulong( &args );
+    UINT size = get_ulong( &args );
+    DWORD *needed = get_ptr( &args );
+    void *buffer = get_ptr( &args );
+    DWORD type = get_ulong( &args );
+
+    return NtGdiGetFontResourceInfoInternalW( files, len, count, size, needed, buffer, type );
+}
+
 NTSTATUS WINAPI wow64_NtGdiGetFontUnicodeRanges( UINT *args )
 {
     HDC hdc = get_handle( &args );

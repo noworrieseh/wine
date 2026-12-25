@@ -2645,8 +2645,31 @@ BOOL WINAPI RemoveFontResourceExW( const WCHAR *str, DWORD flags, void *dv )
  */
 BOOL WINAPI GetFontResourceInfoW( const WCHAR *str, DWORD *size, void *buffer, DWORD type )
 {
-    FIXME( "%s %p(%ld) %p %ld\n", debugstr_w(str), size, size ? *size : 0, buffer, type );
-    return FALSE;
+    DWORD error = GetLastError();
+    WCHAR path[MAX_PATH];
+    UNICODE_STRING nt_name;
+    BOOL ret;
+
+    TRACE( "%s %p(%ld) %p %ld\n", debugstr_w(str), size, *size, buffer, type );
+
+    if (GetFileAttributesW( str ) == INVALID_FILE_ATTRIBUTES && !wcschr( str, '\\' ) &&
+        GetWindowsDirectoryW( path, MAX_PATH ) + wcslen( str ) + ARRAY_SIZE(L"\\fonts\\") <= MAX_PATH)
+    {
+        wcscat( path, L"\\fonts\\" );
+        wcscat( path, str );
+        str = path;
+    }
+    if (GetFileAttributesW( str ) == INVALID_FILE_ATTRIBUTES)
+    {
+        SetLastError( ERROR_FILE_NOT_FOUND );
+        return FALSE;
+    }
+    SetLastError( error );
+    if (!RtlDosPathNameToNtPathName_U( str, &nt_name, NULL, NULL )) return FALSE;
+    ret = NtGdiGetFontResourceInfoInternalW( nt_name.Buffer, nt_name.Length / sizeof(WCHAR) + 1, 1,
+                                             *size, size, buffer, type );
+    RtlFreeUnicodeString( &nt_name );
+    return ret;
 }
 
 /***********************************************************************

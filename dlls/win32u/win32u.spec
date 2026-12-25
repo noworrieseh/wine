@@ -512,7 +512,7 @@
 @ stdcall -syscall NtGdiGetFontData(long long long ptr long)
 @ stdcall -syscall NtGdiGetFontFileData(long long ptr ptr long)
 @ stdcall -syscall NtGdiGetFontFileInfo(long long ptr long ptr)
-@ stub -syscall NtGdiGetFontResourceInfoInternalW
+@ stdcall -syscall NtGdiGetFontResourceInfoInternalW(wstr long long long ptr ptr long)
 @ stdcall -syscall NtGdiGetFontUnicodeRanges(long ptr)
 @ stub -syscall NtGdiGetGammaRampCapability
 @ stdcall -syscall NtGdiGetGlyphIndicesW(long wstr long ptr long)

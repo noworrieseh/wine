@@ -1071,13 +1071,84 @@ static void release_face( struct gdi_font_face *face )
     free( face );
 }
 
+/* Font files that were loaded. The fonts in them may be missing in the font list,
+ * when it has the same fonts from another file. */
+struct font_file
+{
+    struct list  entry;
+    unsigned int refcount;
+    UINT         flags;     /* ADDFONT flags */
+    WCHAR        path[1];
+};
+
+static struct list font_files = LIST_INIT( font_files );
+
+static struct font_file *find_font_file( const WCHAR *path, UINT flags )
+{
+    struct font_file *file;
+
+    LIST_FOR_EACH_ENTRY( file, &font_files, struct font_file, entry )
+        if (LOWORD(file->flags) == LOWORD(flags) && !wcsicmp( file->path, path )) return file;
+    return NULL;
+}
+
+/* font_lock must be held */
+static int add_font_file( const WCHAR *path, UINT flags )
+{
+    struct font_file *file;
+    WCHAR *nt_path;
+    int ret;
+
+    if (!(ret = font_funcs->add_font( path, flags ))) return 0;
+
+    nt_path = get_nt_path( path );
+    if ((file = find_font_file( nt_path, flags ))) file->refcount++;
+    else if ((file = malloc( offsetof( struct font_file, path[wcslen( nt_path ) + 1] ))))
+    {
+        file->refcount = 1;
+        file->flags = flags;
+        wcscpy( file->path, nt_path );
+        list_add_tail( &font_files, &file->entry );
+    }
+    free( nt_path );
+    return ret;
+}
+
+/* font_lock must be held */
+static BOOL is_font_file_loaded( const WCHAR *path )
+{
+    struct gdi_font_family *family;
+    struct gdi_font_face *face;
+    struct font_file *file;
+
+    LIST_FOR_EACH_ENTRY( file, &font_files, struct font_file, entry )
+        if (!wcsicmp( file->path, path )) return TRUE;
+
+    /* fonts of the host system and from the cache */
+    WINE_RB_FOR_EACH_ENTRY( family, &family_name_tree, struct gdi_font_family, name_entry )
+        LIST_FOR_EACH_ENTRY( face, &family->faces, struct gdi_font_face, entry )
+            if (face->file && !wcsicmp( face->file, path )) return TRUE;
+
+    return FALSE;
+}
+
 static int remove_font( const WCHAR *file, DWORD flags )
 {
     struct gdi_font_family *family, *family_next;
     struct gdi_font_face *face, *face_next;
+    struct font_file *font_file;
     int count = 0;
 
     pthread_mutex_lock( &font_lock );
+    if ((font_file = find_font_file( file, flags )))
+    {
+        if (!--font_file->refcount)
+        {
+            list_remove( &font_file->entry );
+            free( font_file );
+        }
+        count++;
+    }
     WINE_RB_FOR_EACH_ENTRY_DESTRUCTOR( family, family_next, &family_name_tree, struct gdi_font_family, name_entry )
     {
         family->refcount++;
@@ -6423,14 +6494,14 @@ static int add_system_font_resource( const WCHAR *file, DWORD flags )
     /* try in %WINDIR%/fonts, needed for Fotobuch Designer */
     get_fonts_win_dir_path( file, path );
     pthread_mutex_lock( &font_lock );
-    ret = font_funcs->add_font( path, flags );
+    ret = add_font_file( path, flags );
     pthread_mutex_unlock( &font_lock );
     /* try in datadir/fonts (or builddir/fonts), needed for Magic the Gathering Online */
     if (!ret)
     {
         get_fonts_data_dir_path( file, path );
         pthread_mutex_lock( &font_lock );
-        ret = font_funcs->add_font( path, flags );
+        ret = add_font_file( path, flags );
         pthread_mutex_unlock( &font_lock );
     }
     return ret;
@@ -6460,7 +6531,7 @@ static int add_font_resource( LPCWSTR file, DWORD flags )
 
         if (!(flags & FR_PRIVATE)) addfont_flags |= ADDFONT_ADD_TO_CACHE;
         pthread_mutex_lock( &font_lock );
-        ret = font_funcs->add_font( file, addfont_flags );
+        ret = add_font_file( file, addfont_flags );
         pthread_mutex_unlock( &font_lock );
     }
     else if (!wcschr( file, '\\' ))
@@ -6543,7 +6614,7 @@ static void load_directory_fonts( WCHAR *path, UINT flags )
             {
                 memcpy( path + len, info->FileName, info->FileNameLength );
                 path[len + info->FileNameLength / sizeof(WCHAR)] = 0;
-                font_funcs->add_font( path, flags );
+                add_font_file( path, flags );
             }
             if (!info->NextEntryOffset) break;
             info = (FILE_BOTH_DIR_INFORMATION *)((char *)info + info->NextEntryOffset);
@@ -6888,6 +6959,147 @@ BOOL WINAPI NtGdiRemoveFontResourceW( const WCHAR *str, ULONG size, ULONG files,
 {
     if (!font_funcs) return TRUE;
     return remove_font_resource( str, flags );
+}
+
+/* The description of a 16-bit font file (.fon), after the colon of "FONTRES 100,96,96 : System (Set #6)". */
+static WCHAR *get_fon_description( const WCHAR *path )
+{
+    UNICODE_STRING name = { wcslen( path ) * sizeof(WCHAR), wcslen( path ) * sizeof(WCHAR), (WCHAR *)path };
+    OBJECT_ATTRIBUTES attr = { sizeof(attr), 0, &name, OBJ_CASE_INSENSITIVE };
+    IMAGE_DOS_HEADER dos;
+    IMAGE_OS2_HEADER ne;
+    LARGE_INTEGER offset;
+    IO_STATUS_BLOCK io;
+    char buffer[257], *p;
+    WCHAR *ret = NULL;
+    HANDLE file;
+    DWORD len;
+
+    if (NtOpenFile( &file, GENERIC_READ | SYNCHRONIZE, &attr, &io, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                    FILE_NON_DIRECTORY_FILE | FILE_SYNCHRONOUS_IO_NONALERT ))
+        return NULL;
+
+    offset.QuadPart = 0;
+    if (NtReadFile( file, 0, NULL, NULL, &io, &dos, sizeof(dos), &offset, NULL ) || io.Information != sizeof(dos) ||
+        dos.e_magic != IMAGE_DOS_SIGNATURE) goto done;
+    offset.QuadPart = dos.e_lfanew;
+    if (NtReadFile( file, 0, NULL, NULL, &io, &ne, sizeof(ne), &offset, NULL ) || io.Information != sizeof(ne) ||
+        ne.ne_magic != IMAGE_OS2_SIGNATURE) goto done;
+
+    /* first entry of the table of names that aren't kept in memory: length and text */
+    offset.QuadPart = ne.ne_nrestab;
+    if (NtReadFile( file, 0, NULL, NULL, &io, buffer, sizeof(buffer) - 1, &offset, NULL ) || !io.Information) goto done;
+    len = min( (BYTE)buffer[0], io.Information - 1 );
+    buffer[len + 1] = 0;
+    p = buffer + 1;
+    if (!strncmp( p, "FONTRES", 7 ) && strchr( p, ':' ))
+    {
+        p = strchr( p, ':' ) + 1;
+        while (*p == ' ') p++;
+    }
+    len = strlen( p ) + 1;
+    if ((ret = malloc( len * sizeof(WCHAR) ))) win32u_mbtowc( &ansi_cp, ret, len, p, len );
+done:
+    NtClose( file );
+    return ret;
+}
+
+/***********************************************************************
+ *           NtGdiGetFontResourceInfoInternalW    (win32u.@)
+ */
+BOOL WINAPI NtGdiGetFontResourceInfoInternalW( const WCHAR *files, ULONG len, ULONG count, UINT size,
+                                               DWORD *needed, void *buffer, DWORD type )
+{
+    static const WCHAR separatorW[] = {' ','&',' ',0};
+    struct font_file_face *faces = NULL;
+    UINT i, num_faces = 0, num_names = 0, info_size = 0;
+    const void *info = NULL;
+    WCHAR *str = NULL;
+    DWORD value;
+    BOOL loaded, ret = FALSE;
+
+    TRACE( "%s len %u count %u size %u needed %p buffer %p type %u\n", debugstr_w(files), len, count, size, needed, buffer, type );
+
+    if (!font_funcs) return FALSE;
+
+    pthread_mutex_lock( &font_lock );
+    loaded = is_font_file_loaded( files );
+    if (loaded && type <= 3) num_faces = font_funcs->get_file_faces( files, &faces );
+    pthread_mutex_unlock( &font_lock );
+
+    switch (type)
+    {
+    case 0: /* number of fonts */
+        if (!num_faces) break;
+        value = num_faces;
+        info = &value;
+        info_size = sizeof(value);
+        break;
+
+    case 1: /* names, without the vertical fonts */
+        if (!num_faces) break;
+        if (!faces[0].sfnt && (str = get_fon_description( files )))
+            info_size = (wcslen( str ) + 1) * sizeof(WCHAR);
+        else
+        {
+            if (!(str = calloc( num_faces, (LF_FULLFACESIZE + ARRAY_SIZE(separatorW)) * sizeof(WCHAR) ))) break;
+            for (i = 0; i < num_faces; i++)
+            {
+                if (faces[i].full_name[0] == '@') continue;
+                if (num_names++) wcscat( str, separatorW );
+                wcscat( str, faces[i].full_name );
+            }
+            /* Windows counts two characters more for each name */
+            info_size = (wcslen( str ) + 2 * num_names) * sizeof(WCHAR);
+        }
+        info = str;
+        break;
+
+    case 2: /* LOGFONTs */
+        if (!num_faces) break;
+        for (i = 0; i < num_faces; i++) ((LOGFONTW *)faces)[i] = faces[i].lf;
+        info = faces;
+        info_size = num_faces * sizeof(LOGFONTW);
+        break;
+
+    case 3: /* TrueType or OpenType */
+        if (!num_faces) break;
+        value = faces[0].sfnt;
+        info = &value;
+        info_size = sizeof(value);
+        break;
+
+    case 4: /* path */
+        info = files;
+        if (!wcsncmp( files, nt_prefixW, ARRAY_SIZE(nt_prefixW) )) info = files + ARRAY_SIZE(nt_prefixW);
+        info_size = (wcslen( info ) + 1) * sizeof(WCHAR);
+        break;
+
+    case 5: /* not loaded */
+        value = !loaded;
+        info = &value;
+        info_size = sizeof(value);
+        break;
+
+    default:
+        if (loaded) RtlSetLastWin32Error( ERROR_INVALID_PARAMETER );
+        break;
+    }
+
+    if (info)
+    {
+        if (!buffer || !size) ret = TRUE;
+        else if (size >= info_size)
+        {
+            memcpy( buffer, info, info_size );
+            ret = TRUE;
+        }
+        if (ret) *needed = info_size;
+        else if (type == 4) *needed = 0;
+    }
+    free( faces );
+    free( str );
+    return ret;
 }
 
 /***********************************************************************

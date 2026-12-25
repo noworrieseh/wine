@@ -725,6 +725,74 @@ static inline void get_fontsig( FT_Face ft_face, FONTSIGNATURE *fs )
     }
 }
 
+static BYTE get_pitch_and_family( FT_Face ft_face, const TT_OS2 *pOS2 )
+{
+    BYTE ret;
+
+    /* Yes TPMF_FIXED_PITCH is correct; braindead api */
+    if(!FT_IS_FIXED_WIDTH(ft_face) &&
+       (pOS2->version == 0xFFFFU ||
+        pOS2->panose[PAN_PROPORTION_INDEX] != PAN_PROP_MONOSPACED))
+        ret = TMPF_FIXED_PITCH;
+    else
+        ret = 0;
+
+    switch(pOS2->panose[PAN_FAMILYTYPE_INDEX])
+    {
+    case PAN_FAMILY_SCRIPT:
+        ret |= FF_SCRIPT;
+        break;
+
+    case PAN_FAMILY_DECORATIVE:
+        ret |= FF_DECORATIVE;
+        break;
+
+    case PAN_ANY:
+    case PAN_NO_FIT:
+    case PAN_FAMILY_TEXT_DISPLAY:
+    case PAN_FAMILY_PICTORIAL: /* symbol fonts get treated as if they were text */
+                               /* which is clearly not what the panose spec says. */
+    default:
+        if(ret == 0 || /* fixed */
+           pOS2->panose[PAN_PROPORTION_INDEX] == PAN_PROP_MONOSPACED)
+	    ret = FF_MODERN;
+        else
+        {
+            switch(pOS2->panose[PAN_SERIFSTYLE_INDEX])
+            {
+            case PAN_ANY:
+            case PAN_NO_FIT:
+            default:
+                ret |= FF_DONTCARE;
+                break;
+
+            case PAN_SERIF_COVE:
+            case PAN_SERIF_OBTUSE_COVE:
+            case PAN_SERIF_SQUARE_COVE:
+            case PAN_SERIF_OBTUSE_SQUARE_COVE:
+            case PAN_SERIF_SQUARE:
+            case PAN_SERIF_THIN:
+            case PAN_SERIF_BONE:
+            case PAN_SERIF_EXAGGERATED:
+            case PAN_SERIF_TRIANGLE:
+                ret |= FF_ROMAN;
+                break;
+
+            case PAN_SERIF_NORMAL_SANS:
+            case PAN_SERIF_OBTUSE_SANS:
+            case PAN_SERIF_PERP_SANS:
+            case PAN_SERIF_FLARED:
+            case PAN_SERIF_ROUNDED:
+                ret |= FF_SWISS;
+                break;
+            }
+	}
+	break;
+    }
+
+    return ret;
+}
+
 static FT_Face new_ft_face( const char *file, void *font_data_ptr, UINT font_data_size,
                             FT_Long face_index, BOOL allow_bitmap )
 {
@@ -1106,6 +1174,87 @@ static INT freetype_add_font( const WCHAR *file, UINT flags )
 static INT freetype_add_mem_font( void *ptr, SIZE_T size, UINT flags )
 {
     return AddFontToList( NULL, NULL, ptr, size, flags );
+}
+
+/*************************************************************
+ * freetype_get_file_faces
+ *
+ * Describe the fonts in a file, whether they are in the font list or not.
+ */
+static UINT freetype_get_file_faces( const WCHAR *file, struct font_file_face **faces )
+{
+    struct font_file_face *ret = NULL, *face;
+    UINT index, num_faces = 1, count = 0;
+    char *unix_name = NULL;
+
+    *faces = NULL;
+    if (ntdll_get_unix_file_name( file, &unix_name, FILE_OPEN )) return 0;
+
+    for (index = 0; index < num_faces; index++)
+    {
+        FT_WinFNT_HeaderRec header;
+        struct unix_face *unix_face;
+        FT_Face ft_face;
+        TT_OS2 *os2;
+
+        if (!(unix_face = unix_face_create( unix_name, NULL, 0, index, ADDFONT_ALLOW_BITMAP ))) break;
+        num_faces = unix_face->num_faces;
+
+        if ((ft_face = new_ft_face( unix_name, NULL, 0, index, TRUE )) &&
+            (face = realloc( ret, (count + 2) * sizeof(*ret) )))
+        {
+            ret = face;
+            face = ret + count++;
+            memset( face, 0, sizeof(*face) );
+            if (unix_face->full_name) lstrcpynW( face->full_name, unix_face->full_name, LF_FULLFACESIZE );
+            lstrcpynW( face->lf.lfFaceName, unix_face->family_name, LF_FACESIZE );
+            face->lf.lfQuality = PROOF_QUALITY;
+
+            if ((face->sfnt = FT_IS_SFNT( ft_face )))
+            {
+                os2 = pFT_Get_Sfnt_Table( ft_face, ft_sfnt_os2 );
+                face->lf.lfHeight = -muldiv( 18, get_system_dpi(), 72 );
+                face->lf.lfWeight = unix_face->weight;
+                face->lf.lfItalic = (unix_face->ntm_flags & NTM_ITALIC) ? 255 : 0;
+                face->lf.lfCharSet = unix_face->fs.fsCsb[0] == FS_SYMBOL ? SYMBOL_CHARSET : ANSI_CHARSET;
+                face->lf.lfOutPrecision = OUT_OUTLINE_PRECIS;
+                /* TMPF_FIXED_PITCH is set for a variable pitch */
+                face->lf.lfPitchAndFamily = get_pitch_and_family( ft_face, os2 );
+                face->lf.lfPitchAndFamily = (face->lf.lfPitchAndFamily & 0xf0) |
+                    (face->lf.lfPitchAndFamily & TMPF_FIXED_PITCH ? VARIABLE_PITCH : FIXED_PITCH);
+            }
+            else if (!pFT_Get_WinFNT_Header( ft_face, &header ))
+            {
+                face->lf.lfHeight = header.pixel_height;
+                face->lf.lfWidth = header.avg_width;
+                face->lf.lfWeight = header.weight;
+                face->lf.lfItalic = header.italic ? 255 : 0;
+                face->lf.lfUnderline = header.underline;
+                face->lf.lfStrikeOut = header.strike_out ? 16 : 0;  /* as on Windows */
+                face->lf.lfCharSet = header.charset;
+                face->lf.lfOutPrecision = OUT_RASTER_PRECIS;
+                face->lf.lfPitchAndFamily = (header.pitch_and_family & 0xf0) |
+                    (header.pixel_width ? FIXED_PITCH : VARIABLE_PITCH);
+            }
+
+            /* the same rule as for vertical fonts in add_gdi_face */
+            if (unix_face->fs.fsCsb[0] & FS_DBCS_MASK)
+            {
+                ret[count] = *face;
+                ret[count].full_name[0] = ret[count].lf.lfFaceName[0] = '@';
+                lstrcpynW( ret[count].full_name + 1, face->full_name, LF_FULLFACESIZE - 1 );
+                lstrcpynW( ret[count].lf.lfFaceName + 1, face->lf.lfFaceName, LF_FACESIZE - 1 );
+                count++;
+            }
+        }
+        if (ft_face) pFT_Done_Face( ft_face );
+        unix_face_destroy( unix_face );
+    }
+
+    free( unix_name );
+    if (!count) free( ret );
+    else *faces = ret;
+    return count;
 }
 
 #ifdef __ANDROID__
@@ -3447,66 +3596,7 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
     TM.tmUnderlined = font->lf.lfUnderline ? 255 : 0;
     TM.tmStruckOut = font->lf.lfStrikeOut ? 255 : 0;
 
-    /* Yes TPMF_FIXED_PITCH is correct; braindead api */
-    if(!FT_IS_FIXED_WIDTH(ft_face) &&
-       (pOS2->version == 0xFFFFU || 
-        pOS2->panose[PAN_PROPORTION_INDEX] != PAN_PROP_MONOSPACED))
-        TM.tmPitchAndFamily = TMPF_FIXED_PITCH;
-    else
-        TM.tmPitchAndFamily = 0;
-
-    switch(pOS2->panose[PAN_FAMILYTYPE_INDEX])
-    {
-    case PAN_FAMILY_SCRIPT:
-        TM.tmPitchAndFamily |= FF_SCRIPT;
-        break;
-
-    case PAN_FAMILY_DECORATIVE:
-        TM.tmPitchAndFamily |= FF_DECORATIVE;
-        break;
-
-    case PAN_ANY:
-    case PAN_NO_FIT:
-    case PAN_FAMILY_TEXT_DISPLAY:
-    case PAN_FAMILY_PICTORIAL: /* symbol fonts get treated as if they were text */
-                               /* which is clearly not what the panose spec says. */
-    default:
-        if(TM.tmPitchAndFamily == 0 || /* fixed */
-           pOS2->panose[PAN_PROPORTION_INDEX] == PAN_PROP_MONOSPACED)
-	    TM.tmPitchAndFamily = FF_MODERN;
-        else
-        {
-            switch(pOS2->panose[PAN_SERIFSTYLE_INDEX])
-            {
-            case PAN_ANY:
-            case PAN_NO_FIT:
-            default:
-                TM.tmPitchAndFamily |= FF_DONTCARE;
-                break;
-
-            case PAN_SERIF_COVE:
-            case PAN_SERIF_OBTUSE_COVE:
-            case PAN_SERIF_SQUARE_COVE:
-            case PAN_SERIF_OBTUSE_SQUARE_COVE:
-            case PAN_SERIF_SQUARE:
-            case PAN_SERIF_THIN:
-            case PAN_SERIF_BONE:
-            case PAN_SERIF_EXAGGERATED:
-            case PAN_SERIF_TRIANGLE:
-                TM.tmPitchAndFamily |= FF_ROMAN;
-                break;
-
-            case PAN_SERIF_NORMAL_SANS:
-            case PAN_SERIF_OBTUSE_SANS:
-            case PAN_SERIF_PERP_SANS:
-            case PAN_SERIF_FLARED:
-            case PAN_SERIF_ROUNDED:
-                TM.tmPitchAndFamily |= FF_SWISS;
-                break;
-            }
-	}
-	break;
-    }
+    TM.tmPitchAndFamily = get_pitch_and_family( ft_face, pOS2 );
 
     if(FT_IS_SCALABLE(ft_face))
         TM.tmPitchAndFamily |= TMPF_VECTOR;
@@ -3874,6 +3964,7 @@ static const struct font_backend_funcs font_funcs =
     fontconfig_enum_family_fallbacks,
     freetype_add_font,
     freetype_add_mem_font,
+    freetype_get_file_faces,
     freetype_load_font,
     freetype_get_font_data,
     freetype_get_aa_flags,

@@ -8090,6 +8090,150 @@ static void test_add_font_path(void)
     SetCurrentDirectoryW( cwd );
 }
 
+static void test_GetFontResourceInfo(void)
+{
+    static const struct
+    {
+        const char *resource;
+        DWORD count;
+        const WCHAR *family, *name;
+    }
+    tests[] =
+    {
+        { "wine_test.ttf", 1, L"wine_test", L"wine_test" },
+        { "vertical.ttf", 2, L"WineTestVertical", L"WineTestVertical" },  /* with the vertical font */
+    };
+    BOOL (WINAPI *pGetFontResourceInfoW)(const WCHAR *, DWORD *, void *, DWORD);
+    WCHAR path[MAX_PATH], copy[MAX_PATH], buffer[MAX_PATH];
+    char ttf_name[MAX_PATH];
+    LOGFONTW lf[3];
+    DWORD size, value, i, j, type;
+    BOOL ret;
+
+    pGetFontResourceInfoW = (void *)GetProcAddress(GetModuleHandleA("gdi32.dll"), "GetFontResourceInfoW");
+
+    for (i = 0; i < ARRAY_SIZE(tests); i++)
+    {
+        winetest_push_context("%s", tests[i].resource);
+
+        if (!write_ttf_file(tests[i].resource, ttf_name))
+        {
+            skip("Failed to create ttf file for testing\n");
+            winetest_pop_context();
+            continue;
+        }
+        MultiByteToWideChar(CP_ACP, 0, ttf_name, -1, path, MAX_PATH);
+        swprintf(copy, MAX_PATH, L"%s.copy.ttf", path);
+        ret = CopyFileW(path, copy, FALSE);
+        ok(ret, "CopyFile failed %lu\n", GetLastError());
+
+        /* not loaded */
+        for (type = 0; type < 8; type++)
+        {
+            size = 0;
+            SetLastError(0xdeadbeef);
+            ret = pGetFontResourceInfoW(path, &size, NULL, type);
+            ok(ret == (type == 4 || type == 5), "type %lu: got %d\n", type, ret);
+            ok(GetLastError() == 0xdeadbeef, "type %lu: got error %lu\n", type, GetLastError());
+        }
+        size = sizeof(value);
+        value = 0xdeadbeef;
+        ret = pGetFontResourceInfoW(path, &size, &value, 5);
+        ok(ret && value == 1, "got %d, %#lx\n", ret, value);
+
+        ret = AddFontResourceExW(path, FR_PRIVATE, 0);
+        ok(ret == tests[i].count, "got %d\n", ret);
+        /* the same font from another file */
+        ret = AddFontResourceExW(copy, FR_PRIVATE, 0);
+        ok(ret == tests[i].count, "got %d\n", ret);
+
+        for (j = 0; j < 2; j++)
+        {
+            const WCHAR *file = j ? copy : path;
+
+            winetest_push_context("%s", j ? "copy" : "file");
+
+            size = sizeof(value);
+            value = 0xdeadbeef;
+            ret = pGetFontResourceInfoW(file, &size, &value, 0);
+            ok(ret && size == sizeof(value), "got %d, size %lu\n", ret, size);
+            ok(value == tests[i].count, "got %lu\n", value);
+
+            size = 0;
+            ret = pGetFontResourceInfoW(file, &size, NULL, 1);
+            ok(ret, "got %d\n", ret);
+            ok(size == (wcslen(tests[i].name) + 2) * sizeof(WCHAR), "got size %lu\n", size);
+            memset(buffer, 0xcc, sizeof(buffer));
+            size--;
+            SetLastError(0xdeadbeef);
+            ret = pGetFontResourceInfoW(file, &size, buffer, 1);
+            ok(!ret && GetLastError() == 0xdeadbeef, "got %d, error %lu\n", ret, GetLastError());
+            ok(size == (wcslen(tests[i].name) + 2) * sizeof(WCHAR) - 1, "got size %lu\n", size);
+            ok(buffer[0] == 0xcccc, "got %#x\n", buffer[0]);
+            size = sizeof(buffer);
+            ret = pGetFontResourceInfoW(file, &size, buffer, 1);
+            ok(ret, "got %d\n", ret);
+            ok(!wcscmp(buffer, tests[i].name), "got %s\n", wine_dbgstr_w(buffer));
+
+            size = sizeof(lf);
+            memset(lf, 0xcc, sizeof(lf));
+            ret = pGetFontResourceInfoW(file, &size, lf, 2);
+            ok(ret, "got %d\n", ret);
+            ok(size == tests[i].count * sizeof(*lf), "got size %lu\n", size);
+            ok(!wcscmp(lf[0].lfFaceName, tests[i].family), "got %s\n", wine_dbgstr_w(lf[0].lfFaceName));
+            ok(lf[0].lfHeight < 0, "got height %ld\n", lf[0].lfHeight);
+            ok(!lf[0].lfWidth, "got width %ld\n", lf[0].lfWidth);
+            ok(lf[0].lfOutPrecision == OUT_OUTLINE_PRECIS, "got precision %d\n", lf[0].lfOutPrecision);
+            ok(lf[0].lfQuality == PROOF_QUALITY, "got quality %d\n", lf[0].lfQuality);
+            if (tests[i].count > 1)
+            {
+                ok(lf[1].lfFaceName[0] == '@' && !wcscmp(lf[1].lfFaceName + 1, tests[i].family),
+                   "got %s\n", wine_dbgstr_w(lf[1].lfFaceName));
+            }
+
+            size = sizeof(value);
+            ret = pGetFontResourceInfoW(file, &size, &value, 3);
+            ok(ret && value == 1, "got %d, %#lx\n", ret, value);
+
+            size = sizeof(buffer);
+            ret = pGetFontResourceInfoW(file, &size, buffer, 4);
+            ok(ret, "got %d\n", ret);
+            ok(!wcsicmp(buffer, file), "got %s\n", wine_dbgstr_w(buffer));
+            ok(size == (wcslen(file) + 1) * sizeof(WCHAR), "got size %lu\n", size);
+            size = 2;
+            ret = pGetFontResourceInfoW(file, &size, buffer, 4);
+            ok(!ret && !size, "got %d, size %lu\n", ret, size);
+
+            size = sizeof(value);
+            ret = pGetFontResourceInfoW(file, &size, &value, 5);
+            ok(ret && !value, "got %d, %#lx\n", ret, value);
+
+            size = sizeof(buffer);
+            SetLastError(0xdeadbeef);
+            ret = pGetFontResourceInfoW(file, &size, buffer, 6);
+            ok(!ret && GetLastError() == ERROR_INVALID_PARAMETER, "got %d, error %lu\n", ret, GetLastError());
+
+            winetest_pop_context();
+        }
+
+        ret = RemoveFontResourceExW(copy, FR_PRIVATE, 0);
+        ok(ret, "RemoveFontResourceEx failed\n");
+        ret = RemoveFontResourceExW(path, FR_PRIVATE, 0);
+        ok(ret, "RemoveFontResourceEx failed\n");
+        size = 0;
+        ret = pGetFontResourceInfoW(path, &size, NULL, 0);
+        ok(!ret, "got %d\n", ret);
+
+        DeleteFileW(copy);
+        DeleteFileW(path);
+        size = 0;
+        SetLastError(0xdeadbeef);
+        ret = pGetFontResourceInfoW(path, &size, NULL, 4);
+        ok(!ret && GetLastError() == ERROR_FILE_NOT_FOUND, "got %d, error %lu\n", ret, GetLastError());
+        winetest_pop_context();
+    }
+}
+
 START_TEST(font)
 {
     static const char *test_names[] =
@@ -8187,6 +8331,7 @@ START_TEST(font)
      */
     test_vertical_font();
     test_CreateScalableFontResource();
+    test_GetFontResourceInfo();
 
     winetest_get_mainargs( &argv );
     for (i = 0; i < ARRAY_SIZE(test_names); ++i)

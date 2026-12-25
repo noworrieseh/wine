@@ -514,7 +514,7 @@
     SYSCALL_ENTRY( 0x11fe, NtGdiGetFontData, 20 ) \
     SYSCALL_ENTRY( 0x11ff, NtGdiGetFontFileData, 20 ) \
     SYSCALL_ENTRY( 0x1200, NtGdiGetFontFileInfo, 20 ) \
-    SYSCALL_ENTRY( 0x1201, NtGdiGetFontResourceInfoInternalW, 0 ) \
+    SYSCALL_ENTRY( 0x1201, NtGdiGetFontResourceInfoInternalW, 28 ) \
     SYSCALL_ENTRY( 0x1202, NtGdiGetFontUnicodeRanges, 8 ) \
     SYSCALL_ENTRY( 0x1203, NtGdiGetGammaRampCapability, 0 ) \
     SYSCALL_ENTRY( 0x1204, NtGdiGetGlyphIndicesW, 20 ) \
@@ -2056,7 +2056,7 @@
     SYSCALL_ENTRY( 0x11fe, NtGdiGetFontData, 40 ) \
     SYSCALL_ENTRY( 0x11ff, NtGdiGetFontFileData, 40 ) \
     SYSCALL_ENTRY( 0x1200, NtGdiGetFontFileInfo, 40 ) \
-    SYSCALL_ENTRY( 0x1201, NtGdiGetFontResourceInfoInternalW, 0 ) \
+    SYSCALL_ENTRY( 0x1201, NtGdiGetFontResourceInfoInternalW, 56 ) \
     SYSCALL_ENTRY( 0x1202, NtGdiGetFontUnicodeRanges, 16 ) \
     SYSCALL_ENTRY( 0x1203, NtGdiGetGammaRampCapability, 0 ) \
     SYSCALL_ENTRY( 0x1204, NtGdiGetGlyphIndicesW, 40 ) \
@@ -3479,7 +3479,6 @@
     SYSCALL_STUB( NtGdiGetEmbedFonts ) \
     SYSCALL_STUB( NtGdiGetEntry ) \
     SYSCALL_STUB( NtGdiGetEudcTimeStampEx ) \
-    SYSCALL_STUB( NtGdiGetFontResourceInfoInternalW ) \
     SYSCALL_STUB( NtGdiGetGammaRampCapability ) \
     SYSCALL_STUB( NtGdiGetGlyphIndicesWInternal ) \
     SYSCALL_STUB( NtGdiGetLinkedUFIs ) \

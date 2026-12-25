@@ -391,6 +391,8 @@ W32KAPI BOOL     WINAPI NtGdiGetDeviceGammaRamp( HDC hdc, void *ptr );
 W32KAPI DWORD    WINAPI NtGdiGetFontData( HDC hdc, DWORD table, DWORD offset, void *buffer, DWORD length );
 W32KAPI BOOL     WINAPI NtGdiGetFontFileData( DWORD instance_id, DWORD file_index, UINT64 *offset,
                                               void *buff, SIZE_T buff_size );
+W32KAPI BOOL     WINAPI NtGdiGetFontResourceInfoInternalW( const WCHAR *files, ULONG len, ULONG count, UINT size,
+                                                           DWORD *needed, void *buffer, DWORD type );
 W32KAPI BOOL     WINAPI NtGdiGetFontFileInfo( DWORD instance_id, DWORD file_index, struct font_fileinfo *info,
                                               SIZE_T size, SIZE_T *needed );
 W32KAPI DWORD    WINAPI NtGdiGetFontUnicodeRanges( HDC hdc, GLYPHSET *lpgs );

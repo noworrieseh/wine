@@ -678,6 +678,12 @@ BOOL SYSCALL_API NtGdiGetFontFileInfo( DWORD instance_id, DWORD file_index, stru
     SYSCALL_FUNC( NtGdiGetFontFileInfo );
 }
 
+BOOL SYSCALL_API NtGdiGetFontResourceInfoInternalW( const WCHAR *files, ULONG len, ULONG count, UINT size,
+                                                    DWORD *needed, void *buffer, DWORD type )
+{
+    SYSCALL_FUNC( NtGdiGetFontResourceInfoInternalW );
+}
+
 DWORD SYSCALL_API NtGdiGetFontUnicodeRanges( HDC hdc, GLYPHSET *lpgs )
 {
     SYSCALL_FUNC( NtGdiGetFontUnicodeRanges );

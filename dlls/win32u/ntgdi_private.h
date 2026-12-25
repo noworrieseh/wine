@@ -322,12 +322,21 @@ struct gdi_font
 #define ADDFONT_EXTERNAL_FOUND 0x20
 #define ADDFONT_AA_FLAGS(flags) ((flags) << 16)
 
+/* a font in a font file */
+struct font_file_face
+{
+    WCHAR    full_name[LF_FULLFACESIZE];
+    LOGFONTW lf;
+    BOOL     sfnt;
+};
+
 struct font_backend_funcs
 {
     void  (*load_fonts)(void);
     BOOL  (*enum_family_fallbacks)( UINT pitch_and_family, int index, WCHAR buffer[LF_FACESIZE] );
     INT   (*add_font)( const WCHAR *file, UINT flags );
     INT   (*add_mem_font)( void *ptr, SIZE_T size, UINT flags );
+    UINT  (*get_file_faces)( const WCHAR *file, struct font_file_face **faces );
 
     BOOL  (*load_font)( struct gdi_font *gdi_font );
     UINT  (*get_font_data)( struct gdi_font *gdi_font, UINT table, UINT offset, void *buf, UINT count );
