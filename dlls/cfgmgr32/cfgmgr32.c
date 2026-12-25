@@ -714,6 +714,13 @@ static LSTATUS query_device_property( HKEY hkey, const struct device *dev, struc
     if (!memcmp( &DEVPKEY_Device_InstanceId, &prop->key, sizeof(prop->key) ))
         return return_property_string( prop, dev->instance );
 
+    if (!memcmp( &DEVPKEY_NAME, &prop->key, sizeof(prop->key) ))
+    {
+        LSTATUS err = query_named_property( hkey, L"FriendlyName", DEVPROP_TYPE_STRING, prop );
+        if (!err || err == ERROR_MORE_DATA) return err;
+        return query_named_property( hkey, L"DeviceDesc", DEVPROP_TYPE_STRING, prop );
+    }
+
     for (UINT i = 0; i < ARRAY_SIZE(device_properties); i++)
     {
         const struct property_desc *desc = device_properties + i;
@@ -2108,13 +2115,63 @@ CONFIGRET WINAPI CM_Create_DevNodeA( DEVINST *node, DEVINSTID_A instance_id, DEV
     return CR_SUCCESS;
 }
 
+/* find a device in the list of the started ones, which ntoskrnl.exe keeps in HKEY_DYN_DATA */
+static BOOL get_started_device_problem( const struct device *dev, DWORD *problem )
+{
+    WCHAR id[MAX_PATH], name[MAX_PATH], buffer[MAX_PATH];
+    BOOL found = FALSE;
+    HKEY root;
+
+    swprintf( id, ARRAY_SIZE(id), L"%s\\%s\\%s", dev->enumerator, dev->device, dev->instance );
+    if (RegOpenKeyExW( HKEY_DYN_DATA, L"Config Manager\\Enum", 0, KEY_READ, &root )) return FALSE;
+
+    for (UINT i = 0; !found && !RegEnumKeyW( root, i, name, ARRAY_SIZE(name) ); i++)
+    {
+        /* the value isn't null-terminated, RegGetValueW takes care of that */
+        DWORD size = sizeof(buffer);
+        if (RegGetValueW( root, name, L"HardWareKey", RRF_RT_REG_SZ, NULL, buffer, &size )) continue;
+        if (wcsicmp( buffer, id )) continue;
+        size = sizeof(*problem);
+        if (RegGetValueW( root, name, L"Problem", RRF_RT_REG_DWORD, NULL, problem, &size )) *problem = 0;
+        found = TRUE;
+    }
+
+    RegCloseKey( root );
+    return found;
+}
+
 /***********************************************************************
  *      CM_Get_DevNode_Status_Ex (cfgmgr32.@)
  */
 CONFIGRET WINAPI CM_Get_DevNode_Status_Ex( ULONG *status, ULONG *problem, DEVINST node, ULONG flags, HMACHINE machine )
 {
-    FIXME( "status %p, problem %p, node %#lx, flags %#lx, machine %p stub!\n", status, problem,
-           node, flags, machine );
+    struct device dev;
+    DWORD code = 0;
+
+    TRACE( "status %p, problem %p, node %#lx, flags %#lx, machine %p\n", status, problem, node, flags, machine );
+    if (machine) FIXME( "machine %p not implemented!\n", machine );
+
+    if (!status || !problem) return CR_INVALID_POINTER;
+    if (flags) return CR_INVALID_FLAG;
+    if (devnode_get_device( node, &dev )) return CR_INVALID_DEVNODE;
+
+    if (wcsicmp( dev.enumerator, L"HTREE" ) && !get_started_device_problem( &dev, &code ))
+    {
+        /* GPUs and monitors are created by win32u, not by ntoskrnl.exe. GPUs have a flag, a BOOL,
+         * monitors have none */
+        DWORD present = !wcsicmp( dev.enumerator, L"DISPLAY" ), size = sizeof(present);
+        struct property prop;
+        DEVPROPTYPE type;
+
+        init_property( &prop, &DEVPKEY_Device_IsPresent, &type, (BYTE *)&present, &size, FALSE );
+        get_device_property( HKEY_LOCAL_MACHINE, &dev, &prop );
+        if (!present) return CR_NO_SUCH_DEVNODE;
+    }
+
+    *status = DN_DRIVER_LOADED | DN_NT_ENUMERATOR | DN_NT_DRIVER;
+    if (!wcsicmp( dev.enumerator, L"ROOT" )) *status |= DN_ROOT_ENUMERATED;
+    *status |= code ? DN_HAS_PROBLEM : DN_STARTED;
+    *problem = code;
     return CR_SUCCESS;
 }
 

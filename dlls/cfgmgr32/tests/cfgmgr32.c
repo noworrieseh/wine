@@ -3234,9 +3234,9 @@ static void test_CM_Get_DevNode_Registry_Property(void)
     type = 0xdeadbeef;
     len = sizeof(buffer);
     ret = CM_Get_DevNode_Registry_PropertyW( node, CM_DRP_MFG, &type, buffer, &len, 0 );
-    todo_wine ok_x4( ret, ==, CR_SUCCESS );
-    todo_wine ok_u4( type, ==, REG_SZ );
-    todo_wine ok_u4( len, >, 1 );
+    ok_x4( ret, ==, CR_SUCCESS );
+    ok_u4( type, ==, REG_SZ );
+    ok_u4( len, >, 1 );
     len = sizeof(buffer);
     ret = CM_Get_DevNode_Registry_PropertyW( node, CM_DRP_FRIENDLYNAME, &type, buffer, &len, 0 );
     ok_x4( ret, ==, CR_NO_SUCH_VALUE );
@@ -3462,9 +3462,9 @@ static void test_CM_Get_DevNode_Property(void)
     type = 0xdeadbeef;
     len = sizeof(buffer);
     ret = CM_Get_DevNode_PropertyW( node, &DEVPKEY_Device_Manufacturer, &type, (BYTE *)buffer, &len, 0 );
-    todo_wine ok_x4( ret, ==, CR_SUCCESS );
-    todo_wine ok_u4( type, ==, DEVPROP_TYPE_STRING );
-    todo_wine ok_u4( len, >, 1 );
+    ok_x4( ret, ==, CR_SUCCESS );
+    ok_u4( type, ==, DEVPROP_TYPE_STRING );
+    ok_u4( len, >, 1 );
     len = sizeof(buffer);
     ret = CM_Get_DevNode_PropertyW( node, &DEVPKEY_Device_FriendlyName, &type, (BYTE *)buffer, &len, 0 );
     ok_x4( ret, ==, CR_NO_SUCH_VALUE );
@@ -4112,6 +4112,69 @@ static void test_CM_Get_Device_ID_List(void)
     free( buffer );
 }
 
+static void test_CM_Get_DevNode_Status(void)
+{
+    WCHAR iface[4096], instance_id[MAX_PATH], name[MAX_PATH], desc[MAX_PATH];
+    ULONG status, problem;
+    DWORD size, type;
+    CONFIGRET ret;
+    DEVINST node;
+    GUID guid;
+
+    guid = GUID_DEVINTERFACE_HID;
+    ret = CM_Get_Device_Interface_ListW( &guid, NULL, iface, ARRAY_SIZE(iface), CM_GET_DEVICE_INTERFACE_LIST_PRESENT );
+    if (broken( !*iface ))
+    {
+        skip( "No HID device present, skipping tests\n" );
+        return;
+    }
+    ok_x4( ret, ==, CR_SUCCESS );
+    size = sizeof(instance_id);
+    ret = CM_Get_Device_Interface_PropertyW( iface, &DEVPKEY_Device_InstanceId, &type, (BYTE *)instance_id, &size, 0 );
+    ok_x4( ret, ==, CR_SUCCESS );
+    ret = CM_Locate_DevNodeW( &node, instance_id, 0 );
+    ok_x4( ret, ==, CR_SUCCESS );
+
+    status = problem = 0xdeadbeef;
+    ret = CM_Get_DevNode_Status( &status, &problem, node, 0 );
+    ok_x4( ret, ==, CR_SUCCESS );
+    ok( status & DN_DRIVER_LOADED, "got status %#lx\n", status );
+    ok( status & DN_STARTED, "got status %#lx\n", status );
+    ok( !(status & DN_ROOT_ENUMERATED), "got status %#lx\n", status );
+    ok( !(status & DN_HAS_PROBLEM), "got status %#lx\n", status );
+    ok_x4( problem, ==, 0 );
+
+    status = problem = 0xdeadbeef;
+    ret = CM_Get_DevNode_Status( NULL, &problem, node, 0 );
+    ok_x4( ret, ==, CR_INVALID_POINTER );
+    ret = CM_Get_DevNode_Status( &status, NULL, node, 0 );
+    ok_x4( ret, ==, CR_INVALID_POINTER );
+    ret = CM_Get_DevNode_Status( &status, &problem, node, 1 );
+    ok_x4( ret, ==, CR_INVALID_FLAG );
+    ret = CM_Get_DevNode_Status( &status, &problem, 0, 0 );
+    ok_x4( ret, ==, CR_INVALID_DEVNODE );
+    ret = CM_Get_DevNode_Status( &status, &problem, 0xdeadbeef, 0 );
+    ok_x4( ret, ==, CR_INVALID_DEVNODE );
+    ok_x4( status, ==, 0xdeadbeef );
+    ok_x4( problem, ==, 0xdeadbeef );
+
+    /* the name is the friendly name, or else the description */
+    size = sizeof(desc);
+    ret = CM_Get_DevNode_PropertyW( node, &DEVPKEY_Device_FriendlyName, &type, (BYTE *)desc, &size, 0 );
+    if (ret)
+    {
+        size = sizeof(desc);
+        ret = CM_Get_DevNode_PropertyW( node, &DEVPKEY_Device_DeviceDesc, &type, (BYTE *)desc, &size, 0 );
+    }
+    ok_x4( ret, ==, CR_SUCCESS );
+    size = sizeof(name);
+    type = 0xdeadbeef;
+    ret = CM_Get_DevNode_PropertyW( node, &DEVPKEY_NAME, &type, (BYTE *)name, &size, 0 );
+    ok_x4( ret, ==, CR_SUCCESS );
+    ok_x4( type, ==, DEVPROP_TYPE_STRING );
+    ok( !wcscmp( name, desc ), "got name %s, expected %s\n", debugstr_w(name), debugstr_w(desc) );
+}
+
 START_TEST(cfgmgr32)
 {
     HMODULE mod = GetModuleHandleA("cfgmgr32.dll");
@@ -4146,6 +4209,7 @@ START_TEST(cfgmgr32)
     test_CM_Get_DevNode_Registry_Property();
     test_CM_Get_DevNode_Property();
     test_CM_Get_DevNode_Property_Keys();
+    test_CM_Get_DevNode_Status();
     test_DevGetObjects();
     test_DevCreateObjectQuery();
     test_DevGetObjectProperties_invalid();
