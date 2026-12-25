@@ -281,6 +281,8 @@ struct gdi_font
     INT                    scale_y;
     INT                    aveWidth;
     INT                    ppem;
+    INT                    height_ppem;        /* size used for the ascent and descent, in 1/32 pixels */
+    INT                    metrics_ppem;       /* size used for the other text metrics, in 1/32 pixels */
     SHORT                  yMax;
     SHORT                  yMin;
     UINT                   ntmFlags;

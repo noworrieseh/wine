@@ -1526,7 +1526,7 @@ static inline USHORT get_fixed_windescent(USHORT windescent)
     return abs((SHORT)windescent);
 }
 
-static int calc_ppem_for_height(FT_Face ft_face, int height)
+static int calc_ppem_for_height(FT_Face ft_face, int height, BOOL has_vdmx, int *height_ppem, int *metrics_ppem)
 {
     TT_OS2 *pOS2;
     TT_HoriHeader *pHori;
@@ -1546,6 +1546,11 @@ static int calc_ppem_for_height(FT_Face ft_face, int height)
      * Re-arranging gives:
      * ppem = units_per_em * lfheight / (winAscent + winDescent)
      *
+     * Windows rounds this size to 1/32 pixels for the text metrics, and
+     * rounds that to whole pixels for the glyphs. If the font has a VDMX
+     * table that doesn't apply, only the ascent and descent use the 1/32
+     * pixels, and the whole size is one less if it would exceed the height.
+     *
      * For -ve lfHeight we have
      * |lfHeight| = ppem
      * [i.e. |lfHeight| = (winAscent + winDescent - il) * ppem / units_per_em
@@ -1555,22 +1560,26 @@ static int calc_ppem_for_height(FT_Face ft_face, int height)
 
     if(height > 0) {
         USHORT windescent = get_fixed_windescent(pOS2->usWinDescent);
+        FT_Long size;
         int units;
 
         if(pOS2->usWinAscent + windescent == 0)
             units = pHori->Ascender - pHori->Descender;
         else
             units = pOS2->usWinAscent + windescent;
-        ppem = pFT_MulDiv(ft_face->units_per_EM, height, units);
 
-        /* If rounding ends up getting a font exceeding height, choose a smaller ppem */
-        if(ppem > 1 && pFT_MulDiv(units, ppem, ft_face->units_per_EM) > height)
-            --ppem;
-
-        if(ppem > MAX_PPEM) {
-            WARN("Ignoring too large height %d, ppem %d\n", height, ppem);
-            ppem = 1;
+        size = pFT_MulDiv(ft_face->units_per_EM * 32, height, units);
+        if(size >= 16 && size <= MAX_PPEM * 32) {
+            ppem = (size + 16) / 32;
+            if(has_vdmx && ppem > 1 && pFT_MulDiv(units, ppem, ft_face->units_per_EM) > height)
+                --ppem;
+            *height_ppem = size;
+            *metrics_ppem = has_vdmx ? ppem * 32 : size;
+            return ppem;
         }
+
+        if(size > MAX_PPEM * 32) WARN("Ignoring too large height %d, size %ld/32\n", height, size);
+        ppem = 1;
     }
     else if(height >= -MAX_PPEM)
         ppem = -height;
@@ -1579,6 +1588,7 @@ static int calc_ppem_for_height(FT_Face ft_face, int height)
         ppem = 1;
     }
 
+    *height_ppem = *metrics_ppem = ppem * 32;
     return ppem;
 }
 
@@ -2066,7 +2076,13 @@ static BOOL freetype_load_font( struct gdi_font *font )
     {
         /* load the VDMX table if we have one */
         font->ppem = load_VDMX( font, font->lf.lfHeight );
-        if (font->ppem == 0) font->ppem = calc_ppem_for_height( ft_face, font->lf.lfHeight );
+        if (font->ppem) font->height_ppem = font->metrics_ppem = font->ppem * 32;
+        else
+        {
+            BOOL has_vdmx = freetype_get_font_data( font, MS_VDMX_TAG, 0, NULL, 0 ) != GDI_ERROR;
+            font->ppem = calc_ppem_for_height( ft_face, font->lf.lfHeight, has_vdmx,
+                                               &font->height_ppem, &font->metrics_ppem );
+        }
         TRACE( "height %d => ppem %d\n", font->lf.lfHeight, font->ppem );
         height = font->ppem;
         font->ttc_item_offset = get_ttc_offset( ft_face, font->face_index );
@@ -2080,6 +2096,7 @@ static BOOL freetype_load_font( struct gdi_font *font )
         width = size.x_ppem >> 6;
         height = size.y_ppem >> 6;
         font->ppem = height;
+        font->height_ppem = font->metrics_ppem = height * 32;
     }
 
     pFT_Set_Pixel_Sizes( ft_face, width, height );
@@ -3314,7 +3331,7 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
                                   lstrlenW( (WCHAR *)font->otm.otmpFaceName ) + 1 +
                                   lstrlenW( (WCHAR *)font->otm.otmpFullName ) + 1) * sizeof(WCHAR);
 
-    em_scale = (FT_Fixed)pFT_MulDiv(font->ppem, 1 << 16, ft_face->units_per_EM);
+    em_scale = (FT_Fixed)pFT_MulDiv(font->metrics_ppem, 1 << 11, ft_face->units_per_EM);
 
     pOS2 = pFT_Get_Sfnt_Table(ft_face, ft_sfnt_os2);
     if(!pOS2) {
@@ -3361,9 +3378,14 @@ static BOOL freetype_set_outline_text_metrics( struct gdi_font *font )
 	TM.tmDescent = -font->yMin;
 	TM.tmInternalLeading = (TM.tmAscent + TM.tmDescent) - ft_face->size->metrics.y_ppem;
     } else {
-	TM.tmAscent = SCALE_Y(ascent);
-	TM.tmDescent = SCALE_Y(descent);
-	TM.tmInternalLeading = SCALE_Y(ascent + descent - ft_face->units_per_EM);
+	FT_Fixed height_scale = pFT_MulDiv(font->height_ppem, 1 << 11, ft_face->units_per_EM);
+
+	TM.tmAscent = pFT_MulFix(ascent, height_scale);
+	TM.tmDescent = pFT_MulFix(descent, height_scale);
+	if (font->height_ppem == font->ppem * 32)
+	    TM.tmInternalLeading = SCALE_Y(ascent + descent - ft_face->units_per_EM);
+	else
+	    TM.tmInternalLeading = (TM.tmAscent + TM.tmDescent) - font->ppem;
     }
 
     TM.tmHeight = TM.tmAscent + TM.tmDescent;

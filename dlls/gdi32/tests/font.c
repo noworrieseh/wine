@@ -1961,6 +1961,60 @@ static void *find_ttf_table( void *ttf, DWORD size, DWORD tag )
     return NULL;
 }
 
+/* change the tag of a table to an unknown one, keeping the order of the tags */
+static void hide_ttf_table( void *ttf, DWORD tag )
+{
+    WORD i, num_tables = GET_BE_WORD(*((WORD *)ttf + 2));
+    DWORD *table = (DWORD *)ttf + 3;
+
+    for (i = 0; i < num_tables; i++, table += 4)
+        if (table[0] == tag) ((BYTE *)table)[3]++;
+}
+
+/* a VDMX table that doesn't apply still makes the outline metrics use a whole size */
+static void test_height_outline_metrics( HDC hdc, BOOL has_vdmx )
+{
+    static const struct
+    {
+        int height;
+        struct { int ascent, descent, ave_width, box_top; } vdmx, no_vdmx;
+    }
+    tests[] =
+    {
+        { 20, { 12, -3, 8, 14 }, { 13, -3, 8, 15 } },
+        { 26, { 16, -4, 10, 19 }, { 16, -4, 11, 19 } },
+        { 32, { 20, -5, 13, 23 }, { 20, -5, 13, 23 } },
+        { 51, { 32, -9, 21, 37 }, { 32, -9, 21, 37 } },
+        { 96, { 60, -16, 39, 70 }, { 61, -16, 39, 70 } },
+    };
+    OUTLINETEXTMETRICA otm;
+    HFONT hfont, old_hfont;
+    int i;
+
+    for (i = 0; i < ARRAY_SIZE(tests); i++)
+    {
+        int ascent = has_vdmx ? tests[i].vdmx.ascent : tests[i].no_vdmx.ascent;
+        int descent = has_vdmx ? tests[i].vdmx.descent : tests[i].no_vdmx.descent;
+        int ave_width = has_vdmx ? tests[i].vdmx.ave_width : tests[i].no_vdmx.ave_width;
+        int box_top = has_vdmx ? tests[i].vdmx.box_top : tests[i].no_vdmx.box_top;
+
+        winetest_push_context( "height %d, vdmx %d", tests[i].height, has_vdmx );
+        hfont = CreateFontA( tests[i].height, 0, 0, 0, FW_NORMAL, 0, 0, 0, 0, 0, 0, 0, 0, "wine_vdmx" );
+        old_hfont = SelectObject( hdc, hfont );
+        memset( &otm, 0, sizeof(otm) );
+        ok( GetOutlineTextMetricsA( hdc, sizeof(otm), &otm ), "GetOutlineTextMetrics failed\n" );
+        ok( otm.otmAscent == ascent, "got ascent %d, expected %d\n", otm.otmAscent, ascent );
+        ok( otm.otmDescent == descent, "got descent %d, expected %d\n", otm.otmDescent, descent );
+        ok( otm.otmTextMetrics.tmAveCharWidth == ave_width, "got width %ld, expected %d\n",
+            otm.otmTextMetrics.tmAveCharWidth, ave_width );
+        ok( otm.otmrcFontBox.top == box_top, "got top %ld, expected %d\n", otm.otmrcFontBox.top, box_top );
+        SelectObject( hdc, old_hfont );
+        GetOutlineTextMetricsA( hdc, sizeof(otm), &otm );
+        DeleteObject( hfont );
+        winetest_pop_context();
+    }
+}
+
 static void test_height_selection_vdmx( HDC hdc )
 {
     static const struct font_data charset_0[] = /* doesn't use VDMX */
@@ -1970,27 +2024,27 @@ static void test_height_selection_vdmx( HDC hdc )
         { "wine_vdmx", 12, FW_NORMAL, 12, 10, 2, 2, 0, 96, TRUE },
         { "wine_vdmx", 13, FW_NORMAL, 13, 11, 2, 2, 0, 96, TRUE },
         { "wine_vdmx", 14, FW_NORMAL, 14, 12, 2, 2, 0, 96, TRUE },
-        { "wine_vdmx", 15, FW_NORMAL, 15, 12, 3, 3, 0, 96, FALSE },
+        { "wine_vdmx", 15, FW_NORMAL, 15, 12, 3, 3, 0, 96, TRUE },
         { "wine_vdmx", 16, FW_NORMAL, 16, 13, 3, 3, 0, 96, TRUE },
         { "wine_vdmx", 17, FW_NORMAL, 17, 14, 3, 3, 0, 96, TRUE },
         { "wine_vdmx", 18, FW_NORMAL, 18, 15, 3, 3, 0, 96, TRUE },
         { "wine_vdmx", 19, FW_NORMAL, 19, 16, 3, 3, 0, 96, TRUE },
-        { "wine_vdmx", 20, FW_NORMAL, 20, 17, 3, 4, 0, 96, FALSE },
+        { "wine_vdmx", 20, FW_NORMAL, 20, 17, 3, 4, 0, 96, TRUE },
         { "wine_vdmx", 21, FW_NORMAL, 21, 17, 4, 4, 0, 96, TRUE },
         { "wine_vdmx", 22, FW_NORMAL, 22, 18, 4, 4, 0, 96, TRUE },
         { "wine_vdmx", 23, FW_NORMAL, 23, 19, 4, 4, 0, 96, TRUE },
         { "wine_vdmx", 24, FW_NORMAL, 24, 20, 4, 4, 0, 96, TRUE },
         { "wine_vdmx", 25, FW_NORMAL, 25, 21, 4, 4, 0, 96, TRUE },
-        { "wine_vdmx", 26, FW_NORMAL, 26, 22, 4, 5, 0, 96, FALSE },
+        { "wine_vdmx", 26, FW_NORMAL, 26, 22, 4, 5, 0, 96, TRUE },
         { "wine_vdmx", 27, FW_NORMAL, 27, 22, 5, 5, 0, 96, TRUE },
         { "wine_vdmx", 28, FW_NORMAL, 28, 23, 5, 5, 0, 96, TRUE },
         { "wine_vdmx", 29, FW_NORMAL, 29, 24, 5, 5, 0, 96, TRUE },
         { "wine_vdmx", 30, FW_NORMAL, 30, 25, 5, 5, 0, 96, TRUE },
         { "wine_vdmx", 31, FW_NORMAL, 31, 26, 5, 5, 0, 96, TRUE },
-        { "wine_vdmx", 32, FW_NORMAL, 32, 27, 5, 6, 0, 96, FALSE },
+        { "wine_vdmx", 32, FW_NORMAL, 32, 27, 5, 6, 0, 96, TRUE },
         { "wine_vdmx", 48, FW_NORMAL, 48, 40, 8, 8, 0, 96, TRUE },
         { "wine_vdmx", 64, FW_NORMAL, 64, 53, 11, 11, 0, 96, TRUE },
-        { "wine_vdmx", 96, FW_NORMAL, 96, 80, 16, 17, 0, 96, FALSE },
+        { "wine_vdmx", 96, FW_NORMAL, 96, 80, 16, 17, 0, 96, TRUE },
         { "wine_vdmx", -10, FW_NORMAL, 12, 10, 2, 2, 0, 96, TRUE },
         { "wine_vdmx", -11, FW_NORMAL, 13, 11, 2, 2, 0, 96, TRUE },
         { "wine_vdmx", -12, FW_NORMAL, 14, 12, 2, 2, 0, 96, TRUE },
@@ -2077,17 +2131,44 @@ static void test_height_selection_vdmx( HDC hdc )
         { "", 0, 0, 0, 0, 0, 0, 0, 0, 0 }
     };
 
+    static const struct font_data no_vdmx[] =
+    {
+        { "wine_vdmx", 10, FW_NORMAL, 10, 8, 2, 2, 0, 96, TRUE },
+        { "wine_vdmx", 12, FW_NORMAL, 12, 10, 2, 2, 0, 96, TRUE },
+        { "wine_vdmx", 13, FW_NORMAL, 13, 11, 2, 2, 0, 96, TRUE },
+        { "wine_vdmx", 15, FW_NORMAL, 15, 12, 3, 3, 0, 96, TRUE },
+        { "wine_vdmx", 16, FW_NORMAL, 16, 13, 3, 3, 0, 96, TRUE },
+        { "wine_vdmx", 20, FW_NORMAL, 20, 17, 3, 3, 0, 96, TRUE },
+        { "wine_vdmx", 23, FW_NORMAL, 23, 19, 4, 4, 0, 96, TRUE },
+        { "wine_vdmx", 24, FW_NORMAL, 24, 20, 4, 4, 0, 96, TRUE },
+        { "wine_vdmx", 26, FW_NORMAL, 26, 22, 4, 4, 0, 96, TRUE },
+        { "wine_vdmx", 29, FW_NORMAL, 29, 24, 5, 5, 0, 96, TRUE },
+        { "wine_vdmx", 32, FW_NORMAL, 32, 27, 5, 5, 0, 96, TRUE },
+        { "wine_vdmx", 48, FW_NORMAL, 48, 40, 8, 8, 0, 96, TRUE },
+        { "wine_vdmx", 51, FW_NORMAL, 51, 42, 9, 9, 0, 96, TRUE },
+        { "wine_vdmx", 64, FW_NORMAL, 64, 53, 11, 11, 0, 96, TRUE },
+        { "wine_vdmx", 67, FW_NORMAL, 67, 56, 11, 11, 0, 96, TRUE },
+        { "wine_vdmx", 96, FW_NORMAL, 96, 80, 16, 16, 0, 96, TRUE },
+        { "wine_vdmx", 100, FW_NORMAL, 100, 83, 17, 17, 0, 96, TRUE },
+        { "wine_vdmx", -16, FW_NORMAL, 19, 16, 3, 3, 0, 96, TRUE },
+        { "wine_vdmx", -20, FW_NORMAL, 24, 20, 4, 4, 0, 96, TRUE },
+        { "wine_vdmx", -32, FW_NORMAL, 39, 32, 7, 7, 0, 96, TRUE },
+        { "", 0, 0, 0, 0, 0, 0, 0, 0, 0 }
+    };
+
     static const struct vdmx_data
     {
         WORD version;
         BYTE bCharSet;
         const struct font_data *fd;
+        BOOL hide_table;
     } data[] =
     {
         { 0, 0, charset_0 },
         { 0, 1, charset_1 },
         { 1, 0, charset_0 },
-        { 1, 1, charset_1 }
+        { 1, 1, charset_1 },
+        { 0, 0, no_vdmx, TRUE }
     };
     int i;
     DWORD size, num;
@@ -2109,6 +2190,7 @@ static void test_height_selection_vdmx( HDC hdc )
         ok( GET_BE_WORD( vdmx_header[2] ) == 1, "got %04x\n", GET_BE_WORD( vdmx_header[2] ) );
         ratio_rec = (BYTE *)&vdmx_header[3];
         ratio_rec[0] = data[i].bCharSet;
+        if (data[i].hide_table) hide_ttf_table( copy, MS_MAKE_TAG('V','D','M','X') );
 
         write_tmp_file( copy, &size, ttf_name );
         free( copy );
@@ -2120,6 +2202,7 @@ static void test_height_selection_vdmx( HDC hdc )
         {
             ok( is_truetype_font_installed("wine_vdmx"), "Not installed\n" );
             test_height( hdc, data[i].fd );
+            if (data[i].fd != charset_1) test_height_outline_metrics( hdc, !data[i].hide_table );
             RemoveFontResourceExA( ttf_name, FR_PRIVATE, 0 );
         }
         ret = DeleteFileA( ttf_name );
