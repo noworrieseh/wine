@@ -765,6 +765,9 @@ static HRESULT WINAPI IPersistStream_fnLoad(
         
     This->wHotKey = hdr.wHotKey;
     This->iIcoNdx = hdr.nIcon;
+    /* other values mean a normal window */
+    if (hdr.fStartup == SW_SHOWMAXIMIZED || hdr.fStartup == SW_SHOWMINNOACTIVE) This->iShowCmd = hdr.fStartup;
+    else This->iShowCmd = SW_SHOWNORMAL;
     FileTimeToSystemTime (&hdr.CreationTime, &This->CreationTime);
     FileTimeToSystemTime (&hdr.AccessTime, &This->AccessTime);
     FileTimeToSystemTime (&hdr.WriteTime, &This->WriteTime);
