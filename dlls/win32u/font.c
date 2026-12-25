@@ -7237,25 +7237,36 @@ BOOL WINAPI NtGdiGetFontFileInfo( DWORD instance_id, DWORD file_index, struct fo
 {
     SIZE_T required_size = 0;
     struct gdi_font *font;
+    const WCHAR *path;
     BOOL ret = FALSE;
+
+    if (file_index)
+    {
+        RtlSetLastWin32Error( ERROR_INVALID_PARAMETER );
+        return FALSE;
+    }
 
     pthread_mutex_lock( &font_lock );
 
     if ((font = get_font_from_handle( instance_id )))
     {
-        required_size = sizeof(*info) + lstrlenW( font->file ) * sizeof(WCHAR);
+        path = font->file;
+        if (!wcsncmp( path, nt_prefixW, ARRAY_SIZE(nt_prefixW) )) path += ARRAY_SIZE(nt_prefixW);
+        /* fonts loaded from memory have an empty path, without the extra space that Windows adds for a file */
+        if (path[0]) required_size = sizeof(*info) + (lstrlenW( path ) + 1) * sizeof(WCHAR);
+        else required_size = offsetof( struct font_fileinfo, path[1] );
         if (required_size <= size)
         {
             info->writetime = font->writetime;
             info->size.QuadPart = font->data_size;
-            lstrcpyW( info->path, font->file );
+            lstrcpyW( info->path, path );
             ret = TRUE;
         }
         else RtlSetLastWin32Error( ERROR_INSUFFICIENT_BUFFER );
     }
 
     pthread_mutex_unlock( &font_lock );
-    if (needed) *needed = required_size;
+    if (needed && required_size) *needed = required_size;
     return ret;
 }
 

@@ -4508,9 +4508,17 @@ static void test_RealizationInfo(void)
 
         /* Test GetFontFileInfo() */
         /* invalid font id */
+        needed = 0xdead;
         SetLastError(0xdeadbeef);
         r = pGetFontFileInfo(0xabababab, 0, &file_info, sizeof(file_info), &needed);
         ok(r == 0 && GetLastError() == ERROR_INVALID_PARAMETER, "ret %d gle %ld\n", r, GetLastError());
+        ok(needed == 0xdead, "got size %Iu\n", needed);
+
+        /* invalid file index */
+        SetLastError(0xdeadbeef);
+        r = pGetFontFileInfo(fri->instance_id, 1, &file_info, sizeof(file_info), &needed);
+        ok(r == 0 && GetLastError() == ERROR_INVALID_PARAMETER, "ret %d gle %ld\n", r, GetLastError());
+        ok(needed == 0xdead, "got size %Iu\n", needed);
 
         needed = 0;
         r = pGetFontFileInfo(fri->instance_id, 0, &file_info, sizeof(file_info), &needed);
@@ -4519,6 +4527,10 @@ static void test_RealizationInfo(void)
         if (r)
         {
             ok(needed > 0 && needed < sizeof(file_info), "Unexpected required size.\n");
+            /* the size of the structure with one character, and the path with the terminating null */
+            ok(needed == sizeof(struct font_fileinfo) + (wcslen(file_info.path) + 1) * sizeof(WCHAR),
+               "got size %Iu for path %s\n", needed, debugstr_w(file_info.path));
+            ok(file_info.path[1] == ':', "got path %s\n", debugstr_w(file_info.path));
 
             h = CreateFileW(file_info.path, GENERIC_READ, FILE_SHARE_READ, NULL, OPEN_EXISTING, 0, NULL);
             ok(h != INVALID_HANDLE_VALUE, "Unable to open file %ld\n", GetLastError());
@@ -5221,6 +5233,8 @@ static void test_realization_info(const char *name, DWORD size, BOOL is_memory_r
     ret = pGetFontFileInfo(info.instance_id, 0, NULL, 0, &needed);
     ok(ret == 0 && GetLastError() == ERROR_INSUFFICIENT_BUFFER, "Unexpected return value %d, error %ld.\n",
         ret, GetLastError());
+
+    if (is_memory_resource) ok(needed == offsetof(struct font_fileinfo, path[1]), "Unexpected size %Iu.\n", needed);
 
     ret = pGetFontFileInfo(info.instance_id, 0, &file_info, 0, NULL);
     ok(ret == 0 && GetLastError() == ERROR_INSUFFICIENT_BUFFER, "Unexpected return value %d, error %ld.\n",
