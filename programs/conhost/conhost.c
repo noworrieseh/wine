@@ -2697,6 +2697,8 @@ static NTSTATUS console_input_ioctl( struct console *console, unsigned int code,
     case IOCTL_CONDRV_SET_MODE:
         if (in_size != sizeof(unsigned int) || *out_size) return STATUS_INVALID_PARAMETER;
         console->mode = *(unsigned int *)in_data;
+        if (console->mode & (ENABLE_INSERT_MODE | ENABLE_QUICK_EDIT_MODE)) console->mode |= ENABLE_EXTENDED_FLAGS;
+        update_window_mode( console );
         TRACE( "set %x mode\n", console->mode );
         return STATUS_SUCCESS;
 
@@ -3133,7 +3135,6 @@ int __cdecl wmain(int argc, WCHAR *argv[])
         STARTUPINFOW si;
         if (!init_window( &console )) return 1;
         GetStartupInfoW( &si );
-        set_console_title( &console, si.lpTitle, wcslen( si.lpTitle ) * sizeof(WCHAR) );
         ShowWindow( console.win, (si.dwFlags & STARTF_USESHOWWINDOW) ? si.wShowWindow : SW_SHOW );
     }
 

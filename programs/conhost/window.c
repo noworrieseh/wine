@@ -19,9 +19,14 @@
 
 #include <stdlib.h>
 
+#define COBJMACROS
 #include "conhost.h"
 
 #include <commctrl.h>
+#include <dwmapi.h>
+#include <shellapi.h>
+#include <shlobj.h>
+#include <uxtheme.h>
 #include <winreg.h>
 
 #include "wine/debug.h"
@@ -29,6 +34,8 @@
 WINE_DEFAULT_DEBUG_CHANNEL(console);
 
 #define WM_UPDATE_CONFIG  (WM_USER + 1)
+
+BOOLEAN WINAPI ShouldAppsUseDarkMode(void);
 
 enum update_state
 {
@@ -44,6 +51,10 @@ struct console_window
     HFONT             font;            /* font used for rendering, usually fixed */
     HMENU             popup_menu;      /* popup menu triggered by right mouse click */
     HBITMAP           cursor_bitmap;   /* bitmap used for the caret */
+    HICON             icon;
+    HICON             small_icon;
+    BOOL              dark_mode;       /* title bar and scroll bars are dark */
+    BOOL              quick_edit;      /* whether mouse ops are sent to app or used for content selection */
     BOOL              in_selection;    /* an area is being selected */
     COORD             selection_start; /* selection coordinates */
     COORD             selection_end;
@@ -51,7 +62,6 @@ struct console_window
     WCHAR            *config_key;      /* config registry key name */
     LONG              ext_leading;     /* external leading for font */
 
-    BOOL              quick_edit;      /* whether mouse ops are sent to app or used for content selection */
     unsigned int      menu_mask;       /* MK_CONTROL MK_SHIFT mask to drive submenu opening */
     COORD             win_pos;         /* position (in cells) of visible part of screen buffer in window */
     unsigned int      win_width;       /* size (in cells) of visible part of window (width & height) */
@@ -172,8 +182,7 @@ static void load_registry_key( HKEY key, struct console_config *config )
     RegQueryValueExW( key, L"FaceName", 0, &type, (BYTE *)&config->face_name, &count );
 
     count = sizeof(val);
-    if (!RegQueryValueExW( key, L"FontFamily", 0, &type, (BYTE *)&val, &count ) ||
-        !RegQueryValueExW( key, L"FontPitchFamily", 0, &type, (BYTE *)&val, &count ))
+    if (!RegQueryValueExW( key, L"FontFamily", 0, &type, (BYTE *)&val, &count ))
         config->font_pitch_family = val;
 
     count = sizeof(val);
@@ -199,7 +208,7 @@ static void load_registry_key( HKEY key, struct console_config *config )
         config->history_mode = val;
 
     count = sizeof(val);
-    if (!RegQueryValueExW( key, L"wszInsertMode", 0, &type, (BYTE *)&val, &count ))
+    if (!RegQueryValueExW( key, L"InsertMode", 0, &type, (BYTE *)&val, &count ))
         config->insert_mode = val;
 
     count = sizeof(val);
@@ -231,6 +240,37 @@ static void load_registry_key( HKEY key, struct console_config *config )
         config->win_height = HIWORD(val);
         config->win_width  = LOWORD(val);
     }
+}
+
+/* get the font that stands for the default TrueType font with the current code page */
+static BOOL get_default_font( WCHAR *face_name, DWORD size )
+{
+    static const WCHAR keyW[] = L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Console\\TrueTypeFont";
+    WCHAR code_page[12], name[LF_FACESIZE + 1];
+    const WCHAR *values[] = { code_page, L"00", L"0" };
+    unsigned int i;
+    DWORD count;
+
+    swprintf( code_page, ARRAY_SIZE(code_page), L"%u", GetOEMCP() );
+    for (i = 0; i < ARRAY_SIZE(values); i++)
+    {
+        count = sizeof(name);
+        if (RegGetValueW( HKEY_LOCAL_MACHINE, keyW, values[i], RRF_RT_REG_SZ, NULL, name, &count )) continue;
+        /* a star marks fonts that have no bold face */
+        lstrcpynW( face_name, name[0] == '*' ? name + 1 : name, size );
+        return TRUE;
+    }
+    return FALSE;
+}
+
+/* replace values that stand for a default */
+static void resolve_config( struct console_config *config )
+{
+    if (!wcscmp( config->face_name, L"__DefaultTTFont__" ) &&
+        !get_default_font( config->face_name, ARRAY_SIZE(config->face_name) ))
+        config->face_name[0] = 0;
+    if (!config->font_weight) config->font_weight = FW_NORMAL;
+    if (!config->font_pitch_family) config->font_pitch_family = FIXED_PITCH | FF_DONTCARE;
 }
 
 /* load config from registry */
@@ -287,6 +327,7 @@ static void load_config( const WCHAR *key_name, struct console_config *config )
         }
         RegCloseKey( key );
     }
+    resolve_config( config );
     TRACE( "%s\n", debugstr_config( config ));
 }
 
@@ -448,9 +489,13 @@ static void save_config( const WCHAR *key_name, const struct console_config *con
     RegCloseKey(key);
 }
 
-/* fill memory DC with current cells values */
-static void fill_mem_dc( struct console *console, const RECT *update )
+/* fill the memory DC, which holds the visible part of the screen buffer, with current cells values */
+static void fill_mem_dc( struct console *console, const RECT *cells )
 {
+    const RECT *win = &console->active->win;
+    RECT visible = { max( cells->left, win->left ), max( cells->top, win->top ),
+                     min( cells->right, win->right ), min( cells->bottom, win->bottom ) };
+    const RECT *update = &visible;
     unsigned int i, j, k;
     unsigned int attr;
     char_info_t *cell;
@@ -461,6 +506,8 @@ static void fill_mem_dc( struct console *console, const RECT *update )
     RECT r;
 
     if (!console->window->font || !console->window->bitmap)
+        return;
+    if (visible.left > visible.right || visible.top > visible.bottom)
         return;
 
     if (!(line = malloc( (update->right - update->left + 1) * sizeof(WCHAR))) ) return;
@@ -480,15 +527,15 @@ static void fill_mem_dc( struct console *console, const RECT *update )
                 line[k - i] = cell[k].ch;
                 dx[k - i] = console->active->font.width;
             }
-            ExtTextOutW( console->window->mem_dc, i * console->active->font.width,
-                         j * console->active->font.height, 0, NULL, line, k - i, dx );
+            ExtTextOutW( console->window->mem_dc, (i - win->left) * console->active->font.width,
+                         (j - win->top) * console->active->font.height, 0, NULL, line, k - i, dx );
             if (console->window->ext_leading &&
                 (brush = CreateSolidBrush( console->active->color_map[(attr >> 4) & 0x0F] )))
             {
-                r.left   = i * console->active->font.width;
-                r.top    = (j + 1) * console->active->font.height - console->window->ext_leading;
-                r.right  = k * console->active->font.width;
-                r.bottom = (j + 1) * console->active->font.height;
+                r.left   = (i - win->left) * console->active->font.width;
+                r.top    = (j - win->top + 1) * console->active->font.height - console->window->ext_leading;
+                r.right  = (k - win->left) * console->active->font.width;
+                r.bottom = (j - win->top + 1) * console->active->font.height;
                 FillRect( console->window->mem_dc, &r, brush );
                 DeleteObject( brush );
             }
@@ -543,6 +590,33 @@ static void shape_cursor( struct console *console )
     }
 }
 
+static void set_scroll_info( struct console *console, int bar, int size, int page, int pos )
+{
+    SCROLLINFO info = { .cbSize = sizeof(info), .fMask = SIF_RANGE | SIF_PAGE | SIF_POS };
+
+    info.nMax  = size - 1;
+    info.nPage = page;
+    info.nPos  = pos;
+    SetScrollInfo( console->win, bar, &info, TRUE );
+    ShowScrollBar( console->win, bar, size > page );
+}
+
+static BOOL create_window_bitmap( struct console *console, unsigned int width, unsigned int height )
+{
+    HBITMAP bitmap;
+    HDC dc;
+
+    if (!console->window->font || !(dc = GetDC( console->win ))) return FALSE;
+    bitmap = CreateCompatibleBitmap( dc, width * console->active->font.width, height * console->active->font.height );
+    ReleaseDC( console->win, dc );
+    if (!bitmap) return FALSE;
+
+    SelectObject( console->window->mem_dc, bitmap );
+    if (console->window->bitmap) DeleteObject( console->window->bitmap );
+    console->window->bitmap = bitmap;
+    return TRUE;
+}
+
 static void update_window( struct console *console )
 {
     unsigned int win_width, win_height;
@@ -552,98 +626,67 @@ static void update_window( struct console *console )
 
     console->window->update_state = UPDATE_BUSY;
 
-    if (console->window->sb_width != console->active->width ||
-        console->window->sb_height != console->active->height ||
-        (!console->window->bitmap && IsWindowVisible( console->win )))
-    {
-        console->window->sb_width  = console->active->width;
-        console->window->sb_height = console->active->height;
-
-        if (console->active->width && console->active->height && console->window->font)
-        {
-            HBITMAP bitmap;
-            HDC dc;
-            RECT r;
-
-            if (!(dc = GetDC( console->win ))) return;
-
-            bitmap = CreateCompatibleBitmap( dc,
-                                             console->active->width  * console->active->font.width,
-                                             console->active->height * console->active->font.height );
-            ReleaseDC( console->win, dc );
-            SelectObject( console->window->mem_dc, bitmap );
-
-            if (console->window->bitmap) DeleteObject( console->window->bitmap );
-            console->window->bitmap = bitmap;
-            SetRect( &r, 0, 0, console->active->width - 1, console->active->height - 1 );
-            fill_mem_dc( console, &r );
-        }
-
-        empty_update_rect( console->active, &console->window->update );
-        update_all = TRUE;
-    }
-
     /* compute window size from desired client size */
     win_width  = console->active->win.right - console->active->win.left + 1;
     win_height = console->active->win.bottom - console->active->win.top + 1;
 
-    if (update_all || win_width != console->window->win_width ||
+    if (console->window->sb_width != console->active->width ||
+        console->window->sb_height != console->active->height)
+    {
+        console->window->sb_width  = console->active->width;
+        console->window->sb_height = console->active->height;
+        update_all = TRUE;
+    }
+
+    if (!console->window->bitmap || win_width != console->window->win_width ||
         win_height != console->window->win_height)
+    {
+        create_window_bitmap( console, win_width, win_height );
+        update_all = TRUE;
+    }
+
+    if (update_all)
     {
         console->window->win_width  = win_width;
         console->window->win_height = win_height;
+
+        fill_mem_dc( console, &console->active->win );
+        empty_update_rect( console->active, &console->window->update );
 
         r.left   = r.top = 0;
         r.right  = win_width  * console->active->font.width;
         r.bottom = win_height * console->active->font.height;
         AdjustWindowRect( &r, GetWindowLongW( console->win, GWL_STYLE ), FALSE );
 
-        dx = dy = 0;
-        if (console->active->width > win_width)
-        {
-            dy = GetSystemMetrics( SM_CYHSCROLL );
-            SetScrollRange( console->win, SB_HORZ, 0, console->active->width - win_width, FALSE );
-            SetScrollPos( console->win, SB_VERT, console->active->win.top, FALSE );
-            ShowScrollBar( console->win, SB_HORZ, TRUE );
-        }
-        else
-        {
-            ShowScrollBar( console->win, SB_HORZ, FALSE );
-        }
+        set_scroll_info( console, SB_HORZ, console->active->width, win_width, console->active->win.left );
+        set_scroll_info( console, SB_VERT, console->active->height, win_height, console->active->win.top );
 
-        if (console->active->height > win_height)
-        {
-            dx = GetSystemMetrics( SM_CXVSCROLL );
-            SetScrollRange( console->win, SB_VERT, 0, console->active->height - win_height, FALSE );
-            SetScrollPos( console->win, SB_VERT, console->active->win.top, FALSE );
-            ShowScrollBar( console->win, SB_VERT, TRUE );
-        }
-        else
-            ShowScrollBar( console->win, SB_VERT, FALSE );
-
-        dx += r.right - r.left;
-        dy += r.bottom - r.top;
-        SetWindowPos( console->win, 0, 0, 0, dx, dy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE );
+        dx = r.right - r.left;
+        dy = r.bottom - r.top;
+        if (console->active->width > win_width)   dy += GetSystemMetrics( SM_CYHSCROLL );
+        if (console->active->height > win_height) dx += GetSystemMetrics( SM_CXVSCROLL );
+        /* a maximized window stays as large as the screen, WM_ERASEBKGND fills what is left */
+        if (!(GetWindowLongW( console->win, GWL_STYLE ) & (WS_MAXIMIZE | WS_MINIMIZE)))
+            SetWindowPos( console->win, 0, 0, 0, dx, dy, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE );
 
         SystemParametersInfoW( SPI_GETWORKAREA, 0, &r, 0 );
         console->active->max_width  = (r.right - r.left) / console->active->font.width;
         console->active->max_height = (r.bottom - r.top - GetSystemMetrics( SM_CYCAPTION )) /
             console->active->font.height;
 
-        InvalidateRect( console->win, NULL, FALSE );
+        InvalidateRect( console->win, NULL, TRUE );
         UpdateWindow( console->win );
-        update_all = TRUE;
     }
     else if (console->active->win.left != console->window->win_pos.X ||
              console->active->win.top  != console->window->win_pos.Y)
     {
-        ScrollWindow( console->win,
-                      (console->window->win_pos.X - console->active->win.left) * console->active->font.width,
-                      (console->window->win_pos.Y - console->active->win.top)  * console->active->font.height,
-                      NULL, NULL );
-        SetScrollPos( console->win, SB_HORZ, console->active->win.left, TRUE );
-        SetScrollPos( console->win, SB_VERT, console->active->win.top, TRUE );
+        fill_mem_dc( console, &console->active->win );
+        empty_update_rect( console->active, &console->window->update );
+
+        set_scroll_info( console, SB_HORZ, console->active->width, win_width, console->active->win.left );
+        set_scroll_info( console, SB_VERT, console->active->height, win_height, console->active->win.top );
         InvalidateRect( console->win, NULL, FALSE );
+        UpdateWindow( console->win );
     }
 
     console->window->win_pos.X = console->active->win.left;
@@ -1059,43 +1102,51 @@ static void paste_clipboard( struct console *console )
     h = GetClipboardData( CF_UNICODETEXT );
     if (h && (ptr = GlobalLock( h )))
     {
-        unsigned int i, len = GlobalSize(h) / sizeof(WCHAR);
-        INPUT_RECORD ir[2];
+        unsigned int i, count = 0, len = wcsnlen( ptr, GlobalSize(h) / sizeof(WCHAR) );
+        INPUT_RECORD *ir = calloc( len * 2, sizeof(*ir) );
         SHORT sh;
 
-        ir[0].EventType = KEY_EVENT;
-        ir[0].Event.KeyEvent.wRepeatCount = 0;
-        ir[0].Event.KeyEvent.dwControlKeyState = 0;
-        ir[0].Event.KeyEvent.bKeyDown = TRUE;
-
         /* generate the corresponding input records */
-        for (i = 0; i < len; i++)
+        for (i = 0; ir && i < len; i++)
         {
+            /* the enter key stands for the whole line end */
+            if (ptr[i] == '\n' && i && ptr[i - 1] == '\r') continue;
+
             /* FIXME: the modifying keys are not generated (shift, ctrl...) */
             sh = VkKeyScanW( ptr[i] );
-            ir[0].Event.KeyEvent.wVirtualKeyCode   = LOBYTE(sh);
-            ir[0].Event.KeyEvent.wVirtualScanCode  = MapVirtualKeyW( LOBYTE(sh), 0 );
-            ir[0].Event.KeyEvent.uChar.UnicodeChar = ptr[i];
+            ir[count].EventType = KEY_EVENT;
+            ir[count].Event.KeyEvent.bKeyDown          = TRUE;
+            ir[count].Event.KeyEvent.wVirtualKeyCode   = LOBYTE(sh);
+            ir[count].Event.KeyEvent.wVirtualScanCode  = MapVirtualKeyW( LOBYTE(sh), 0 );
+            ir[count].Event.KeyEvent.uChar.UnicodeChar = ptr[i];
 
-            ir[1] = ir[0];
-            ir[1].Event.KeyEvent.bKeyDown = FALSE;
-
-            write_console_input( console, ir, 2, i == len - 1 );
+            ir[count + 1] = ir[count];
+            ir[count + 1].Event.KeyEvent.bKeyDown = FALSE;
+            count += 2;
         }
+        write_console_input( console, ir, count, TRUE );
+        free( ir );
         GlobalUnlock( h );
     }
 
     CloseClipboard();
 }
 
-/* handle keys while selecting an area */
-static void handle_selection_key( struct console *console, BOOL down, WPARAM wparam, LPARAM lparam )
+static void end_selection( struct console *console, BOOL copy )
+{
+    update_selection( console, 0 );
+    console->window->in_selection = FALSE;
+    if (copy) copy_selection( console );
+}
+
+/* handle keys while selecting an area; returns FALSE for a key that ended the selection and still goes to the application */
+static BOOL handle_selection_key( struct console *console, BOOL down, WPARAM wparam, LPARAM lparam )
 {
     BYTE key_state[256];
     COORD c1, c2;
     DWORD state;
 
-    if (!down) return;
+    if (!down) return TRUE;
     state = get_ctrl_state( key_state ) & ~(CAPSLOCK_ON|NUMLOCK_ON|SCROLLLOCK_ON);
 
     switch (state)
@@ -1104,34 +1155,35 @@ static void handle_selection_key( struct console *console, BOOL down, WPARAM wpa
         switch (wparam)
         {
         case VK_RETURN:
-            console->window->in_selection = FALSE;
-            update_selection( console, 0 );
-            copy_selection( console );
-            return;
+            end_selection( console, TRUE );
+            return TRUE;
+        case VK_ESCAPE:
+            end_selection( console, FALSE );
+            return TRUE;
         case VK_RIGHT:
             c1 = console->window->selection_start;
             c2 = console->window->selection_end;
             c1.X++; c2.X++;
             move_selection( console, c1, c2 );
-            return;
+            return TRUE;
         case VK_LEFT:
             c1 = console->window->selection_start;
             c2 = console->window->selection_end;
             c1.X--; c2.X--;
             move_selection( console, c1, c2 );
-            return;
+            return TRUE;
         case VK_UP:
             c1 = console->window->selection_start;
             c2 = console->window->selection_end;
             c1.Y--; c2.Y--;
             move_selection( console, c1, c2 );
-            return;
+            return TRUE;
         case VK_DOWN:
             c1 = console->window->selection_start;
             c2 = console->window->selection_end;
             c1.Y++; c2.Y++;
             move_selection( console, c1, c2 );
-            return;
+            return TRUE;
         }
         break;
     case SHIFT_PRESSED:
@@ -1142,34 +1194,42 @@ static void handle_selection_key( struct console *console, BOOL down, WPARAM wpa
             c2 = console->window->selection_end;
             c2.X++;
             move_selection( console, c1, c2 );
-            return;
+            return TRUE;
         case VK_LEFT:
             c1 = console->window->selection_start;
             c2 = console->window->selection_end;
             c2.X--;
             move_selection( console, c1, c2 );
-            return;
+            return TRUE;
         case VK_UP:
             c1 = console->window->selection_start;
             c2 = console->window->selection_end;
             c2.Y--;
             move_selection( console, c1, c2 );
-            return;
+            return TRUE;
         case VK_DOWN:
             c1 = console->window->selection_start;
             c2 = console->window->selection_end;
             c2.Y++;
             move_selection( console, c1, c2 );
-            return;
+            return TRUE;
+        }
+        break;
+    case LEFT_CTRL_PRESSED:
+    case RIGHT_CTRL_PRESSED:
+        if (wparam == 'C' || wparam == VK_INSERT)
+        {
+            end_selection( console, TRUE );
+            return TRUE;
         }
         break;
     }
 
-    if (wparam < VK_SPACE)  /* Shift, Alt, Ctrl, Num Lock etc. */
-        return;
+    if (wparam >= VK_SHIFT && wparam <= VK_CAPITAL)
+        return TRUE;
 
-    update_selection( console, 0 );
-    console->window->in_selection = FALSE;
+    end_selection( console, FALSE );
+    return FALSE;
 }
 
 /* generate input_record from windows WM_KEYUP/WM_KEYDOWN messages */
@@ -1763,7 +1823,6 @@ static void apply_config( struct console *console, const struct console_config *
         change_screen_buffer_size( console->active, config->sb_width, config->sb_height );
 
     console->window->menu_mask     = config->menu_mask;
-    console->window->quick_edit    = config->quick_edit;
     console->window->close_on_exit = config->close_on_exit;
 
     console->edition_mode = config->edition_mode;
@@ -1800,6 +1859,15 @@ static void apply_config( struct console *console, const struct console_config *
         console->mode |= ENABLE_INSERT_MODE|ENABLE_EXTENDED_FLAGS;
     else
         console->mode &= ~ENABLE_INSERT_MODE;
+
+    if (console->window->quick_edit != config->quick_edit)
+    {
+        if (config->quick_edit)
+            console->mode |= ENABLE_QUICK_EDIT_MODE|ENABLE_EXTENDED_FLAGS;
+        else
+            console->mode &= ~ENABLE_QUICK_EDIT_MODE;
+        console->window->quick_edit = config->quick_edit;
+    }
 
     console->active->cursor_size = config->cursor_size;
     console->active->cursor_visible = config->cursor_visible;
@@ -2032,6 +2100,35 @@ static BOOL fill_menu( HMENU menu, BOOL sep )
     return TRUE;
 }
 
+/* the title bar and the scroll bars follow the color mode for apps */
+static void update_dark_mode( struct console *console )
+{
+    HIGHCONTRASTW contrast = { sizeof(contrast) };
+    BOOL dark = ShouldAppsUseDarkMode();
+
+    if (SystemParametersInfoW( SPI_GETHIGHCONTRAST, sizeof(contrast), &contrast, 0 ) &&
+        (contrast.dwFlags & HCF_HIGHCONTRASTON))
+        dark = FALSE;
+
+    if (dark == console->window->dark_mode) return;
+    console->window->dark_mode = dark;
+    TRACE( "%d\n", dark );
+    DwmSetWindowAttribute( console->win, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark) );
+    SetWindowTheme( console->win, dark ? L"DarkMode_Explorer" : NULL, NULL );
+}
+
+static BOOL is_quick_edit( const struct console *console )
+{
+    return console->window && console->window->quick_edit;
+}
+
+/* the application has set a new input mode */
+void update_window_mode( struct console *console )
+{
+    if (console->window && (console->mode & ENABLE_EXTENDED_FLAGS))
+        console->window->quick_edit = !!(console->mode & ENABLE_QUICK_EDIT_MODE);
+}
+
 static LRESULT window_create( HWND hwnd, const CREATESTRUCTW *create )
 {
     struct console *console = create->lpCreateParams;
@@ -2087,10 +2184,7 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
             BitBlt( ps.hdc, 0, 0,
                     (console->active->win.right - console->active->win.left + 1) * console->active->font.width,
                     (console->active->win.bottom - console->active->win.top + 1) * console->active->font.height,
-                    console->window->mem_dc,
-                    console->active->win.left * console->active->font.width,
-                    console->active->win.top  * console->active->font.height,
-                    SRCCOPY );
+                    console->window->mem_dc, 0, 0, SRCCOPY );
             if (console->window->in_selection) update_selection( console, ps.hdc );
             EndPaint( console->win, &ps );
             break;
@@ -2098,20 +2192,41 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
 
     case WM_SHOWWINDOW:
         if (!console->window) break;
-        if (wparam)
-            update_window( console );
-        else
-        {
-            if (console->window->bitmap) DeleteObject( console->window->bitmap );
-            console->window->bitmap = NULL;
-        }
+        if (wparam) update_window( console );
         break;
+
+    case WM_ERASEBKGND:
+        {
+            unsigned int attr = console->active->attr;
+            HBRUSH brush;
+            RECT r;
+
+            if (!console->window) return DefWindowProcW( hwnd, msg, wparam, lparam );
+            GetClientRect( hwnd, &r );
+            /* WM_PAINT draws the cells */
+            ExcludeClipRect( (HDC)wparam, 0, 0, console->window->win_width * console->active->font.width,
+                             console->window->win_height * console->active->font.height );
+            if ((brush = CreateSolidBrush( console->active->color_map[(attr >> 4) & 0x0F] )))
+            {
+                FillRect( (HDC)wparam, &r, brush );
+                DeleteObject( brush );
+            }
+            return TRUE;
+        }
+
+    case WM_SETTINGCHANGE:
+        if (console->window && lparam && !wcscmp( (const WCHAR *)lparam, L"ImmersiveColorSet" ))
+            update_dark_mode( console );
+        return DefWindowProcW( hwnd, msg, wparam, lparam );
+
+    case WM_THEMECHANGED:
+        if (console->window && !wparam) update_dark_mode( console );
+        return DefWindowProcW( hwnd, msg, wparam, lparam );
 
     case WM_KEYDOWN:
     case WM_KEYUP:
-        if (console->window && console->window->in_selection)
-            handle_selection_key( console, msg == WM_KEYDOWN, wparam, lparam );
-        else
+        if (!console->window || !console->window->in_selection ||
+            !handle_selection_key( console, msg == WM_KEYDOWN, wparam, lparam ))
             record_key_input( console, msg == WM_KEYDOWN, wparam, lparam );
         break;
 
@@ -2121,19 +2236,18 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         break;
 
     case WM_CHAR:
-        if (console->window && console->window->in_selection)
-            handle_selection_key( console, TRUE, LOBYTE( VkKeyScanW( (WCHAR)wparam ) ), lparam );
-        else
+        if (!console->window || !console->window->in_selection ||
+            !handle_selection_key( console, TRUE, LOBYTE( VkKeyScanW( (WCHAR)wparam ) ), lparam ))
             record_char_input( console, (WCHAR)wparam, lparam );
         break;
 
     case WM_LBUTTONDOWN:
-        if (console->window && (console->window->quick_edit || console->window->in_selection))
+        if (console->window && (is_quick_edit( console ) || console->window->in_selection))
         {
             if (console->window->in_selection)
                 update_selection( console, 0 );
 
-            if (console->window->quick_edit && console->window->in_selection)
+            if (is_quick_edit( console ) && console->window->in_selection)
             {
                 console->window->in_selection = FALSE;
             }
@@ -2153,7 +2267,7 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         break;
 
     case WM_MOUSEMOVE:
-        if (console->window && (console->window->quick_edit || console->window->in_selection))
+        if (console->window && (is_quick_edit( console ) || console->window->in_selection))
         {
             if (GetCapture() == console->win && console->window->in_selection &&
                 (wparam & MK_LBUTTON))
@@ -2169,7 +2283,7 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         break;
 
     case WM_LBUTTONUP:
-        if (console->window && (console->window->quick_edit || console->window->in_selection))
+        if (console->window && (is_quick_edit( console ) || console->window->in_selection))
         {
             if (GetCapture() == console->win && console->window->in_selection)
             {
@@ -2185,7 +2299,12 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         break;
 
     case WM_RBUTTONDOWN:
-        if (console->window && (wparam & (MK_CONTROL|MK_SHIFT)) == console->window->menu_mask)
+        if (is_quick_edit( console ) && !(wparam & (MK_CONTROL|MK_SHIFT)))
+        {
+            if (console->window->in_selection) end_selection( console, TRUE );
+            else paste_clipboard( console );
+        }
+        else if (console->window && (wparam & (MK_CONTROL|MK_SHIFT)) == console->window->menu_mask)
         {
             POINT       pt;
             pt.x = (short)LOWORD(lparam);
@@ -2202,6 +2321,7 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         break;
 
     case WM_RBUTTONUP:
+        if (is_quick_edit( console )) break;
         /* no need to track for rbutton up when opening the popup... the event will be
          * swallowed by TrackPopupMenu */
     case WM_MBUTTONDOWN:
@@ -2230,7 +2350,7 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
         break;
 
     case WM_SIZE:
-        if (console->window && console->window->update_state != UPDATE_BUSY)
+        if (console->window && console->window->update_state != UPDATE_BUSY && wparam != SIZE_MINIMIZED)
             resize_window( console,
                            max( LOWORD(lparam) / console->active->font.width, 20 ),
                            max( HIWORD(lparam) / console->active->font.height, 20 ));
@@ -2338,11 +2458,7 @@ static LRESULT WINAPI window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lp
             break;
         case IDS_COPY:
             if (console->window->in_selection)
-            {
-                console->window->in_selection = FALSE;
-                update_selection( console, 0 );
-                copy_selection( console );
-            }
+                end_selection( console, TRUE );
             break;
         case IDS_PASTE:
             paste_clipboard( console );
@@ -2397,12 +2513,107 @@ void update_window_region( struct console *console, const RECT *update )
     update_window_config( console, TRUE );
 }
 
+/* open the shortcut that the console was started from; its path was passed as title */
+static IShellLinkW *open_start_link( const STARTUPINFOW *si )
+{
+    IPersistFile *file;
+    IShellLinkW *link;
+    HRESULT hr;
+
+    if (!(si->dwFlags & STARTF_TITLEISLINKNAME) || !si->lpTitle) return NULL;
+    if (FAILED(CoInitializeEx( NULL, COINIT_APARTMENTTHREADED ))) return NULL;
+    if (FAILED(CoCreateInstance( &CLSID_ShellLink, NULL, CLSCTX_INPROC_SERVER, &IID_IShellLinkW, (void **)&link )))
+        return NULL;
+    if (SUCCEEDED(hr = IShellLinkW_QueryInterface( link, &IID_IPersistFile, (void **)&file )))
+    {
+        hr = IPersistFile_Load( file, si->lpTitle, STGM_READ );
+        IPersistFile_Release( file );
+    }
+    if (hr == S_OK) return link;
+    WARN( "can't load %s, %#lx\n", debugstr_w( si->lpTitle ), hr );
+    IShellLinkW_Release( link );
+    return NULL;
+}
+
+/* get the title of a new console: for a shortcut the name that it has in the shell */
+static WCHAR *get_initial_title( const STARTUPINFOW *si, IShellLinkW *link )
+{
+    SHFILEINFOW info;
+
+    if (link && SHGetFileInfoW( si->lpTitle, 0, &info, sizeof(info), SHGFI_DISPLAYNAME ) && info.szDisplayName[0])
+        return wcsdup( info.szDisplayName );
+    return wcsdup( si->lpTitle ? si->lpTitle : L"" );
+}
+
+/* applications get the original title, and settings are stored, with %SystemRoot% in place of the Windows directory */
+static WCHAR *get_original_title( const WCHAR *title )
+{
+    static const WCHAR rootW[] = L"%SystemRoot%";
+    WCHAR dir[MAX_PATH], *ret;
+    unsigned int len = GetWindowsDirectoryW( dir, ARRAY_SIZE(dir) );
+
+    if (!len || len >= ARRAY_SIZE(dir) || wcsnicmp( title, dir, len ) || (title[len] && title[len] != '\\'))
+        return wcsdup( title );
+    if (!(ret = malloc( sizeof(rootW) + wcslen( title + len ) * sizeof(WCHAR) ))) return NULL;
+    wcscpy( ret, rootW );
+    wcscat( ret, title + len );
+    return ret;
+}
+
+static HICON extract_icon( const WCHAR *path, int index, int metric_x, int metric_y )
+{
+    HICON icon = 0;
+
+    if (PrivateExtractIconsW( path, index, GetSystemMetrics( metric_x ), GetSystemMetrics( metric_y ),
+                              &icon, NULL, 1, 0 ) == 1) return icon;
+    return 0;
+}
+
+/* get the program that has created the console */
+static BOOL get_client_path( WCHAR *path, DWORD size )
+{
+    PROCESS_BASIC_INFORMATION info;
+    HANDLE process;
+    BOOL ret;
+
+    if (NtQueryInformationProcess( GetCurrentProcess(), ProcessBasicInformation, &info, sizeof(info), NULL ) ||
+        !(process = OpenProcess( PROCESS_QUERY_LIMITED_INFORMATION, FALSE, info.InheritedFromUniqueProcessId )))
+        return FALSE;
+    ret = QueryFullProcessImageNameW( process, 0, path, &size );
+    CloseHandle( process );
+    return ret;
+}
+
+/* use the icon of the shortcut or else of the program */
+static void set_window_icons( struct console *console, IShellLinkW *link )
+{
+    WCHAR path[MAX_PATH], buffer[MAX_PATH];
+    int index = 0;
+
+    path[0] = 0;
+    if (link && IShellLinkW_GetIconLocation( link, buffer, ARRAY_SIZE(buffer), &index ) == S_OK && buffer[0])
+        ExpandEnvironmentStringsW( buffer, path, ARRAY_SIZE(path) );
+    if (!path[0])
+    {
+        index = 0;
+        if (!get_client_path( path, ARRAY_SIZE(path) )) return;
+    }
+
+    TRACE( "%s,%d\n", debugstr_w( path ), index );
+    console->window->icon = extract_icon( path, index, SM_CXICON, SM_CYICON );
+    console->window->small_icon = extract_icon( path, index, SM_CXSMICON, SM_CYSMICON );
+    if (console->window->icon) SendMessageW( console->win, WM_SETICON, ICON_BIG, (LPARAM)console->window->icon );
+    if (console->window->small_icon) SendMessageW( console->win, WM_SETICON, ICON_SMALL, (LPARAM)console->window->small_icon );
+}
+
 BOOL init_window( struct console *console )
 {
     struct console_config config;
     WNDCLASSW wndclass;
     STARTUPINFOW si;
     CHARSETINFO ci;
+    IShellLinkW *link;
+    WCHAR *p;
 
     static struct console_window console_window;
 
@@ -2413,15 +2624,13 @@ BOOL init_window( struct console *console )
     console->window->ui_charset = ci.ciCharset;
 
     GetStartupInfoW(&si);
-    if (si.lpTitle)
-    {
-        size_t i, title_len = wcslen( si.lpTitle );
-        if (!(console->window->config_key = malloc( (title_len + 1) * sizeof(WCHAR) )))
-            return FALSE;
-        for (i = 0; i < title_len; i++)
-            console->window->config_key[i] = si.lpTitle[i] == '\\' ? '_' : si.lpTitle[i];
-        console->window->config_key[title_len] = 0;
-    }
+    link = open_start_link( &si );
+
+    if (!(console->title = get_initial_title( &si, link )) ||
+        !(console->title_orig = get_original_title( console->title )) ||
+        !(console->window->config_key = wcsdup( console->title_orig )))
+        return FALSE;
+    for (p = console->window->config_key; *p; p++) if (*p == '\\') *p = '_';
 
     load_config( console->window->config_key, &config );
     if (si.dwFlags & STARTF_USECOUNTCHARS)
@@ -2437,18 +2646,23 @@ BOOL init_window( struct console *console )
     wndclass.cbClsExtra    = 0;
     wndclass.cbWndExtra    = sizeof(DWORD_PTR);
     wndclass.hInstance     = GetModuleHandleW(NULL);
-    wndclass.hIcon         = LoadIconW( 0, (const WCHAR *)IDI_WINLOGO );
+    wndclass.hIcon         = LoadIconW( 0, (const WCHAR *)IDI_APPLICATION );
     wndclass.hCursor       = LoadCursorW( 0, (const WCHAR *)IDC_ARROW );
     wndclass.hbrBackground = GetStockObject( BLACK_BRUSH );
     wndclass.lpszMenuName  = NULL;
     wndclass.lpszClassName = L"WineConsoleClass";
     RegisterClassW(&wndclass);
 
-    if (!CreateWindowW( wndclass.lpszClassName, NULL,
+    if (!CreateWindowW( wndclass.lpszClassName, console->title,
                         WS_OVERLAPPED|WS_CAPTION|WS_SYSMENU|WS_THICKFRAME|WS_MINIMIZEBOX|
                         WS_MAXIMIZEBOX|WS_HSCROLL|WS_VSCROLL, CW_USEDEFAULT, CW_USEDEFAULT,
                         0, 0, 0, 0, wndclass.hInstance, console ))
         return FALSE;
+
+    console->window->quick_edit = !!(console->mode & ENABLE_QUICK_EDIT_MODE);
+    update_dark_mode( console );
+    set_window_icons( console, link );
+    if (link) IShellLinkW_Release( link );
 
     if (!config.face_name[0])
         set_first_font( console, &config );
