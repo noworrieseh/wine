@@ -866,7 +866,7 @@ static HRESULT WINAPI ApplicationAssociationRegistration_QueryCurrentDefault(IAp
                                                                              ASSOCIATIONTYPE type, ASSOCIATIONLEVEL level, LPWSTR *association)
 {
     IApplicationAssociationRegistrationImpl *This = impl_from_IApplicationAssociationRegistration(iface);
-    WCHAR path[MAX_PATH];
+    WCHAR path[MAX_PATH], progid[MAX_PATH];
     DWORD ret, keytype, size;
     HKEY hkey = NULL;
     HRESULT hr = HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION);
@@ -885,6 +885,12 @@ static HRESULT WINAPI ApplicationAssociationRegistration_QueryCurrentDefault(IAp
 
     if(type == AT_FILEEXTENSION)
     {
+        /* the user's choice comes before the registration of the file type */
+        swprintf( path, ARRAY_SIZE(path), L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\%s\\UserChoice", query );
+        size = sizeof(progid);
+        if(level != AL_MACHINE && !RegGetValueW(HKEY_CURRENT_USER, path, L"ProgId", RRF_RT_REG_SZ, NULL, progid, &size))
+            return SHStrDupW(progid, association);
+
         ret = RegOpenKeyExW(HKEY_CLASSES_ROOT, query, 0, KEY_READ, &hkey);
         if(ret == ERROR_SUCCESS)
         {

@@ -284,6 +284,39 @@ static void test_IApplicationAssociationRegistration_QueryCurrentDefault(IApplic
     CoTaskMemFree(assocprog);
 }
 
+static void test_user_choice(IApplicationAssociationRegistration *appreg)
+{
+    static const WCHAR ext_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.winetest";
+    static const WCHAR choice_key[] = L"Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\FileExts\\.winetest\\UserChoice";
+    static const WCHAR progidW[] = L"winetest.choice";
+    WCHAR *prog;
+    HRESULT hr;
+    LSTATUS ret;
+
+    prog = (WCHAR *)0xdeadbeef;
+    hr = IApplicationAssociationRegistration_QueryCurrentDefault(appreg, L".winetest", AT_FILEEXTENSION, AL_EFFECTIVE, &prog);
+    ok(hr == HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION), "got 0x%lx\n", hr);
+    ok(!prog, "got %p\n", prog);
+
+    ret = RegSetKeyValueW(HKEY_CURRENT_USER, choice_key, L"ProgId", REG_SZ, progidW, sizeof(progidW));
+    ok(!ret, "got error %ld\n", ret);
+
+    /* Windows 8+ ignores a choice that has no valid hash */
+    prog = NULL;
+    hr = IApplicationAssociationRegistration_QueryCurrentDefault(appreg, L".winetest", AT_FILEEXTENSION, AL_EFFECTIVE, &prog);
+    ok(hr == S_OK || broken(hr == HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION)), "got 0x%lx\n", hr);
+    if (hr == S_OK) ok(!lstrcmpW(prog, progidW), "got %s\n", wine_dbgstr_w(prog));
+    CoTaskMemFree(prog);
+
+    /* it's not a choice for the machine */
+    prog = NULL;
+    hr = IApplicationAssociationRegistration_QueryCurrentDefault(appreg, L".winetest", AT_FILEEXTENSION, AL_MACHINE, &prog);
+    ok(hr == HRESULT_FROM_WIN32(ERROR_NO_ASSOCIATION), "got 0x%lx\n", hr);
+    ok(!prog, "got %p\n", prog);
+
+    RegDeleteTreeW(HKEY_CURRENT_USER, ext_key);
+}
+
 START_TEST(assoc)
 {
     IQueryAssociations *qa;
@@ -312,6 +345,7 @@ START_TEST(assoc)
     {
         test_IApplicationAssociationRegistration_QueryInterface(appreg);
         test_IApplicationAssociationRegistration_QueryCurrentDefault(appreg);
+        test_user_choice(appreg);
 
         IApplicationAssociationRegistration_Release(appreg);
     }
