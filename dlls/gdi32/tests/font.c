@@ -8318,6 +8318,24 @@ static void test_variable_font(void)
         { L"WineTestVariable Condensed", L"WineTestVariable Bold Condensed", L"Bold Condensed", 700, 0x60, 360 },
         { L"WineTestVariable Light Condensed", L"WineTestVariable Light Condensed", L"Light Condensed", 300, 0x40, 160 },
     };
+    /* the nearest weight is chosen, and a font is made bold if it is at least 200 too light */
+    static const struct
+    {
+        const WCHAR *family;
+        int weight, index, simulations;
+    }
+    weight_tests[] =
+    {
+        { L"WineTestVariable",         0, 1, 0 },
+        { L"WineTestVariable",       100, 1, 0 },
+        { L"WineTestVariable",       500, 1, 0 },
+        { L"WineTestVariable",       600, 1, 1 },
+        { L"WineTestVariable",       650, 3, 0 },
+        { L"WineTestVariable",       900, 3, 0 },
+        { L"WineTestVariable Light", 450, 0, 0 },
+        { L"WineTestVariable Light", 500, 0, 1 },
+        { L"WineTestVariable Light", 900, 0, 1 },
+    };
     BOOL (WINAPI *pGetFontRealizationInfo)(HDC, struct font_realization_info *);
     struct font_realization_info info;
     OUTLINETEXTMETRICW *otm;
@@ -8394,6 +8412,25 @@ static void test_variable_font(void)
             ok( !info.simulations, "got simulations %#x\n", info.simulations );
         }
 
+        DeleteObject( SelectObject( hdc, old_font ));
+        winetest_pop_context();
+    }
+
+    for (i = 0; pGetFontRealizationInfo && i < ARRAY_SIZE(weight_tests); i++)
+    {
+        winetest_push_context( "%s, %d", wine_dbgstr_w( weight_tests[i].family ), weight_tests[i].weight );
+        memset( &lf, 0, sizeof(lf) );
+        lf.lfHeight = -100;
+        lf.lfWeight = weight_tests[i].weight;
+        wcscpy( lf.lfFaceName, weight_tests[i].family );
+        font = CreateFontIndirectW( &lf );
+        old_font = SelectObject( hdc, font );
+        memset( &info, 0, sizeof(info) );
+        info.size = sizeof(info);
+        ret = pGetFontRealizationInfo( hdc, &info );
+        ok( ret, "GetFontRealizationInfo failed\n" );
+        ok( info.face_index == weight_tests[i].index, "got index %u\n", info.face_index );
+        ok( info.simulations == weight_tests[i].simulations, "got simulations %#x\n", info.simulations );
         DeleteObject( SelectObject( hdc, old_font ));
         winetest_pop_context();
     }

@@ -895,6 +895,25 @@ static const struct tt_stat_axis *get_stat_axis( const struct tt_stat *stat, UIN
                                          index * GET_BE_WORD( stat->axis_size ));
 }
 
+/* index of an axis from its position in the names of the styles */
+static UINT get_ordered_stat_axis( const struct tt_stat *stat, UINT position )
+{
+    UINT i, j, count, axis_count = GET_BE_WORD( stat->axis_count );
+
+    for (i = 0; i < axis_count; i++)
+    {
+        USHORT ordering = GET_BE_WORD( get_stat_axis( stat, i )->ordering );
+
+        for (j = count = 0; j < axis_count; j++)
+        {
+            USHORT other = GET_BE_WORD( get_stat_axis( stat, j )->ordering );
+            if (other < ordering || (other == ordering && j < i)) count++;
+        }
+        if (count == position) break;
+    }
+    return i;
+}
+
 static const struct tt_stat_value *get_stat_value( const struct tt_stat *stat, UINT32 len, UINT index )
 {
     UINT32 base = GET_BE_DWORD( stat->value_offsets ), size;
@@ -1048,8 +1067,7 @@ BOOL opentype_get_instance( const void *data, size_t size, const struct ttc_sfnt
     {
         BOOL in_family = TRUE;
 
-        for (i = 0; i < axis_count; i++) if (GET_BE_WORD( get_stat_axis( stat, i )->ordering ) == order) break;
-        if (i == axis_count) continue;
+        i = get_ordered_stat_axis( stat, order );
         axis = get_stat_axis( stat, i );
 
         if (multi)

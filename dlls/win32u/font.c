@@ -2265,13 +2265,37 @@ static int get_bitmap_penalty( const struct gdi_font_face *face, const LOGFONTW 
     return penalty;
 }
 
+/* Windows makes a font bold if it is asked for a weight that is at least this much higher. */
+#define FAKE_BOLD_WEIGHT 200
+
+static BOOL needs_fake_bold( const struct gdi_font_face *face, const LOGFONTW *lf )
+{
+    return !(face->ntmFlags & NTM_BOLD) && lf->lfWeight >= (int)face->weight + FAKE_BOLD_WEIGHT;
+}
+
+/* How badly an outline font matches the requested weight and slant. The nearest weight is the best one, where
+ * a font that is made bold counts as heavier. The slant and simulated bold only matter for similar weights. */
+static int get_style_penalty( const struct gdi_font_face *face, const LOGFONTW *lf )
+{
+    int weight = face->weight, penalty = 0;
+
+    if (needs_fake_bold( face, lf ))
+    {
+        weight += FAKE_BOLD_WEIGHT;
+        penalty += 5;
+    }
+    penalty += abs( (lf->lfWeight ? lf->lfWeight : FW_NORMAL) - weight );
+    if (!(face->ntmFlags & NTM_ITALIC) != !lf->lfItalic) penalty += 10;
+    return penalty;
+}
+
 static struct gdi_font_face *find_best_matching_face( const struct gdi_font_family *family,
                                                       const LOGFONTW *lf, FONTSIGNATURE fs,
                                                       BOOL can_use_bitmap )
 {
-    struct gdi_font_face *face = NULL, *best = NULL, *best_bitmap = NULL;
+    struct gdi_font_face *face = NULL, *best = NULL, *best_bitmap = NULL, *best_outline = NULL;
     unsigned int best_score = 4;
-    int best_penalty = 0;
+    int best_penalty = 0, best_outline_penalty = 0;
     int it = !!lf->lfItalic;
     int bd = lf->lfWeight > 550;
 
@@ -2295,14 +2319,24 @@ static struct gdi_font_face *find_best_matching_face( const struct gdi_font_fami
                 best_bitmap = face;
             }
         }
-        if (score > best_score) continue;
+        else
+        {
+            int penalty = get_style_penalty( face, lf );
+
+            if (!best_outline || penalty < best_outline_penalty)
+            {
+                best_outline_penalty = penalty;
+                best_outline = face;
+            }
+        }
+        /* choose between bitmap and outline fonts */
+        if (score > best_score || (best && best->scalable && !best_score)) continue;
         TRACE( "(it=%d, bd=%d) is selected for (it=%d, bd=%d)\n", italic, bold, it, bd );
         best_score = score;
         best = face;
-        if (best->scalable && best_score == 0) break;
     }
     if (!best) return NULL;
-    return best->scalable ? best : best_bitmap;
+    return best->scalable ? best_outline : best_bitmap;
 }
 
 static struct gdi_font_face *find_matching_face_by_name( const WCHAR *name, const WCHAR *subst,
@@ -2576,7 +2610,7 @@ static struct gdi_font *create_gdi_font( const struct gdi_font_face *face, const
     font->fs = face->fs;
     font->lf = *lf;
     font->fake_italic = (lf->lfItalic && !(face->ntmFlags & NTM_ITALIC));
-    font->fake_bold = lf->lfWeight > 550 && !(face->ntmFlags & NTM_BOLD) && face->weight < 550;
+    font->fake_bold = needs_fake_bold( face, lf );
     font->scalable = face->scalable;
     font->face_index = face->face_index;
     font->weight = face->weight;
