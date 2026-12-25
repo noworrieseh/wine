@@ -129,6 +129,7 @@ LRESULT WINAPI UXTHEME_ScrollbarWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPAR
 #define ALPHABLEND_FULL             2
 
 BOOL is_dark_theme_wanted(HWND hwnd);
+HTHEME open_window_scrollbar_theme(HWND hwnd);
 
 /* the user's accent color */
 #define ACCENT_PALETTE_SIZE  8 /* three lighter shades, the accent color, three darker shades, a contrasting color */

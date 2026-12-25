@@ -628,13 +628,25 @@ static LPWSTR UXTHEME_GetWindowProperty(HWND hwnd, ATOM aProp, LPWSTR pszBuffer,
     return NULL;
 }
 
+/* find the theme class for a window with its own settings (SetWindowTheme, dark mode) */
+static HTHEME open_window_class(HWND hwnd, LPCWSTR class_list, UINT dpi)
+{
+    WCHAR app_buffer[256], class_buffer[256];
+    LPCWSTR app_name, window_classes;
+
+    if (!bThemeActive) return NULL;
+
+    app_name = UXTHEME_GetWindowProperty(hwnd, atSubAppName, app_buffer, ARRAY_SIZE(app_buffer));
+    /* If SetWindowTheme was used on the window, that overrides the class list passed to this function */
+    window_classes = UXTHEME_GetWindowProperty(hwnd, atSubIdList, class_buffer, ARRAY_SIZE(class_buffer));
+    if (window_classes) class_list = window_classes;
+
+    return MSSTYLES_OpenThemeClass(app_name, class_list, dpi, is_dark_theme_wanted(hwnd));
+}
+
 static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT dpi)
 {
-    WCHAR szAppBuff[256];
-    WCHAR szClassBuff[256];
-    LPCWSTR pszAppName;
-    LPCWSTR pszUseClassList;
-    HTHEME hTheme = NULL;
+    HTHEME hTheme;
     TRACE("(%p,%s, %lx)\n", hwnd, debugstr_w(pszClassList), flags);
 
     if(!pszClassList)
@@ -646,23 +658,20 @@ static HTHEME open_theme_data(HWND hwnd, LPCWSTR pszClassList, DWORD flags, UINT
     if(flags)
         FIXME("unhandled flags: %lx\n", flags);
 
-    if(bThemeActive)
-    {
-        pszAppName = UXTHEME_GetWindowProperty(hwnd, atSubAppName, szAppBuff, ARRAY_SIZE(szAppBuff));
-        /* If SetWindowTheme was used on the window, that overrides the class list passed to this function */
-        pszUseClassList = UXTHEME_GetWindowProperty(hwnd, atSubIdList, szClassBuff, ARRAY_SIZE(szClassBuff));
-        if(!pszUseClassList)
-            pszUseClassList = pszClassList;
-
-        if (pszUseClassList)
-            hTheme = MSSTYLES_OpenThemeClass(pszAppName, pszUseClassList, dpi, is_dark_theme_wanted(hwnd));
-    }
+    hTheme = open_window_class(hwnd, pszClassList, dpi);
     if(IsWindow(hwnd))
         SetPropW(hwnd, (LPCWSTR)MAKEINTATOM(atWindowTheme), hTheme);
     TRACE(" = %p\n", hTheme);
 
     SetLastError(hTheme ? ERROR_SUCCESS : E_PROP_ID_UNSUPPORTED);
     return hTheme;
+}
+
+/* open the theme for the scroll bars of a window. They follow the settings of the window, but
+ * GetWindowTheme doesn't return their theme. */
+HTHEME open_window_scrollbar_theme(HWND hwnd)
+{
+    return open_window_class(hwnd, WC_SCROLLBARW, GetDpiForWindow(hwnd));
 }
 
 /***********************************************************************
