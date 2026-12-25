@@ -1534,27 +1534,23 @@ static HRESULT WINAPI dwritefactory3_CreateFontFaceReference(IDWriteFactory7 *if
     return hr;
 }
 
-static HKEY open_fonts_key(void)
+static HKEY open_fonts_key(HKEY root)
 {
     HKEY hkey = NULL;
 
-    RegOpenKeyExW(HKEY_LOCAL_MACHINE, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts",
+    RegOpenKeyExW(root, L"Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts",
             0, GENERIC_READ | KEY_QUERY_VALUE, &hkey);
 
     return hkey;
 }
 
-static HRESULT create_system_path_list(WCHAR ***ret, unsigned int *ret_count)
+static void add_system_paths(HKEY hkey, WCHAR ***ret, size_t *capacity, size_t *ret_count)
 {
     unsigned int index = 0, value_size, max_name_count;
-    WCHAR **paths = NULL, *name, *value = NULL;
+    WCHAR **paths = *ret, *name, *value = NULL;
     DWORD name_count, type, data_size;
-    size_t capacity = 0, count = 0;
-    HKEY hkey;
+    size_t count = *ret_count;
     LONG r;
-
-    if (!(hkey = open_fonts_key()))
-        return E_UNEXPECTED;
 
     value_size = MAX_PATH * sizeof(*value);
     value = malloc(value_size);
@@ -1600,7 +1596,7 @@ static HRESULT create_system_path_list(WCHAR ***ret, unsigned int *ret_count)
         value[data_size / sizeof(*value)] = 0;
         if (type == REG_SZ && *name != '@')
         {
-            if (dwrite_array_reserve((void **)&paths, &capacity, count + 1, sizeof(*paths)))
+            if (dwrite_array_reserve((void **)&paths, capacity, count + 1, sizeof(*paths)))
             {
                 if (!wcschr(value, '\\'))
                 {
@@ -1627,22 +1623,47 @@ static HRESULT create_system_path_list(WCHAR ***ret, unsigned int *ret_count)
 
     *ret = paths;
     *ret_count = count;
+}
 
+static HRESULT create_system_path_list(WCHAR ***ret, unsigned int *ret_count)
+{
+    size_t capacity = 0, count = 0;
+    HKEY hkey;
+
+    *ret = NULL;
+
+    if (!(hkey = open_fonts_key(HKEY_LOCAL_MACHINE)))
+        return E_UNEXPECTED;
+    add_system_paths(hkey, ret, &capacity, &count);
     RegCloseKey(hkey);
+
+    /* Fonts installed only for the user. */
+    if ((hkey = open_fonts_key(HKEY_CURRENT_USER)))
+    {
+        add_system_paths(hkey, ret, &capacity, &count);
+        RegCloseKey(hkey);
+    }
+
+    *ret_count = count;
 
     return S_OK;
 }
 
 static void get_system_fonts_mtime(FILETIME *mtime)
 {
+    static const HKEY roots[] = { HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER };
+    unsigned int i;
+    FILETIME time;
     HKEY hkey;
 
     memset(mtime, 0, sizeof(*mtime));
 
-    if ((hkey = open_fonts_key()))
+    for (i = 0; i < ARRAY_SIZE(roots); ++i)
     {
-        RegQueryInfoKeyW(hkey, NULL, NULL, NULL, NULL, NULL, NULL,
-                NULL, NULL, NULL, NULL, mtime);
+        if (!(hkey = open_fonts_key(roots[i]))) continue;
+        if (!RegQueryInfoKeyW(hkey, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, &time)
+                && CompareFileTime(&time, mtime) > 0)
+            *mtime = time;
         RegCloseKey(hkey);
     }
 }

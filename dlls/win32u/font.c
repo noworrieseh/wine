@@ -6750,26 +6750,15 @@ static void update_external_font_keys(void)
     NtClose( hkey );
 }
 
-static void load_registry_fonts(void)
+static void load_registry_key_fonts( HKEY hkey )
 {
     char value_buffer[FIELD_OFFSET(KEY_VALUE_PARTIAL_INFORMATION, Data[MAX_PATH * sizeof(WCHAR)])];
     KEY_VALUE_PARTIAL_INFORMATION *info = (void *)value_buffer;
     KEY_VALUE_FULL_INFORMATION *enum_info = (KEY_VALUE_FULL_INFORMATION *)value_buffer;
     WCHAR value[LF_FULLFACESIZE + 12], *tmp, *path;
     DWORD i = 0, dlen;
-    HKEY hkey;
 
     static const WCHAR dot_fonW[] = {'.','f','o','n',0};
-
-    /* Look under HKLM\Software\Microsoft\Windows[ NT]\CurrentVersion\Fonts
-       for any fonts not installed in %WINDOWSDIR%\Fonts.  They will have their
-       full path as the entry.  Also look for any .fon fonts, since ReadFontDir
-       will skip these. */
-    if (is_win9x())
-        hkey = reg_open_key( NULL, fonts_win9x_config_keyW, sizeof(fonts_win9x_config_keyW) );
-    else
-        hkey = reg_open_key( NULL, fonts_winnt_config_keyW, sizeof(fonts_winnt_config_keyW) );
-    if (!hkey) return;
 
     while (reg_enum_value( hkey, i++, enum_info, sizeof(value_buffer), value, sizeof(value) ))
     {
@@ -6793,7 +6782,40 @@ static void load_registry_fonts(void)
             add_system_font_resource( path, ADDFONT_ALLOW_BITMAP );
         free( path );
     }
-    NtClose( hkey );
+}
+
+static void load_registry_fonts(void)
+{
+    static const WCHAR user_fonts_keyW[] =
+    {
+        'S','o','f','t','w','a','r','e',
+        '\\','M','i','c','r','o','s','o','f','t',
+        '\\','W','i','n','d','o','w','s',' ','N','T',
+        '\\','C','u','r','r','e','n','t','V','e','r','s','i','o','n',
+        '\\','F','o','n','t','s'
+    };
+    HKEY hkey;
+
+    /* Look under HKLM\Software\Microsoft\Windows[ NT]\CurrentVersion\Fonts
+       for any fonts not installed in %WINDOWSDIR%\Fonts.  They will have their
+       full path as the entry.  Also look for any .fon fonts, since ReadFontDir
+       will skip these. */
+    if (is_win9x())
+        hkey = reg_open_key( NULL, fonts_win9x_config_keyW, sizeof(fonts_win9x_config_keyW) );
+    else
+        hkey = reg_open_key( NULL, fonts_winnt_config_keyW, sizeof(fonts_winnt_config_keyW) );
+    if (hkey)
+    {
+        load_registry_key_fonts( hkey );
+        NtClose( hkey );
+    }
+
+    /* fonts installed only for the user, always with their full path */
+    if ((hkey = reg_open_key( hkcu_key, user_fonts_keyW, sizeof(user_fonts_keyW) )))
+    {
+        load_registry_key_fonts( hkey );
+        NtClose( hkey );
+    }
 }
 
 static HKEY open_hkcu(void)
