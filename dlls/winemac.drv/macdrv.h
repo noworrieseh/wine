@@ -266,10 +266,13 @@ struct macdrv_client_surface
     struct client_surface   client;
     WineContentView        *cocoa_view;
     WineMetalSwapChain_id   metal_swapchain;
+    IOSurfaceRef            hosted_frame;   /* OpenGL frame to show, in a hosted window */
 };
 
 extern struct macdrv_client_surface *impl_from_client_surface(struct client_surface *client);
 extern bool macdrv_client_surface_acquire_metal_swapchain(struct macdrv_client_surface *surface);
+extern void macdrv_client_surface_set_hosted_frame(struct macdrv_client_surface *surface, IOSurfaceRef frame);
+extern bool macdrv_in_remote_virtual_desktop(void);
 
 extern bool macdrv_is_virtual_desktop(void);
 extern bool macdrv_is_desktop_host(void);

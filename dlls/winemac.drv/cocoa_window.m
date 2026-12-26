@@ -4404,6 +4404,7 @@ WineDesktopChildView *macdrv_create_desktop_remote_view(WineWindow *host, void *
     CALayer* root;
     CALayer* surfaceLayer;
     NSMutableDictionary<NSNumber*, CALayerHost*>* clientHosts;  /* offscreen Metal swapchains */
+    NSMutableDictionary<NSValue*, CALayer*>* glLayers;          /* OpenGL client surfaces */
 }
 @end
 
@@ -4412,6 +4413,7 @@ WineDesktopChildView *macdrv_create_desktop_remote_view(WineWindow *host, void *
     - (void) dealloc
     {
         [clientHosts release];
+        [glLayers release];
         [context setLayer:nil];
         [context release];
         [surfaceLayer release];
@@ -4580,6 +4582,64 @@ void macdrv_remote_desktop_layer_remove_layer_host(WineRemoteDesktopLayer *layer
         [CATransaction setDisableActions:YES];
         [[layer->clientHosts objectForKey:key] removeFromSuperlayer];
         [layer->clientHosts removeObjectForKey:key];
+        [CATransaction commit];
+    });
+}
+}
+
+
+/***********************************************************************
+ *              macdrv_remote_desktop_layer_set_gl_surface
+ *
+ * Show an OpenGL client surface's last frame in a window whose layer is
+ * exported to another process's host.  key identifies the client surface,
+ * frame is its rect relative to the window's visible rect.  A NULL surface
+ * only moves the layer, if there is one.
+ */
+void macdrv_remote_desktop_layer_set_gl_surface(WineRemoteDesktopLayer *layer, const void *key, IOSurfaceRef s, CGRect frame)
+{
+@autoreleasepool
+{
+    IOSurface* surface = (IOSurface*)s;
+    CGRect mac_frame = cgrect_mac_from_win(frame);
+
+    [surface retain];
+
+    OnMainThreadAsync(^{
+        NSValue* value = [NSValue valueWithPointer:key];
+        CALayer* gl = [layer->glLayers objectForKey:value];
+
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        if (!gl && surface)
+        {
+            if (!layer->glLayers) layer->glLayers = [[NSMutableDictionary alloc] init];
+            gl = [CALayer layer];
+            gl.anchorPoint = CGPointZero;
+            gl.magnificationFilter = kCAFilterNearest;
+            gl.opaque = YES;
+            [layer->root addSublayer:gl];
+            [layer->glLayers setObject:gl forKey:value];
+        }
+        gl.frame = mac_frame;
+        if (surface) gl.contents = surface;
+        [CATransaction commit];
+        [surface release];
+    });
+}
+}
+
+void macdrv_remote_desktop_layer_remove_gl_surface(WineRemoteDesktopLayer *layer, const void *key)
+{
+@autoreleasepool
+{
+    OnMainThreadAsync(^{
+        NSValue* value = [NSValue valueWithPointer:key];
+
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        [[layer->glLayers objectForKey:value] removeFromSuperlayer];
+        [layer->glLayers removeObjectForKey:value];
         [CATransaction commit];
     });
 }

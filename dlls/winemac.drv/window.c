@@ -107,6 +107,11 @@ static BOOL in_remote_virtual_desktop(void)
     return remote_desktop > 0;
 }
 
+bool macdrv_in_remote_virtual_desktop(void)
+{
+    return in_remote_virtual_desktop();
+}
+
 
 /***********************************************************************
  *              macdrv_map_desktop_host_input
@@ -1663,6 +1668,18 @@ static void perform_window_command(HWND hwnd, unsigned int style_any, unsigned i
     NtUserPostMessage(hwnd, WM_SYSCOMMAND, command, 0);
 }
 
+/* remove the layer of a hosted window's OpenGL client surface */
+static void remove_hosted_gl_layer(struct macdrv_client_surface *surface)
+{
+    struct macdrv_win_data *data;
+    IOSurfaceRef frame;
+
+    if ((frame = InterlockedExchangePointer((void **)&surface->hosted_frame, NULL))) CFRelease(frame);
+    if (!(data = get_win_data(surface->client.toplevel))) return;
+    if (data->remote_layer) macdrv_remote_desktop_layer_remove_gl_surface(data->remote_layer, surface);
+    release_win_data(data);
+}
+
 static void macdrv_client_surface_destroy(struct client_surface *client)
 {
     struct macdrv_client_surface *surface = impl_from_client_surface(client);
@@ -1670,6 +1687,7 @@ static void macdrv_client_surface_destroy(struct client_surface *client)
     TRACE("%s\n", debugstr_client_surface(client));
 
     if (surface->metal_swapchain) macdrv_destroy_swapchain(surface->metal_swapchain);
+    remove_hosted_gl_layer(surface);
 }
 
 static void macdrv_client_surface_detach(struct client_surface *client)
@@ -1677,6 +1695,8 @@ static void macdrv_client_surface_detach(struct client_surface *client)
     struct macdrv_client_surface *surface = impl_from_client_surface(client);
 
     TRACE("%s\n", debugstr_client_surface(client));
+
+    remove_hosted_gl_layer(surface);
 
     if (surface->cocoa_view)
     {
@@ -1708,10 +1728,13 @@ static void macdrv_client_surface_update(struct client_surface *client)
         /* a window drawn inside the virtual desktop host of this process */
         macdrv_set_view_superview(surface->cocoa_view, (WineContentView *)data->desktop_view, NULL, NULL, NULL);
     }
-    else if (data->remote_layer && !surface->metal_swapchain)
+    else if (data->remote_layer)
     {
-        static int once;
-        if (!once++) FIXME("OpenGL in windows hosted by another process's virtual desktop is not implemented\n");
+        /* a window shown by another process's virtual desktop host: OpenGL draws offscreen
+         * and presents IOSurfaces (see macdrv_client_surface_present), move their layer */
+        if (!surface->metal_swapchain)
+            macdrv_remote_desktop_layer_set_gl_surface(data->remote_layer, surface, NULL,
+                                                       cgrect_from_rect(client->monitor_rect));
     }
     else
         macdrv_set_view_superview(surface->cocoa_view, toplevel == hwnd ? NULL : data->client_view, data->cocoa_window, NULL, NULL);
@@ -1722,8 +1745,22 @@ static void macdrv_client_surface_present(struct client_surface *client, HDC hdc
 {
     struct macdrv_client_surface *surface = impl_from_client_surface(client);
     struct macdrv_win_data *data;
+    IOSurfaceRef frame;
 
     TRACE("%s\n", debugstr_client_surface(client));
+
+    if ((frame = InterlockedExchangePointer((void **)&surface->hosted_frame, NULL)))
+    {
+        if ((data = get_win_data(client->toplevel)))
+        {
+            if (data->remote_layer)
+                macdrv_remote_desktop_layer_set_gl_surface(data->remote_layer, surface, frame,
+                                                           cgrect_from_rect(client->monitor_rect));
+            release_win_data(data);
+        }
+        CFRelease(frame);
+        return;
+    }
 
     if (!(data = get_win_data(surface->client.hwnd))) return;
     if (data->client_view != surface->cocoa_view)
@@ -1765,6 +1802,20 @@ struct client_surface *macdrv_CreateClientSurface(HWND hwnd, int pixel_format, B
     }
 
     return &surface->client;
+}
+
+/***********************************************************************
+ *              macdrv_client_surface_set_hosted_frame
+ *
+ * Called from the render thread with the IOSurface an OpenGL drawable of a
+ * hosted window has just finished, for the next present to show.
+ */
+void macdrv_client_surface_set_hosted_frame(struct macdrv_client_surface *surface, IOSurfaceRef frame)
+{
+    IOSurfaceRef previous;
+
+    CFRetain(frame);
+    if ((previous = InterlockedExchangePointer((void **)&surface->hosted_frame, frame))) CFRelease(previous);
 }
 
 bool macdrv_client_surface_acquire_metal_swapchain(struct macdrv_client_surface *surface)

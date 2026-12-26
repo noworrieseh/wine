@@ -27,6 +27,7 @@
 #include "macdrv.h"
 
 #include <dlfcn.h>
+#include <time.h>
 
 #include <CoreVideo/CoreVideo.h>
 
@@ -48,6 +49,7 @@ struct macdrv_context
     struct opengl_context   base;
     WineOpenGLContext      *context;
     int                     swap_interval;
+    BOOL                    hosted_viewport;    /* viewport initialized for a hosted drawable */
 };
 
 static struct macdrv_context *macdrv_context_from_opengl_context(struct opengl_context *base)
@@ -1129,15 +1131,410 @@ static BOOL init_gl_info(void)
     return TRUE;
 }
 
-static BOOL macdrv_surface_create(struct client_surface *client, int format, struct opengl_drawable **drawable)
+/**********************************************************************
+ *              OpenGL in windows hosted by another process's virtual desktop
+ *
+ * A window shown by the virtual desktop host of another process has no
+ * Cocoa view for a context to draw into: its pixels go into a layer tree
+ * that is exported to the host (WineRemoteDesktopLayer).  For such a
+ * window the default framebuffer is emulated with FBOs, which the
+ * opengl32 wrappers bind in place of FBO 0 (opengl_drawable read_fbo and
+ * draw_fbo), and each presented frame is copied into one of three
+ * IOSurfaces shown by a layer of that tree.
+ *
+ * The FBOs are container objects, so they are created in the context the
+ * drawable is used with (the owner).  Everything else is done in a helper
+ * context sharing objects with the owner, so that the program's GL state
+ * isn't touched by the copies.
+ */
+struct macdrv_drawable
 {
-    TRACE("client %s, format %d, drawable %p\n", debugstr_client_surface(client), format, drawable);
-    return !!(*drawable = opengl_drawable_create(&macdrv_surface_funcs, format, client, NULL));
+    struct opengl_drawable  base;
+    BOOL                    hosted;             /* drawable of a window hosted by another process */
+    CGLContextObj           owner;              /* context the default FBOs were created in */
+    CGLContextObj           helper;             /* shares with the owner, copies the frames */
+    GLuint                  color[2];           /* front and back buffer textures */
+    GLuint                  multisample[2];     /* front and back multisample color renderbuffers */
+    GLuint                  depth;              /* depth / stencil renderbuffer */
+    SIZE                    size;               /* size of the buffers */
+    IOSurfaceRef            frames[3];          /* IOSurfaces shown by the host, used in turn */
+    GLuint                  frame_textures[3];
+    SIZE                    frame_size;
+    UINT                    next_frame;
+    GLuint                  src_fbo, dst_fbo;   /* helper context FBOs for the copies */
+    UINT64                  last_swap;          /* time of the last swap in ns, for the swap interval */
+};
+
+static struct macdrv_drawable *impl_from_opengl_drawable(struct opengl_drawable *base)
+{
+    return CONTAINING_RECORD(base, struct macdrv_drawable, base);
+}
+
+static UINT hosted_buffer_count(struct macdrv_drawable *drawable)
+{
+    return drawable->base.doublebuffer ? 2 : 1;
+}
+
+static void hosted_init_buffer_map(struct macdrv_drawable *drawable)
+{
+    memset(drawable->base.buffer_map, 0, sizeof(drawable->base.buffer_map));
+    opengl_drawable_map_buffer(&drawable->base, GL_FRONT_LEFT, GL_COLOR_ATTACHMENT0);
+    opengl_drawable_map_buffer(&drawable->base, GL_FRONT, GL_COLOR_ATTACHMENT0);
+    opengl_drawable_map_buffer(&drawable->base, GL_LEFT, GL_COLOR_ATTACHMENT0);
+    opengl_drawable_map_buffer(&drawable->base, GL_FRONT_AND_BACK, GL_COLOR_ATTACHMENT0);
+    if (drawable->base.doublebuffer)
+    {
+        opengl_drawable_map_buffer(&drawable->base, GL_BACK_LEFT, GL_COLOR_ATTACHMENT1);
+        opengl_drawable_map_buffer(&drawable->base, GL_BACK, GL_COLOR_ATTACHMENT1);
+    }
+    if (drawable->base.stereo) FIXME("stereo isn't supported in hosted windows, drawing to the right buffers is lost\n");
+}
+
+static void hosted_release_frames(struct macdrv_drawable *drawable)
+{
+    UINT i;
+
+    /* helper context current */
+    funcs->p_glDeleteTextures(ARRAY_SIZE(drawable->frame_textures), drawable->frame_textures);
+    for (i = 0; i < ARRAY_SIZE(drawable->frames); i++)
+    {
+        if (drawable->frames[i]) CFRelease(drawable->frames[i]);
+        drawable->frames[i] = NULL;
+        drawable->frame_textures[i] = 0;
+    }
+    drawable->frame_size.cx = drawable->frame_size.cy = 0;
+}
+
+/* release everything, the owner's FBOs go away with the owner context */
+static void hosted_release(struct macdrv_drawable *drawable)
+{
+    CGLContextObj previous = CGLGetCurrentContext();
+
+    if (drawable->helper)
+    {
+        CGLSetCurrentContext(drawable->helper);
+        funcs->p_glDeleteTextures(ARRAY_SIZE(drawable->color), drawable->color);
+        funcs->p_glDeleteRenderbuffers(ARRAY_SIZE(drawable->multisample), drawable->multisample);
+        funcs->p_glDeleteRenderbuffers(1, &drawable->depth);
+        if (drawable->src_fbo) funcs->p_glDeleteFramebuffers(1, &drawable->src_fbo);
+        if (drawable->dst_fbo) funcs->p_glDeleteFramebuffers(1, &drawable->dst_fbo);
+        hosted_release_frames(drawable);
+        CGLSetCurrentContext(previous);
+        CGLReleaseContext(drawable->helper);
+    }
+    if (drawable->owner) CGLReleaseContext(drawable->owner);
+
+    memset(drawable->color, 0, sizeof(drawable->color));
+    memset(drawable->multisample, 0, sizeof(drawable->multisample));
+    drawable->depth = drawable->src_fbo = drawable->dst_fbo = 0;
+    drawable->size.cx = drawable->size.cy = 0;
+    drawable->helper = drawable->owner = NULL;
+    drawable->base.read_fbo = drawable->base.draw_fbo = 0;
+}
+
+/* allocate the buffers' storage, with the helper context current */
+static void hosted_resize_buffers(struct macdrv_drawable *drawable, SIZE size)
+{
+    const pixel_format *pf = &pixel_formats[drawable->base.format - 1];
+    const struct color_mode *mode = &color_modes[pf->color_mode];
+    GLenum color_format = mode->alpha_bits ? GL_RGBA8 : GL_RGB8, depth_format = 0;
+    GLsizei width = max(size.cx, 1), height = max(size.cy, 1);
+    UINT i;
+
+    if (mode->is_float || mode->red_bits != 8)
+        FIXME("color mode %u isn't supported in hosted windows, using 8 bits per channel\n", pf->color_mode);
+
+    if (pf->stencil_bits) depth_format = GL_DEPTH24_STENCIL8;
+    else if (pf->depth_bits > 16) depth_format = GL_DEPTH_COMPONENT24;
+    else if (pf->depth_bits) depth_format = GL_DEPTH_COMPONENT16;
+
+    for (i = 0; i < hosted_buffer_count(drawable); i++)
+    {
+        if (!drawable->color[i]) funcs->p_glGenTextures(1, &drawable->color[i]);
+        funcs->p_glBindTexture(GL_TEXTURE_2D, drawable->color[i]);
+        funcs->p_glTexImage2D(GL_TEXTURE_2D, 0, color_format, width, height, 0, GL_BGRA, GL_UNSIGNED_BYTE, NULL);
+        funcs->p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        funcs->p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        funcs->p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
+
+        if (!pf->sample_buffers) continue;
+        if (!drawable->multisample[i]) funcs->p_glGenRenderbuffers(1, &drawable->multisample[i]);
+        funcs->p_glBindRenderbuffer(GL_RENDERBUFFER, drawable->multisample[i]);
+        funcs->p_glRenderbufferStorageMultisample(GL_RENDERBUFFER, pf->samples, color_format, width, height);
+    }
+    funcs->p_glBindTexture(GL_TEXTURE_2D, 0);
+
+    if (depth_format)
+    {
+        if (!drawable->depth) funcs->p_glGenRenderbuffers(1, &drawable->depth);
+        funcs->p_glBindRenderbuffer(GL_RENDERBUFFER, drawable->depth);
+        if (pf->sample_buffers)
+            funcs->p_glRenderbufferStorageMultisample(GL_RENDERBUFFER, pf->samples, depth_format, width, height);
+        else
+            funcs->p_glRenderbufferStorage(GL_RENDERBUFFER, depth_format, width, height);
+    }
+    funcs->p_glBindRenderbuffer(GL_RENDERBUFFER, 0);
+
+    /* make the new storage visible to the owner context */
+    funcs->p_glFlush();
+    drawable->size = size;
+    TRACE("drawable %p resized buffers to %s\n", drawable, wine_dbgstr_point((POINT *)&size));
+}
+
+static void hosted_attach_buffers(struct macdrv_drawable *drawable, GLuint fbo, BOOL multisample)
+{
+    const pixel_format *pf = &pixel_formats[drawable->base.format - 1];
+    GLenum status;
+    UINT i;
+
+    funcs->p_glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    for (i = 0; i < hosted_buffer_count(drawable); i++)
+    {
+        if (multisample)
+            funcs->p_glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i, GL_RENDERBUFFER, drawable->multisample[i]);
+        else
+            funcs->p_glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0 + i, GL_TEXTURE_2D, drawable->color[i], 0);
+    }
+    /* a multisampled drawable has its depth buffer in the multisampled FBO only */
+    if (drawable->depth && multisample == !!pf->sample_buffers)
+    {
+        funcs->p_glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, drawable->depth);
+        if (pf->stencil_bits)
+            funcs->p_glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_STENCIL_ATTACHMENT, GL_RENDERBUFFER, drawable->depth);
+    }
+
+    if ((status = funcs->p_glCheckFramebufferStatus(GL_FRAMEBUFFER)) != GL_FRAMEBUFFER_COMPLETE)
+        ERR("drawable %p framebuffer %u incomplete, status %#x\n", drawable, fbo, status);
+}
+
+/***********************************************************************
+ *              hosted_setup
+ *
+ * Make sure the drawable's buffers exist for the current context and have
+ * the drawable's size.  Called when a context is made current with it and
+ * when its window has been resized.
+ */
+static void hosted_setup(struct macdrv_drawable *drawable)
+{
+    const pixel_format *pf = &pixel_formats[drawable->base.format - 1];
+    CGLContextObj current = CGLGetCurrentContext();
+    SIZE size = drawable->base.virtual_size;
+    GLint draw_binding, read_binding;
+    CGLError err;
+
+    if (!current) return;
+
+    if (drawable->owner != current)
+    {
+        if (drawable->owner)
+        {
+            /* FBOs can't be shared between contexts */
+            FIXME("drawable %p used with another context, discarding its contents\n", drawable);
+            hosted_release(drawable);
+        }
+        if ((err = CGLCreateContext(CGLGetPixelFormat(current), current, &drawable->helper)))
+        {
+            ERR("CGLCreateContext failed: %d %s\n", err, CGLErrorString(err));
+            drawable->helper = NULL;
+            return;
+        }
+        drawable->owner = CGLRetainContext(current);
+    }
+
+    if (!drawable->color[0] || drawable->size.cx != size.cx || drawable->size.cy != size.cy)
+    {
+        CGLSetCurrentContext(drawable->helper);
+        hosted_resize_buffers(drawable, size);
+        CGLSetCurrentContext(current);
+    }
+
+    if (drawable->base.read_fbo) return;
+
+    funcs->p_glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw_binding);
+    funcs->p_glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read_binding);
+
+    funcs->p_glGenFramebuffers(1, &drawable->base.read_fbo);
+    hosted_attach_buffers(drawable, drawable->base.read_fbo, FALSE);
+    if (!pf->sample_buffers) drawable->base.draw_fbo = drawable->base.read_fbo;
+    else
+    {
+        funcs->p_glGenFramebuffers(1, &drawable->base.draw_fbo);
+        hosted_attach_buffers(drawable, drawable->base.draw_fbo, TRUE);
+    }
+
+    funcs->p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw_binding);
+    funcs->p_glBindFramebuffer(GL_READ_FRAMEBUFFER, read_binding);
+
+    TRACE("drawable %p context %p framebuffers %u/%u size %dx%d\n", drawable, current,
+          drawable->base.draw_fbo, drawable->base.read_fbo, size.cx, size.cy);
+}
+
+/* make the IOSurfaces for frames of the given size, with the helper context current */
+static BOOL hosted_create_frames(struct macdrv_drawable *drawable, SIZE size)
+{
+    CGLError err;
+    UINT i;
+
+    hosted_release_frames(drawable);
+    funcs->p_glGenTextures(ARRAY_SIZE(drawable->frame_textures), drawable->frame_textures);
+    for (i = 0; i < ARRAY_SIZE(drawable->frames); i++)
+    {
+        if (!(drawable->frames[i] = create_io_surface(size.cx, size.cy))) goto failed;
+        funcs->p_glBindTexture(GL_TEXTURE_RECTANGLE_ARB, drawable->frame_textures[i]);
+        err = CGLTexImageIOSurface2D(drawable->helper, GL_TEXTURE_RECTANGLE_ARB, GL_RGBA, size.cx, size.cy,
+                                     GL_BGRA, GL_UNSIGNED_INT_8_8_8_8_REV, drawable->frames[i], 0);
+        if (err != kCGLNoError)
+        {
+            ERR("CGLTexImageIOSurface2D failed: %d %s\n", err, CGLErrorString(err));
+            goto failed;
+        }
+    }
+    funcs->p_glBindTexture(GL_TEXTURE_RECTANGLE_ARB, 0);
+    drawable->frame_size = size;
+    return TRUE;
+
+failed:
+    funcs->p_glBindTexture(GL_TEXTURE_RECTANGLE_ARB, 0);
+    hosted_release_frames(drawable);
+    return FALSE;
+}
+
+/***********************************************************************
+ *              hosted_present
+ *
+ * Show the drawable's front (buffer 0) or back (buffer 1) buffer in the
+ * window.  Presenting the back buffer also copies it to the front buffer,
+ * which is what the front buffer holds after a swap.
+ */
+static void hosted_present(struct macdrv_drawable *drawable, UINT buffer)
+{
+    const pixel_format *pf = &pixel_formats[drawable->base.format - 1];
+    CGLContextObj current = CGLGetCurrentContext();
+    SIZE src = drawable->size, dst = drawable->base.monitor_size;
+    GLenum filter = (src.cx == dst.cx && src.cy == dst.cy) ? GL_NEAREST : GL_LINEAR;
+    IOSurfaceRef frame;
+
+    if (!drawable->helper || !drawable->color[0] || current != drawable->owner) return;
+    if (dst.cx <= 0 || dst.cy <= 0 || src.cx <= 0 || src.cy <= 0) return;
+
+    /* submit the program's rendering before the helper reads it */
+    funcs->p_glFlush();
+    CGLSetCurrentContext(drawable->helper);
+
+    if ((drawable->frame_size.cx != dst.cx || drawable->frame_size.cy != dst.cy) &&
+        !hosted_create_frames(drawable, dst))
+        goto done;
+    if (!drawable->src_fbo) funcs->p_glGenFramebuffers(1, &drawable->src_fbo);
+    if (!drawable->dst_fbo) funcs->p_glGenFramebuffers(1, &drawable->dst_fbo);
+
+    funcs->p_glBindFramebuffer(GL_READ_FRAMEBUFFER, drawable->src_fbo);
+    funcs->p_glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawable->dst_fbo);
+    funcs->p_glReadBuffer(GL_COLOR_ATTACHMENT0);
+    funcs->p_glDrawBuffer(GL_COLOR_ATTACHMENT0);
+
+    if (pf->sample_buffers)
+    {
+        /* resolve the multisampled buffer */
+        funcs->p_glFramebufferRenderbuffer(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, drawable->multisample[buffer]);
+        funcs->p_glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, drawable->color[buffer], 0);
+        funcs->p_glBlitFramebuffer(0, 0, src.cx, src.cy, 0, 0, src.cx, src.cy, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+        funcs->p_glFramebufferRenderbuffer(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, 0);
+    }
+
+    /* the IOSurface rows go top to bottom, GL rows bottom to top */
+    frame = drawable->frames[drawable->next_frame];
+    funcs->p_glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, drawable->color[buffer], 0);
+    funcs->p_glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_RECTANGLE_ARB,
+                                    drawable->frame_textures[drawable->next_frame], 0);
+    funcs->p_glBlitFramebuffer(0, 0, src.cx, src.cy, 0, dst.cy, dst.cx, 0, GL_COLOR_BUFFER_BIT, filter);
+
+    /* windows are opaque whatever the program left in the alpha channel */
+    funcs->p_glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+    funcs->p_glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
+    funcs->p_glClear(GL_COLOR_BUFFER_BIT);
+    funcs->p_glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+
+    if (buffer)
+    {
+        funcs->p_glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, drawable->color[0], 0);
+        funcs->p_glBlitFramebuffer(0, 0, src.cx, src.cy, 0, 0, src.cx, src.cy, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    }
+
+    funcs->p_glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+    funcs->p_glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, 0, 0);
+    funcs->p_glFlush();
+
+    drawable->next_frame = (drawable->next_frame + 1) % ARRAY_SIZE(drawable->frames);
+    macdrv_client_surface_set_hosted_frame(impl_from_client_surface(drawable->base.client), frame);
+
+done:
+    CGLSetCurrentContext(current);
+    client_surface_present(drawable->base.client);
+}
+
+/***********************************************************************
+ *              hosted_wait_swap_interval
+ *
+ * Nothing paces the frames of a hosted window, so wait for the swap
+ * interval's number of display refreshes since the previous swap.
+ */
+static void hosted_wait_swap_interval(struct macdrv_drawable *drawable)
+{
+    static UINT64 refresh_ns;
+    struct timespec now_ts;
+    UINT64 now, target;
+    int interval = abs(drawable->base.interval);
+
+    if (!allow_vsync || !interval || !drawable->base.doublebuffer) return;
+
+    if (!refresh_ns)
+    {
+        CGDisplayModeRef mode = CGDisplayCopyDisplayMode(CGMainDisplayID());
+        double rate = mode ? CGDisplayModeGetRefreshRate(mode) : 0;
+
+        if (mode) CGDisplayModeRelease(mode);
+        if (rate <= 0) rate = 60;
+        refresh_ns = (UINT64)(1000000000.0 / rate);
+    }
+
+    clock_gettime(CLOCK_MONOTONIC, &now_ts);
+    now = (UINT64)now_ts.tv_sec * 1000000000 + now_ts.tv_nsec;
+    target = drawable->last_swap + interval * refresh_ns;
+    if (drawable->last_swap && now < target && target - now < interval * refresh_ns)
+    {
+        struct timespec wait = { .tv_sec = (target - now) / 1000000000, .tv_nsec = (target - now) % 1000000000 };
+        nanosleep(&wait, NULL);
+        now = target;
+    }
+    drawable->last_swap = now;
+}
+
+static BOOL is_hosted_drawable(struct opengl_drawable *base)
+{
+    return base && base->funcs == &macdrv_surface_funcs && impl_from_opengl_drawable(base)->hosted;
+}
+
+static BOOL macdrv_surface_create(struct client_surface *client, int format, struct opengl_drawable **ret)
+{
+    struct macdrv_drawable *drawable;
+
+    TRACE("client %s, format %d, drawable %p\n", debugstr_client_surface(client), format, ret);
+
+    if (!(drawable = opengl_drawable_create(&macdrv_surface_funcs, format, client, NULL))) return FALSE;
+    if (client && macdrv_in_remote_virtual_desktop())
+    {
+        TRACE("drawable %p is in a window hosted by another process\n", drawable);
+        drawable->hosted = TRUE;
+        hosted_init_buffer_map(drawable);
+    }
+    *ret = &drawable->base;
+    return TRUE;
 }
 
 static void macdrv_surface_destroy(struct opengl_drawable *base)
 {
     TRACE("drawable %s\n", debugstr_opengl_drawable(base));
+    if (is_hosted_drawable(base)) hosted_release(impl_from_opengl_drawable(base));
 }
 
 static void macdrv_context_select_drawable(struct macdrv_context *context, struct opengl_drawable *drawable)
@@ -1146,7 +1543,7 @@ static void macdrv_context_select_drawable(struct macdrv_context *context, struc
 
     TRACE("context %p, drawable %s\n", context, debugstr_opengl_drawable(drawable));
 
-    if (drawable && drawable->client)
+    if (drawable && drawable->client && !is_hosted_drawable(drawable))
     {
         struct macdrv_client_surface *surface = impl_from_client_surface(drawable->client);
         RECT rect = surface->client.raw ? surface->client.monitor_rect : surface->client.virtual_rect;
@@ -1167,7 +1564,7 @@ static BOOL set_swap_interval(struct macdrv_context *context, long interval)
 {
     CGLError err;
 
-    if (!allow_vsync || !context->base.draw->client) interval = 0;
+    if (!allow_vsync || !context->base.draw->client || is_hosted_drawable(context->base.draw)) interval = 0;
 
     if (interval < 0) interval = -interval;
     if (context->swap_interval == interval) return TRUE;
@@ -1647,6 +2044,23 @@ static void macdrv_surface_flush(struct opengl_drawable *base, UINT flags)
     TRACE("%s flags %#x\n", debugstr_opengl_drawable(base), flags);
 
     if (!context) return;
+    if (is_hosted_drawable(base))
+    {
+        /* only for the context the drawable is used with, not for one win32u uses internally */
+        if (CGLGetCurrentContext() != context->base.host_context) return;
+        if (context->base.draw != base && context->base.read != base) return;
+        if (flags & (GL_FLUSH_ACTIVATE | GL_FLUSH_UPDATED)) hosted_setup(impl_from_opengl_drawable(base));
+        if (flags & GL_FLUSH_ACTIVATE && !context->hosted_viewport && base->read_fbo)
+        {
+            /* GL sets them to the drawable's size the first time a context is made current,
+             * which doesn't happen without a drawable */
+            funcs->p_glViewport(0, 0, base->virtual_size.cx, base->virtual_size.cy);
+            funcs->p_glScissor(0, 0, base->virtual_size.cx, base->virtual_size.cy);
+            context->hosted_viewport = TRUE;
+        }
+        if (flags & GL_FLUSH_PRESENT) hosted_present(impl_from_opengl_drawable(base), 0);
+        return;
+    }
     if (flags & GL_FLUSH_INTERVAL) set_swap_interval(context, base->interval);
     if (flags & GL_FLUSH_UPDATED) macdrv_context_select_drawable(context, base);
     if (flags & GL_FLUSH_PRESENT)
@@ -2249,6 +2663,15 @@ static BOOL macdrv_surface_swap(struct opengl_drawable *base)
     TRACE("%s context %p/%p/%p\n", debugstr_opengl_drawable(base), context, (context ? context->context : NULL),
           (context ? context->base.host_context : NULL));
 
+    if (is_hosted_drawable(base))
+    {
+        struct macdrv_drawable *drawable = impl_from_opengl_drawable(base);
+
+        if (context) hosted_present(drawable, base->doublebuffer ? 1 : 0);
+        hosted_wait_swap_interval(drawable);
+        return TRUE;
+    }
+
     if (context)
     {
         macdrv_context_select_drawable(context, base);
@@ -2347,7 +2770,7 @@ static const struct opengl_driver_funcs macdrv_driver_funcs =
 
 static const struct opengl_drawable_funcs macdrv_surface_funcs =
 {
-    .size = sizeof(struct opengl_drawable),
+    .size = sizeof(struct macdrv_drawable),
     .destroy = macdrv_surface_destroy,
     .flush = macdrv_surface_flush,
     .swap = macdrv_surface_swap,
