@@ -2121,6 +2121,148 @@ static DWORD get_core_id_regs_arm64( struct smbios_wine_id_reg_value_arm64 *regs
     return regidx;
 }
 
+#elif defined(__APPLE__)
+
+/* macOS doesn't let user space read the ID registers (an mrs from EL0 raises SIGILL), so
+ * build them from the feature flags the kernel publishes in hw.optional.arm.*. A field is only
+ * set when macOS reports the matching feature; anything else reads as zero (not implemented),
+ * so these registers never claim more than the system reports. */
+
+#define ID_FIELD(shift, val) ((UINT64)(val) << (shift))
+
+static UINT64 id_aa64isar0_el1(void)
+{
+    UINT64 value = 0;
+
+    if (has_feature( "FEAT_PMULL" )) value |= ID_FIELD( 4, 2 );       /* AES */
+    else if (has_feature( "FEAT_AES" )) value |= ID_FIELD( 4, 1 );
+    if (has_feature( "FEAT_SHA1" )) value |= ID_FIELD( 8, 1 );        /* SHA1 */
+    if (has_feature( "FEAT_SHA512" )) value |= ID_FIELD( 12, 2 );     /* SHA2 */
+    else if (has_feature( "FEAT_SHA256" )) value |= ID_FIELD( 12, 1 );
+    if (has_feature( "FEAT_CRC32" )) value |= ID_FIELD( 16, 1 );      /* CRC32 */
+    if (has_feature( "FEAT_LSE128" )) value |= ID_FIELD( 20, 3 );     /* Atomic */
+    else if (has_feature( "FEAT_LSE" )) value |= ID_FIELD( 20, 2 );
+    if (has_feature( "FEAT_RDM" )) value |= ID_FIELD( 28, 1 );        /* RDM */
+    if (has_feature( "FEAT_SHA3" )) value |= ID_FIELD( 32, 1 );       /* SHA3 */
+    if (has_feature( "FEAT_DotProd" )) value |= ID_FIELD( 44, 1 );    /* DP */
+    if (has_feature( "FEAT_FHM" )) value |= ID_FIELD( 48, 1 );        /* FHM */
+    if (has_feature( "FEAT_FlagM2" )) value |= ID_FIELD( 52, 2 );     /* TS */
+    else if (has_feature( "FEAT_FlagM" )) value |= ID_FIELD( 52, 1 );
+    if (has_feature( "FEAT_RNG" )) value |= ID_FIELD( 60, 1 );        /* RNDR */
+    return value;
+}
+
+static UINT64 id_aa64isar1_el1(void)
+{
+    UINT64 value = 0;
+
+    if (has_feature( "FEAT_DPB2" )) value |= ID_FIELD( 0, 2 );        /* DPB */
+    else if (has_feature( "FEAT_DPB" )) value |= ID_FIELD( 0, 1 );
+    /* Apple implements pointer authentication with an implementation defined algorithm, which
+     * is reported in the API (address) and GPI (generic) fields rather than APA/GPA. */
+    if (has_feature( "FEAT_PAuth" ) && has_feature( "FEAT_PACIMP" ))
+    {
+        unsigned int api = 1;
+
+        if (has_feature( "FEAT_PAuth2" )) api = 3;
+        if (api == 3 && has_feature( "FEAT_FPAC" )) api = 4;
+        if (api == 4 && has_feature( "FEAT_FPACCOMBINE" )) api = 5;
+        value |= ID_FIELD( 8, api ) | ID_FIELD( 28, 1 );                 /* API, GPI */
+    }
+    if (has_feature( "FEAT_JSCVT" )) value |= ID_FIELD( 12, 1 );      /* JSCVT */
+    if (has_feature( "FEAT_FCMA" )) value |= ID_FIELD( 16, 1 );       /* FCMA */
+    if (has_feature( "FEAT_LRCPC2" )) value |= ID_FIELD( 20, 2 );     /* LRCPC */
+    else if (has_feature( "FEAT_LRCPC" )) value |= ID_FIELD( 20, 1 );
+    if (has_feature( "FEAT_FRINTTS" )) value |= ID_FIELD( 32, 1 );    /* FRINTTS */
+    if (has_feature( "FEAT_SB" )) value |= ID_FIELD( 36, 1 );         /* SB */
+    if (has_feature( "FEAT_SPECRES2" )) value |= ID_FIELD( 40, 2 );   /* SPECRES */
+    else if (has_feature( "FEAT_SPECRES" )) value |= ID_FIELD( 40, 1 );
+    if (has_feature( "FEAT_EBF16" )) value |= ID_FIELD( 44, 2 );      /* BF16 */
+    else if (has_feature( "FEAT_BF16" )) value |= ID_FIELD( 44, 1 );
+    if (has_feature( "FEAT_I8MM" )) value |= ID_FIELD( 52, 1 );       /* I8MM */
+    return value;
+}
+
+static UINT64 id_aa64isar2_el1(void)
+{
+    UINT64 value = 0;
+
+    if (has_feature( "FEAT_WFxT" )) value |= ID_FIELD( 0, 2 );        /* WFxT */
+    if (has_feature( "FEAT_RPRES" )) value |= ID_FIELD( 4, 1 );       /* RPRES */
+    if (has_feature( "FEAT_MOPS" )) value |= ID_FIELD( 16, 1 );       /* MOPS */
+    if (has_feature( "FEAT_HBC" )) value |= ID_FIELD( 20, 1 );        /* BC */
+    if (has_feature( "FEAT_CSSC" )) value |= ID_FIELD( 52, 1 );       /* CSSC */
+    return value;
+}
+
+static UINT64 id_aa64pfr0_el1(void)
+{
+    /* EL0 and EL1 are AArch64 only on Apple silicon. FP and AdvSIMD are always implemented;
+     * 0 means without half precision, 1 with it. */
+    UINT64 value = ID_FIELD( 0, 1 ) | ID_FIELD( 4, 1 );               /* EL0, EL1 */
+
+    if (has_feature( "FEAT_FP16" )) value |= ID_FIELD( 16, 1 ) | ID_FIELD( 20, 1 ); /* FP, AdvSIMD */
+    if (has_feature( "FEAT_DIT" )) value |= ID_FIELD( 48, 1 );        /* DIT */
+    if (has_feature( "FEAT_CSV2" )) value |= ID_FIELD( 56, 1 );       /* CSV2 */
+    if (has_feature( "FEAT_CSV3" )) value |= ID_FIELD( 60, 1 );       /* CSV3 */
+    return value;
+}
+
+static UINT64 id_aa64pfr1_el1(void)
+{
+    UINT64 value = 0;
+
+    if (has_feature( "FEAT_BTI" )) value |= ID_FIELD( 0, 1 );         /* BT */
+    if (has_feature( "FEAT_SSBS" )) value |= ID_FIELD( 4, 1 );        /* SSBS */
+    if (has_feature( "FEAT_SME2" )) value |= ID_FIELD( 24, 2 );       /* SME */
+    else if (has_feature( "FEAT_SME" )) value |= ID_FIELD( 24, 1 );
+    return value;
+}
+
+static UINT64 ctr_el0(void)
+{
+    UINT64 line_size = 0, value;
+    size_t size = sizeof(line_size);
+    unsigned int log2_words = 4; /* 64 bytes */
+
+    /* IminLine and DminLine are the smallest line sizes, which code uses as the stride for
+     * cache maintenance: reporting a line smaller than the real one only costs extra work,
+     * reporting a larger one would skip lines. hw.cachelinesize is the largest (128 bytes on
+     * current chips) while the L1 lines are 64 bytes, so never report more than 64. */
+    if (!sysctlbyname( "hw.cachelinesize", &line_size, &size, NULL, 0 ) && line_size >= 16)
+    {
+        log2_words = 0;
+        while ((4u << (log2_words + 1)) <= line_size && log2_words < 4) log2_words++;
+    }
+    value = ID_FIELD( 31, 1 )             /* RES1 */
+          | ID_FIELD( 16, log2_words )    /* DminLine */
+          | ID_FIELD( 14, 3 )             /* L1Ip: PIPT */
+          | ID_FIELD( 0, log2_words );    /* IminLine */
+    /* IDC and DIC are left clear, so software always performs cache maintenance, and ERG/CWG
+     * stay 0 (no information), which tells software to assume the architectural maximum. */
+    return value;
+}
+
+#undef ID_FIELD
+
+static DWORD get_core_id_regs_arm64( struct smbios_wine_id_reg_value_arm64 *regs,
+                                     WORD logical_thread_id )
+{
+    DWORD regidx = 0;
+
+    /* All cores report the same features. MIDR_EL1 matches the CPU id from init_cpu_model(). */
+    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4000, cpu_id };             /* MIDR_EL1 */
+    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4020, id_aa64pfr0_el1() };  /* ID_AA64PFR0_EL1 */
+    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4021, id_aa64pfr1_el1() };  /* ID_AA64PFR1_EL1 */
+    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4030, id_aa64isar0_el1() }; /* ID_AA64ISAR0_EL1 */
+    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4031, id_aa64isar1_el1() }; /* ID_AA64ISAR1_EL1 */
+    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x4032, id_aa64isar2_el1() }; /* ID_AA64ISAR2_EL1 */
+    regs[regidx++] = (struct smbios_wine_id_reg_value_arm64){ 0x5801, ctr_el0() };          /* CTR_EL0 */
+    /* There is nothing to build ZFR0, SMFR0, DFR0/1, AFR0/1 and MMFR0/1/2 from, so leave them
+     * unpopulated, as the Linux version does for registers it can't read. */
+    return regidx;
+}
+
 #else
 
 static DWORD get_core_id_regs_arm64( struct smbios_wine_id_reg_value_arm64 *regs,
