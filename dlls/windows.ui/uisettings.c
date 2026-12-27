@@ -348,7 +348,7 @@ static void dword_to_color( DWORD color, Color *out )
 
 static void get_accent_palette_color( DWORD offset, Color *out )
 {
-    DWORD palette[7];
+    DWORD palette[8]; /* the last one is not a shade of the accent color */
     DWORD ret = 0, len = sizeof(palette), type;
     HKEY hkey;
 
