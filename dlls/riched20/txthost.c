@@ -1144,6 +1144,7 @@ static LRESULT RichEditWndProc_common( HWND hwnd, UINT msg, WPARAM wparam,
         int len;
         LRESULT evmask;
 
+        GetClientRect( hwnd, &host->client_rect ); /* it was empty in WM_NCCREATE */
         ITextServices_OnTxInPlaceActivate( host->text_srv, NULL );
 
         if (lparam)
